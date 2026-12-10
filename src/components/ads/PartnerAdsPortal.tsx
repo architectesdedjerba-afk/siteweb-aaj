@@ -11,6 +11,7 @@ import { FormEvent, useEffect, useMemo, useState } from 'react';
 import {
   CheckCircle2,
   Clock,
+  Gauge,
   ImagePlus,
   Loader2,
   MousePointerClick,
@@ -29,7 +30,9 @@ import {
   AD_KIND_LABEL,
   AD_STATUS_META,
   AD_UPLOAD_FOLDER,
+  adQuotaForTier,
   adSchedule,
+  countsTowardQuota,
   formatAdDate,
   useAdsList,
   type PartnerAd,
@@ -448,9 +451,15 @@ export const PartnerAdsPortal = ({ uid }: { uid: string }) => {
       live: mine.filter((a) => adSchedule(a) === 'live').length,
       pending: mine.filter((a) => a.status === 'pending').length,
       clicks: mine.reduce((s, a) => s + (a.clicks || 0), 0),
+      used: mine.filter(countsTowardQuota).length,
     }),
     [mine]
   );
+  const quota = adQuotaForTier(partner?.level || partner?.category);
+  const quotaFull = stats.used >= quota;
+  const quotaHint = `Quota atteint (${quota} publicité${quota > 1 ? 's' : ''} active${
+    quota > 1 ? 's' : ''
+  }) : mettez en pause ou supprimez une publicité.`;
 
   const setStatus = async (ad: PartnerAd, status: 'paused' | 'pending') => {
     try {
@@ -496,15 +505,23 @@ export const PartnerAdsPortal = ({ uid }: { uid: string }) => {
           <button
             type="button"
             onClick={() => setEditing('new')}
-            className="bg-aaj-dark text-white px-6 py-3 rounded text-[10px] font-black uppercase tracking-widest hover:bg-aaj-royal transition-all flex items-center gap-2 shrink-0"
+            disabled={quotaFull}
+            title={quotaFull ? quotaHint : undefined}
+            className="bg-aaj-dark text-white px-6 py-3 rounded text-[10px] font-black uppercase tracking-widest hover:bg-aaj-royal transition-all flex items-center gap-2 shrink-0 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-aaj-dark"
           >
             <Plus size={14} /> Nouvelle publicité
           </button>
         )}
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         {[
+          {
+            label: `Places utilisées${partner?.level ? ` · ${partner.level}` : ''}`,
+            value: `${stats.used} / ${quota}`,
+            icon: <Gauge size={18} />,
+            tone: quotaFull ? 'text-red-600 bg-red-50' : 'text-aaj-dark bg-slate-100',
+          },
           {
             label: 'En ligne',
             value: stats.live,
@@ -540,6 +557,12 @@ export const PartnerAdsPortal = ({ uid }: { uid: string }) => {
           </div>
         ))}
       </div>
+
+      {quotaFull && !editing && (
+        <p className="text-[11px] font-bold text-amber-800 bg-amber-50 border border-amber-200 rounded px-4 py-3">
+          {quotaHint} Les publicités en pause, refusées ou expirées ne comptent pas.
+        </p>
+      )}
 
       {editing && (
         <div className="border border-aaj-border rounded p-6 md:p-8 bg-slate-50/50">
@@ -644,7 +667,9 @@ export const PartnerAdsPortal = ({ uid }: { uid: string }) => {
                 <button
                   type="button"
                   onClick={() => setStatus(ad, 'pending')}
-                  className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded border border-aaj-border text-[9px] font-black uppercase tracking-widest text-emerald-700 hover:bg-emerald-50"
+                  disabled={quotaFull}
+                  title={quotaFull ? quotaHint : undefined}
+                  className="disabled:opacity-40 disabled:cursor-not-allowed flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded border border-aaj-border text-[9px] font-black uppercase tracking-widest text-emerald-700 hover:bg-emerald-50"
                 >
                   <Play size={12} /> Relancer
                 </button>
