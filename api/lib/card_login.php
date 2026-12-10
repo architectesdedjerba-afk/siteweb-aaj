@@ -398,30 +398,16 @@ function card_login_ai_schema(): array
 
 /**
  * POST a generateContent request.
- * @return array{0:int,1:string|false} [HTTP status, raw body]
+ * Shared hosts often resolve Google to IPv6 without IPv6 connectivity: when
+ * the first attempt cannot connect at all, retry once forcing IPv4.
+ * @return array{0:int,1:string|false,2:string} [HTTP status, raw body, transport error]
  */
 function card_login_gemini_post(array $cfg, string $body): array
 {
     $url = $cfg['base_url'] . '/models/' . rawurlencode($cfg['model']) . ':generateContent';
     $headers = ['Content-Type: application/json', 'x-goog-api-key: ' . $cfg['api_key']];
 
-    $status = 0;
-    $raw = false;
-    if (function_exists('curl_init')) {
-        $ch = curl_init($url);
-        curl_setopt_array($ch, [
-            CURLOPT_POST           => true,
-            CURLOPT_POSTFIELDS     => $body,
-            CURLOPT_HTTPHEADER     => $headers,
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_TIMEOUT        => $cfg['timeout'],
-            CURLOPT_CONNECTTIMEOUT => 10,
-        ]);
-        $raw = curl_exec($ch);
-        $status = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
-        if ($raw === false) error_log('[card-login] gemini curl: ' . curl_error($ch));
-        curl_close($ch);
-    } else {
+    if (!function_exists('curl_init')) {
         $ctx = stream_context_create(['http' => [
             'method'        => 'POST',
             'header'        => implode("\r\n", $headers),
@@ -430,11 +416,52 @@ function card_login_gemini_post(array $cfg, string $body): array
             'ignore_errors' => true,
         ]]);
         $raw = @file_get_contents($url, false, $ctx);
+        $status = 0;
         foreach ($http_response_header ?? [] as $h) {
             if (preg_match('#^HTTP/\S+\s+(\d{3})#', $h, $m)) $status = (int)$m[1];
         }
+        $err = $raw === false ? (string)(error_get_last()['message'] ?? 'connexion impossible (extension curl absente)') : '';
+        return [$status, $raw, $err];
     }
-    return [$status, $raw];
+
+    $err = '';
+    foreach ([CURL_IPRESOLVE_WHATEVER, CURL_IPRESOLVE_V4] as $i => $ipMode) {
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_POST           => true,
+            CURLOPT_POSTFIELDS     => $body,
+            CURLOPT_HTTPHEADER     => $headers,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_TIMEOUT        => $cfg['timeout'],
+            CURLOPT_CONNECTTIMEOUT => 10,
+            CURLOPT_IPRESOLVE      => $ipMode,
+        ]);
+        $raw = curl_exec($ch);
+        $status = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        if ($raw === false) {
+            $err = 'curl ' . curl_errno($ch) . ' : ' . curl_error($ch) . ($i === 1 ? ' (IPv4)' : '');
+            error_log('[card-login] gemini ' . $err);
+        }
+        curl_close($ch);
+        if ($raw !== false) return [$status, $raw, ''];
+    }
+    return [0, false, $err];
+}
+
+/** Human explanation of a connection failure, for the super-admin. */
+function card_login_explain_transport_error(string $err): string
+{
+    $hint = 'L\'hébergement n\'arrive pas à joindre generativelanguage.googleapis.com.';
+    $l = strtolower($err);
+    if (str_contains($l, 'ssl') || str_contains($l, 'certificate')) {
+        $hint .= ' Problème de certificat SSL sur le serveur : demandez à l\'hébergeur de mettre à jour les certificats racine (CA) de PHP/curl.';
+    } elseif (str_contains($l, 'resolve') || str_contains($l, 'resolving')) {
+        $hint .= ' Le nom de domaine ne se résout pas (DNS) : à signaler à l\'hébergeur.';
+    } elseif (str_contains($l, 'timed out') || str_contains($l, 'timeout') || str_contains($l, 'refused')
+        || str_contains($l, 'connect') || str_contains($l, 'network')) {
+        $hint .= ' Les connexions sortantes semblent bloquées par le pare-feu de l\'hébergement : demandez à l\'hébergeur d\'autoriser les connexions HTTPS sortantes (port 443) vers generativelanguage.googleapis.com.';
+    }
+    return 'Échec : ' . $hint . ($err !== '' ? ' Détail technique : ' . mb_substr($err, 0, 200) . '.' : '');
 }
 
 /**
@@ -449,11 +476,13 @@ function card_login_gemini_test(): array
         'contents' => [['role' => 'user', 'parts' => [['text' => 'Réponds uniquement par OK.']]]],
         'generationConfig' => ['temperature' => 0, 'maxOutputTokens' => 20],
     ]);
-    [$status, $raw] = card_login_gemini_post($cfg, (string)$body);
+    [$status, $raw, $transportError] = card_login_gemini_post($cfg, (string)$body);
     if ($status === 200) return ['ok' => true, 'message' => 'Clé valide : Gemini (' . $cfg['model'] . ') répond.'];
+    if ($status === 0) {
+        return ['ok' => false, 'message' => card_login_explain_transport_error($transportError)];
+    }
     $msg = json_decode((string)$raw, true)['error']['message'] ?? '';
     $hint = match (true) {
-        $status === 0                   => 'serveur injoignable depuis l\'hébergement',
         $status === 400 || $status === 403 => 'clé refusée',
         $status === 404                 => 'modèle « ' . $cfg['model'] . ' » introuvable',
         $status === 429                 => 'quota atteint',
