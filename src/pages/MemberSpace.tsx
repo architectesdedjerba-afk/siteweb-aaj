@@ -414,6 +414,18 @@ export const MemberSpacePage = () => {
     const expiresMs = firstUsedMs + 24 * 60 * 60 * 1000;
     return Date.now() < expiresMs ? ('in-trial' as const) : ('expired' as const);
   })();
+  // Accès réservé aux adhérents à jour : un membre dont la cotisation de
+  // l'année en cours n'est pas payée est bloqué (même écran que la fin
+  // d'essai). Exemptés : admins / représentants / super-admin, comptes
+  // d'administration externes (INP) et membres en période d'essai de 24h.
+  const cotisationBlocked = (() => {
+    if (!userProfile || mustChangePassword) return false;
+    if (isAdmin || isRepresentative) return false;
+    if (userProfile.role === 'agent-administration') return false;
+    if (trialState === 'pre-use' || trialState === 'in-trial' || trialState === 'expired') return false;
+    const yearLabel = String(new Date().getFullYear());
+    return !userProfile.cotisations?.[yearLabel]?.paid;
+  })();
   const trialExpiresAtMs =
     userProfile?.trialFirstUsedAt
       ? new Date(userProfile.trialFirstUsedAt).getTime() + 24 * 60 * 60 * 1000
@@ -3258,7 +3270,7 @@ export const MemberSpacePage = () => {
             </motion.div>
           </div>
         )}
-        {trialState === 'expired' && (
+        {(trialState === 'expired' || cotisationBlocked) && (
           <div className="fixed inset-0 z-[180] flex items-center justify-center p-4">
             <div className="absolute inset-0 bg-aaj-dark/95 backdrop-blur-sm" />
             <motion.div
@@ -3273,14 +3285,26 @@ export const MemberSpacePage = () => {
                   </div>
                   <div>
                     <span className="text-[10px] uppercase tracking-[3px] text-red-600 font-black block">
-                      Période d&apos;essai expirée
+                      {cotisationBlocked
+                        ? `Cotisation ${new Date().getFullYear()} non réglée`
+                        : <>Période d&apos;essai expirée</>}
                     </span>
                     <h3 className="text-xl font-black uppercase tracking-tight text-aaj-dark mt-1">
                       Cotisation requise pour continuer
                     </h3>
                     <p className="text-[11px] text-aaj-gray font-bold uppercase tracking-widest mt-2 leading-relaxed">
-                      Vos 24h d&apos;accès d&apos;essai sont écoulées. Réglez votre
-                      cotisation annuelle pour réactiver votre compte.
+                      {cotisationBlocked ? (
+                        <>
+                          L&apos;espace adhérents est réservé aux membres à jour de leur
+                          cotisation. Réglez votre cotisation {new Date().getFullYear()} pour
+                          réactiver votre accès.
+                        </>
+                      ) : (
+                        <>
+                          Vos 24h d&apos;accès d&apos;essai sont écoulées. Réglez votre
+                          cotisation annuelle pour réactiver votre compte.
+                        </>
+                      )}
                     </p>
                   </div>
                 </div>
