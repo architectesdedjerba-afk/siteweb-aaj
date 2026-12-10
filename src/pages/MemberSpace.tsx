@@ -166,6 +166,7 @@ const PartnersPageEditor = lazy(() =>
 import { api as apiClient } from '../lib/api';
 import { isMobileApp } from '../lib/appMode';
 import { useNotifications } from '../lib/NotificationContext';
+import { useToast } from '../lib/toast';
 
 /**
  * Petit fallback affiché pendant le chargement async d'un onglet/composant
@@ -243,6 +244,7 @@ export const MemberSpacePage = () => {
   const [activeTab, setActiveTab] = useState('dashboard');
   const [searchParams, setSearchParams] = useSearchParams();
   const { openPanel: openNotifPanel } = useNotifications();
+  const { info: toastInfo } = useToast();
   const [isSaving, setIsSaving] = useState(false);
   const [annuaireViewMode, setAnnuaireViewMode] = useState<'grid' | 'list'>('grid');
   const [editingMember, setEditingMember] = useState<any>(null);
@@ -496,6 +498,60 @@ export const MemberSpacePage = () => {
     next.set('tab', id);
     setSearchParams(next, { replace: true });
   };
+
+  // Lien profond depuis une notification : ?open=<id>. On attend que
+  // l'élément soit rendu (données chargées), on le fait défiler à l'écran
+  // et on le met en surbrillance. Les composants UNESCO ouvrent eux-mêmes
+  // le dossier (prop dédiée) ; ici on se contente de nettoyer l'URL.
+  const notifOpenId = searchParams.get('open');
+  useEffect(() => {
+    if (!notifOpenId) return;
+    const tab = searchParams.get('tab') || activeTab;
+    const clearParam = () => {
+      const next = new URLSearchParams(window.location.search);
+      next.delete('open');
+      setSearchParams(next, { replace: true });
+    };
+    if (tab === 'admin-unesco-requests' || tab === 'unesco') {
+      // Laisse le temps au composant (lazy) de lire la prop puis nettoie.
+      const t = window.setTimeout(clearParam, 4000);
+      return () => window.clearTimeout(t);
+    }
+    if (tab === 'commissions') {
+      const pv = commissionPVs.find((p: any) => p.id === notifOpenId);
+      if (pv) {
+        if (pv.town && pv.town !== selectedCommune) setSelectedCommune(pv.town);
+        if (pv.archivedAt && !showArchivedPVs) setShowArchivedPVs(true);
+      }
+    }
+    let tries = 0;
+    const timer = window.setInterval(() => {
+      tries += 1;
+      const el = document.querySelector<HTMLElement>(
+        `[data-notif-target="${CSS.escape(notifOpenId)}"]`
+      );
+      if (el) {
+        window.clearInterval(timer);
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        const prev = { boxShadow: el.style.boxShadow, background: el.style.backgroundColor, transition: el.style.transition };
+        el.style.transition = 'box-shadow .4s, background-color .4s';
+        el.style.boxShadow = 'inset 0 0 0 3px rgba(37, 99, 235, .55)';
+        el.style.backgroundColor = 'rgba(219, 234, 254, .7)';
+        window.setTimeout(() => {
+          el.style.boxShadow = prev.boxShadow;
+          el.style.backgroundColor = prev.background;
+          window.setTimeout(() => (el.style.transition = prev.transition), 500);
+        }, 4000);
+        clearParam();
+      } else if (tries >= 40) {
+        window.clearInterval(timer);
+        toastInfo('Cet élément a déjà été traité ou n’est plus disponible.');
+        clearParam();
+      }
+    }, 250);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [notifOpenId, activeTab, commissionPVs.length]);
 
   // Lit ?tab=... au chargement (ex: lien depuis le drawer cloche).
   useEffect(() => {
@@ -3830,6 +3886,7 @@ export const MemberSpacePage = () => {
                             return (
                             <div
                               key={pv.id || idx}
+                              data-notif-target={pv.id}
                               className={[
                                 'p-6 border rounded bg-white hover:border-aaj-royal group transition-all space-y-4',
                                 isArchived
@@ -5059,6 +5116,7 @@ export const MemberSpacePage = () => {
                               return (
                                 <li
                                   key={app.id}
+                                  data-notif-target={app.id}
                                   className="p-5 flex flex-col md:flex-row md:items-center md:justify-between gap-4"
                                 >
                                   <div className="flex-1 min-w-0">
@@ -6472,6 +6530,7 @@ export const MemberSpacePage = () => {
                       {adminMessages.map((msg) => (
                         <div
                           key={msg.id}
+                          data-notif-target={msg.id}
                           className={`p-8 border rounded transition-all ${msg.status === 'unread' ? 'bg-blue-50/30 border-aaj-royal/30' : 'bg-white border-aaj-border opacity-70'}`}
                         >
                           <div className="flex flex-col md:flex-row justify-between gap-8">
@@ -7356,6 +7415,7 @@ export const MemberSpacePage = () => {
                           .map((request) => (
                             <div
                               key={request.id}
+                              data-notif-target={request.id}
                               className="border border-aaj-border rounded bg-white overflow-hidden shadow-sm"
                             >
                               <div className="p-6 bg-slate-50 border-b border-aaj-border flex justify-between items-center">
@@ -7762,7 +7822,7 @@ export const MemberSpacePage = () => {
                     exit={{ opacity: 0, x: -10 }}
                   >
                     <Suspense fallback={<TabLoader />}>
-                      <UnescoMemberView canSubmit={can('unesco_permits_submit') || isAdmin} />
+                      <UnescoMemberView canSubmit={can('unesco_permits_submit') || isAdmin} initialPermitId={notifOpenId} />
                     </Suspense>
                   </motion.div>
                 )}
@@ -7789,7 +7849,7 @@ export const MemberSpacePage = () => {
                       exit={{ opacity: 0, x: -10 }}
                     >
                       <Suspense fallback={<TabLoader />}>
-                        <UnescoAdminRequests />
+                        <UnescoAdminRequests initialOpenId={notifOpenId} />
                       </Suspense>
                     </motion.div>
                   )}

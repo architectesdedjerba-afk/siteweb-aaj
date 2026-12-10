@@ -557,10 +557,24 @@ const TYPE_TARGET_TAB: Record<string, string> = {
   unesco_permit_status: 'unesco',
 };
 
-export const resolveNotificationLink = (n: Pick<Notification, 'type' | 'link'>): string | null => {
+const DATA_ID_KEYS = ['applicationId', 'requestId', 'messageId', 'pvId', 'permitId'];
+
+export const resolveNotificationLink = (
+  n: Pick<Notification, 'type' | 'link' | 'data'>
+): string | null => {
   const tab = TYPE_TARGET_TAB[n.type];
-  const link = (n.link || '').trim();
-  if (!link) return tab ? `/espace-adherents?tab=${tab}` : null;
-  if (tab && /^\/espace-adherents\/?$/.test(link)) return `/espace-adherents?tab=${tab}`;
+  let link = (n.link || '').trim();
+  if (!link || (tab && /^\/espace-adherents\/?$/.test(link))) {
+    link = tab ? `/espace-adherents?tab=${tab}` : '';
+  }
+  if (!link) return null;
+  // Cible précise : ajoute ?open=<id> pour ouvrir directement l'élément.
+  if (link.startsWith('/espace-adherents') && !/[?&]open=/.test(link)) {
+    const data = (n.data || {}) as Record<string, unknown>;
+    const key = DATA_ID_KEYS.find((k) => data[k] != null && String(data[k]) !== '');
+    if (key) {
+      link += `${link.includes('?') ? '&' : '?'}open=${encodeURIComponent(String(data[key]))}`;
+    }
+  }
   return link;
 };

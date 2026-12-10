@@ -60,19 +60,24 @@ type SubTab = 'map' | 'documents' | 'permits';
 
 interface UnescoMemberViewProps {
   canSubmit: boolean;
+  /** Ouvre directement ce dossier (lien depuis une notification). */
+  initialPermitId?: string | null;
 }
 
-export function UnescoMemberView({ canSubmit }: UnescoMemberViewProps) {
+export function UnescoMemberView({ canSubmit, initialPermitId }: UnescoMemberViewProps) {
   const statuses = useFetchPermitStatuses();
   return (
     <PermitStatusesProvider statuses={statuses}>
-      <UnescoMemberViewInner canSubmit={canSubmit} />
+      <UnescoMemberViewInner canSubmit={canSubmit} initialPermitId={initialPermitId} />
     </PermitStatusesProvider>
   );
 }
 
-function UnescoMemberViewInner({ canSubmit }: UnescoMemberViewProps) {
-  const [tab, setTab] = useState<SubTab>('map');
+function UnescoMemberViewInner({ canSubmit, initialPermitId }: UnescoMemberViewProps) {
+  const [tab, setTab] = useState<SubTab>(initialPermitId && canSubmit ? 'permits' : 'map');
+  useEffect(() => {
+    if (initialPermitId && canSubmit) setTab('permits');
+  }, [initialPermitId, canSubmit]);
   const [geojson, setGeojson] = useState<UnescoGeoJson | null>(null);
   const [zones, setZones] = useState<UnescoZone[]>([]);
   const [documents, setDocuments] = useState<UnescoDocument[]>([]);
@@ -184,6 +189,7 @@ function UnescoMemberViewInner({ canSubmit }: UnescoMemberViewProps) {
           zonesById={zonesById}
           docsById={docsById}
           onReload={loadAll}
+          initialPermitId={initialPermitId}
         />
       )}
     </div>
@@ -746,7 +752,9 @@ function PermitsTab({
   zonesById,
   docsById,
   onReload,
+  initialPermitId,
 }: {
+  initialPermitId?: string | null;
   permits: UnescoPermit[];
   geojson: UnescoGeoJson | null;
   zones: UnescoZone[];
@@ -763,6 +771,14 @@ function PermitsTab({
     setSelected(item);
     setMode('detail');
   };
+
+  useEffect(() => {
+    if (!initialPermitId) return;
+    openDetail(initialPermitId).catch(() => {
+      /* dossier introuvable : on reste sur la liste */
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialPermitId]);
 
   const openForm = (permit: UnescoPermit | null) => {
     setEditing(permit);

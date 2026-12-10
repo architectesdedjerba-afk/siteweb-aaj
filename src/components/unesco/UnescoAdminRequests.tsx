@@ -76,16 +76,16 @@ const PERMIT_PIN_COLORS: Record<string, string> = {
 const pinColorFor = (status: string): string =>
   PERMIT_PIN_COLORS[status] ?? PERMIT_PIN_COLORS.submitted;
 
-export function UnescoAdminRequests() {
+export function UnescoAdminRequests({ initialOpenId }: { initialOpenId?: string | null } = {}) {
   const fetched = useFetchPermitStatuses();
   return (
     <PermitStatusesProvider statuses={fetched}>
-      <UnescoAdminRequestsInner />
+      <UnescoAdminRequestsInner initialOpenId={initialOpenId} />
     </PermitStatusesProvider>
   );
 }
 
-function UnescoAdminRequestsInner() {
+function UnescoAdminRequestsInner({ initialOpenId }: { initialOpenId?: string | null }) {
   const statuses = usePermitStatuses();
   // Filter chips are derived from the live status list — admin renames
   // and custom statuses surface here without code changes. Initial
@@ -114,6 +114,11 @@ function UnescoAdminRequestsInner() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selectedDetail, setSelectedDetail] = useState<UnescoPermit | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+
+  // Ouverture directe depuis une notification (?open=<permitId>).
+  useEffect(() => {
+    if (initialOpenId) setSelectedId(initialOpenId);
+  }, [initialOpenId]);
 
   const loadList = useCallback(
     async (silent = false) => {
