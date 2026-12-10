@@ -62,6 +62,7 @@ import {
   ArrowUpDown,
   Smartphone,
   CreditCard,
+  Megaphone,
 } from 'lucide-react';
 import {
   // auth API
@@ -167,6 +168,10 @@ import { api as apiClient } from '../lib/api';
 import { isMobileApp } from '../lib/appMode';
 import { useNotifications } from '../lib/NotificationContext';
 import { useToast } from '../lib/toast';
+import { AdCarousel, AdShowcase, AdSidebarSlot } from '../components/ads/AdSpace';
+import { PartnerAdsPortal } from '../components/ads/PartnerAdsPortal';
+import { AdsAdmin } from '../components/ads/AdsAdmin';
+import { useLiveAds } from '../lib/partnerAds';
 
 /**
  * Petit fallback affiché pendant le chargement async d'un onglet/composant
@@ -457,11 +462,40 @@ export const MemberSpacePage = () => {
     return userRole?.permissions?.[key] === true;
   };
 
+  // Espace publicitaire partenaires. Les comptes « partner » (accès limité)
+  // ne voient pas la vitrine adhérents, seulement leur portail.
+  const isPartnerAccount = userProfile?.role === 'partner';
+  const liveAds = useLiveAds(
+    Boolean(user) && !isPartnerAccount && (isAdmin || userProfile?.status === 'active')
+  );
+  const canManageAds = can('ads_manage');
+  const [adsPendingCount, setAdsPendingCount] = useState(0);
+  useEffect(() => {
+    if (!user || !canManageAds) {
+      setAdsPendingCount(0);
+      return;
+    }
+    let cancelled = false;
+    const fetchCount = () =>
+      apiClient
+        .list('partner_ads', { where: [['status', '=', 'pending']] })
+        .then((r) => !cancelled && setAdsPendingCount(r.items.length))
+        .catch(() => {});
+    fetchCount();
+    const iv = setInterval(fetchCount, 60_000);
+    return () => {
+      cancelled = true;
+      clearInterval(iv);
+    };
+  }, [user, canManageAds]);
+
   const chatModerator = isAdmin || userRole?.permissions?.chat_manage === true;
   // Only the admin "Modération Discussions" tab badge is needed here; the
   // floating widget computes its own unread count for members.
   const { pendingApproval: chatPendingApprovals } = useChatBadge(
-    user?.uid ?? null,
+    // Seulement pour les rôles ayant accès à la messagerie (pas les
+    // comptes partenaires) — et une fois le rôle chargé.
+    chatModerator || can('chat_use') ? (user?.uid ?? null) : null,
     chatModerator
   );
 
@@ -585,6 +619,7 @@ export const MemberSpacePage = () => {
       annuaire: 'annuaire_view',
       jobs: 'jobs_view',
       unesco: 'unesco_view',
+      'partner-ads': 'ads_submit',
       settings: null,
     };
     const currentPerm = tabPerm[activeTab];
@@ -598,6 +633,7 @@ export const MemberSpacePage = () => {
       'member-partners',
       'jobs',
       'unesco',
+      'partner-ads',
       'documents',
       'settings',
     ];
@@ -3028,8 +3064,13 @@ export const MemberSpacePage = () => {
             { id: 'annuaire', icon: <Users size={18} />, label: 'Annuaire des Membres', badge: 0, perm: 'annuaire_view' },
             { id: 'jobs', icon: <Briefcase size={18} />, label: 'Emplois & Stages', badge: 0, perm: 'jobs_view' },
             { id: 'unesco', icon: <Landmark size={18} />, label: 'Djerba UNESCO', badge: 0, perm: 'unesco_view' },
+            { id: 'partner-ads', icon: <Megaphone size={18} />, label: 'Mes publicités', badge: 0, perm: 'ads_submit' },
             { id: 'settings', icon: <Settings size={18} />, label: 'Mon Profil', badge: 0, perm: null },
-          ].filter((item) => item.perm === null || can(item.perm)).map((item) => (
+          ]
+            // « Mes publicités » est le portail des comptes partenaires ; les
+            // gestionnaires passent par « Publicités Partenaires ».
+            .filter((item) => !(item.id === 'partner-ads' && canManageAds))
+            .filter((item) => item.perm === null || can(item.perm)).map((item) => (
             <button
               key={item.id}
               onClick={() => selectTab(item.id)}
@@ -3064,6 +3105,7 @@ export const MemberSpacePage = () => {
             Contacter l&apos;administration
           </button>
         </div>
+        <AdSidebarSlot ads={liveAds} />
         {(() => {
           const adminItems = [
             { id: 'admin-roles', icon: <KeyRound size={18} />, label: 'Rôles & Permissions', perm: 'roles_manage' },
@@ -3076,6 +3118,13 @@ export const MemberSpacePage = () => {
               badge: membershipApplications.filter((a: any) => (a.status || 'pending') === 'pending').length,
             },
             { id: 'admin-partners', icon: <Shield size={18} />, label: 'Gérer Partenaires', perm: 'partners_manage' },
+            {
+              id: 'admin-ads',
+              icon: <Megaphone size={18} />,
+              label: 'Publicités Partenaires',
+              perm: 'ads_manage',
+              badge: adsPendingCount,
+            },
             {
               id: 'admin-profile-requests',
               icon: <CheckCircle2 size={18} />,
@@ -3420,12 +3469,14 @@ export const MemberSpacePage = () => {
             <div className="mt-4 md:mt-0 flex items-center gap-4">
               <div className="text-right">
                 <span className="block text-[10px] uppercase font-black tracking-widest text-aaj-gray">
-                  Statut Adhérent
+                  {isPartnerAccount ? 'Statut' : 'Statut Adhérent'}
                 </span>
                 <span className="text-sm font-bold text-aaj-royal uppercase tracking-widest">
                   {userProfile?.role === 'admin'
                     ? 'Administrateur'
-                    : userProfile?.role === 'representative'
+                    : isPartnerAccount
+                      ? 'Partenaire'
+                      : userProfile?.role === 'representative'
                       ? 'Représentant'
                       : 'Membre Actif 2026'}
                 </span>
@@ -3531,6 +3582,12 @@ export const MemberSpacePage = () => {
                         </div>
                       </div>
                     </div>
+
+                    {/* Espace publicitaire : offres & nouveaux produits des partenaires */}
+                    <AdCarousel
+                      ads={liveAds}
+                      onSeeAll={can('partners_view') ? () => setActiveTab('member-partners') : undefined}
+                    />
 
                     {/* Quick Access Stats */}
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
@@ -6507,6 +6564,28 @@ export const MemberSpacePage = () => {
                   </motion.div>
                 )}
 
+                {activeTab === 'partner-ads' && can('ads_submit') && user && (
+                  <motion.div
+                    key="partner-ads"
+                    initial={{ opacity: 0, x: 10 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: -10 }}
+                  >
+                    <PartnerAdsPortal uid={user.uid} />
+                  </motion.div>
+                )}
+
+                {activeTab === 'admin-ads' && can('ads_manage') && (
+                  <motion.div
+                    key="admin-ads"
+                    initial={{ opacity: 0, x: 10 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: -10 }}
+                  >
+                    <AdsAdmin canCreateAccounts={can('accounts_create')} />
+                  </motion.div>
+                )}
+
                 {activeTab === 'admin-messages' && can('messages_inbox') && (
                   <motion.div
                     key="admin-messages"
@@ -7727,6 +7806,8 @@ export const MemberSpacePage = () => {
                         </button>
                       </div>
                     </div>
+
+                    <AdShowcase ads={liveAds} />
 
                     {partnersViewMode === 'grid' ? (
                       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
@@ -9364,9 +9445,11 @@ export const MemberSpacePage = () => {
             two near-identical messaging icons. Lazy-loaded : pas de fallback
             visible (le widget est en bas-droite, son apparition différée
             d'~50ms est invisible). */}
-        <Suspense fallback={null}>
-          <ChatFloatingWidget />
-        </Suspense>
+        {can('chat_use') && (
+          <Suspense fallback={null}>
+            <ChatFloatingWidget />
+          </Suspense>
+        )}
 
         {/* Overlay sidebar — portaled to <body> so `position: fixed`
             anchors to the viewport regardless of any transform / filter /

@@ -23,6 +23,10 @@ function handle_collections(string $method, array $rest): void
             contact_messages_reply($id);
             return;
         }
+        if ($name === 'partner_ads' && $action === 'click' && $method === 'POST') {
+            partner_ads_track_click($id);
+            return;
+        }
         json_error('not_found', 'Action inconnue.', 404);
     }
 
@@ -225,10 +229,16 @@ function build_specs(): array
             'joined' => $r['joined'],
             'isVisible' => (bool)$r['is_visible'],
             'website' => $r['website'],
+            // Compte autorisé à publier pour ce partenaire — exposé
+            // uniquement aux gestionnaires et au partenaire lui-même.
+            'accountUid' => partner_account_uid_visible($r) ? ($r['account_uid'] ?? null) : null,
             'createdAt' => iso_datetime($r['created_at']),
         ],
         'toRow' => function (array $p) {
             $row = [];
+            if (array_key_exists('accountUid', $p)) {
+                $row['account_uid'] = ($p['accountUid'] === null || $p['accountUid'] === '') ? null : (string)$p['accountUid'];
+            }
             if (array_key_exists('name', $p))      $row['name'] = $p['name'];
             if (array_key_exists('logoUrl', $p))   $row['logo_url'] = $p['logoUrl'];
             if (array_key_exists('category', $p))  $row['category'] = $p['category'];
@@ -241,8 +251,216 @@ function build_specs(): array
         'canList' => fn(?array $u) => true,
         'canGet'  => fn(?array $u, array $r) => true,
         'canCreate' => fn(?array $u, array $p) => $u && (is_admin($u) || user_has_permission($u, 'partners_manage')),
-        'canUpdate' => fn(array $u, array $r, array $patch) => is_admin($u) || user_has_permission($u, 'partners_manage'),
+        'canUpdate' => function (array $u, array $r, array $patch): bool {
+            if (is_admin($u) || user_has_permission($u, 'partners_manage')) return true;
+            // Un gestionnaire des publicités peut (dé)lier un compte partenaire.
+            if (user_has_permission($u, 'ads_manage')) {
+                return array_keys($patch) === ['accountUid'];
+            }
+            return false;
+        },
         'canDelete' => fn(array $u, array $r) => is_admin($u) || user_has_permission($u, 'partners_manage'),
+    ];
+
+    // ---------------- partner_ads ----------------
+    // Espace publicitaire : les partenaires (rôle « partner ») déposent des
+    // visuels cliquables (offres / nouveaux produits). Chaque dépôt ou
+    // modification repasse en « pending » jusqu'à validation par un
+    // gestionnaire (ads_manage). Les adhérents actifs ne voient que les
+    // publicités approuvées dont la période de diffusion est en cours.
+    $specs['partner_ads'] = [
+        'table' => 'partner_ads',
+        'idColumn' => 'id',
+        'orderBy' => ['created_at', 'DESC'],
+        'toView' => function (array $r): array {
+            $u = current_user();
+            $privileged = $u && (partner_ads_is_manager($u) || ($r['owner_uid'] ?? null) === $u['uid']);
+            return [
+                'id' => $r['id'],
+                'partnerId' => $r['partner_id'],
+                'partnerName' => $r['partner_name'],
+                'partnerLogo' => $r['partner_logo'],
+                'partnerTier' => $r['partner_tier'],
+                'kind' => $r['kind'],
+                'title' => $r['title'],
+                'description' => $r['description'],
+                'imageUrl' => $r['image_url'],
+                'imageFileId' => $r['image_file_id'],
+                'linkUrl' => $r['link_url'],
+                'ctaLabel' => $r['cta_label'],
+                'promoCode' => $r['promo_code'],
+                'startsAt' => $r['starts_at'],
+                'endsAt' => $r['ends_at'],
+                'status' => $r['status'],
+                // Données internes : réservées au partenaire et aux gestionnaires.
+                'ownerUid' => $privileged ? $r['owner_uid'] : null,
+                'reviewNote' => $privileged ? $r['review_note'] : null,
+                'reviewedAt' => $privileged ? iso_datetime($r['reviewed_at']) : null,
+                'clicks' => $privileged ? (int)$r['clicks'] : null,
+                'updatedAt' => iso_datetime($r['updated_at']),
+                'createdAt' => iso_datetime($r['created_at']),
+            ];
+        },
+        'toRow' => function (array $p): array {
+            $row = [];
+            $map = [
+                'partnerId' => 'partner_id', 'partnerName' => 'partner_name',
+                'partnerLogo' => 'partner_logo', 'partnerTier' => 'partner_tier',
+                'ownerUid' => 'owner_uid', 'kind' => 'kind', 'title' => 'title',
+                'description' => 'description', 'imageUrl' => 'image_url',
+                'imageFileId' => 'image_file_id', 'linkUrl' => 'link_url',
+                'ctaLabel' => 'cta_label', 'promoCode' => 'promo_code',
+                'startsAt' => 'starts_at', 'endsAt' => 'ends_at', 'status' => 'status',
+                'reviewNote' => 'review_note', 'reviewedBy' => 'reviewed_by',
+                'reviewedAt' => 'reviewed_at', 'updatedAt' => 'updated_at',
+            ];
+            foreach ($map as $k => $col) {
+                if (array_key_exists($k, $p)) $row[$col] = $p[$k] === '' ? null : $p[$k];
+            }
+            return $row;
+        },
+        'validateCreate' => function (array $p): void {
+            partner_ads_validate($p, true);
+        },
+        'beforeInsert' => function (array $p): array {
+            $u = current_user();
+            $p = partner_ads_whitelist($p, partner_ads_is_manager($u) ? ['partnerId'] : []);
+            $p['ownerUid'] = $u['uid'] ?? null;
+            $p['status'] = 'pending';
+            // Le dépôt d'un gestionnaire est publié directement.
+            if ($u && partner_ads_is_manager($u)) {
+                $p['status'] = 'approved';
+                $p['reviewedBy'] = $u['uid'];
+                $p['reviewedAt'] = gmdate('Y-m-d H:i:s');
+            }
+            // Identité du partenaire : déduite du compte (jamais du client).
+            $partner = null;
+            if (!empty($p['partnerId']) && $u && partner_ads_is_manager($u)) {
+                $partner = partner_ads_load_partner_by_id((string)$p['partnerId']);
+            } elseif ($u) {
+                $partner = partner_ads_load_partner_for_account($u['uid']);
+            }
+            $p['partnerId'] = $partner['id'] ?? null;
+            $p['partnerName'] = $partner['name'] ?? ($u['display_name'] ?? null);
+            $p['partnerLogo'] = $partner['logo_url'] ?? null;
+            $p['partnerTier'] = $partner['level'] ?? ($partner['category'] ?? null);
+            $p['updatedAt'] = gmdate('Y-m-d H:i:s');
+            return $p;
+        },
+        'afterInsert' => function (array $row, array $view, array $payload): void {
+            if (($row['status'] ?? '') !== 'pending') return;
+            push_notifications_to_users(partner_ads_manager_uids(), [
+                'type'     => 'partner_ad_submitted',
+                'title'    => 'Nouvelle publicité à valider',
+                'body'     => trim((string)($row['partner_name'] ?? '') . ' — ' . (string)($row['title'] ?? ''), ' —'),
+                'link'     => '/espace-adherents?tab=admin-ads',
+                'icon'     => 'megaphone',
+                'priority' => 'normal',
+                'data'     => ['adId' => $row['id']],
+            ]);
+        },
+        'beforeUpdate' => function (array $u, array $r, array $patch): array {
+            if (partner_ads_is_manager($u)) {
+                $patch = partner_ads_whitelist($patch, ['status', 'reviewNote', 'partnerId']);
+                if (isset($patch['status'])) {
+                    if (!in_array($patch['status'], ['pending', 'approved', 'rejected', 'paused'], true)) {
+                        json_error('invalid_input', 'Statut invalide.', 400);
+                    }
+                    if ($patch['status'] !== $r['status'] && in_array($patch['status'], ['approved', 'rejected'], true)) {
+                        $patch['reviewedBy'] = $u['uid'];
+                        $patch['reviewedAt'] = gmdate('Y-m-d H:i:s');
+                    }
+                }
+                if (array_key_exists('partnerId', $patch)) {
+                    $partner = $patch['partnerId'] ? partner_ads_load_partner_by_id((string)$patch['partnerId']) : null;
+                    $patch['partnerId'] = $partner['id'] ?? null;
+                    if ($partner) {
+                        $patch['partnerName'] = $partner['name'];
+                        $patch['partnerLogo'] = $partner['logo_url'];
+                        $patch['partnerTier'] = $partner['level'] ?? $partner['category'];
+                    }
+                }
+            } else {
+                // Partenaire propriétaire : contenu + pause / remise en ligne.
+                $patch = partner_ads_whitelist($patch, ['status']);
+                $statusReq = $patch['status'] ?? null;
+                unset($patch['status']);
+                $contentChanged = count($patch) > 0;
+                if ($contentChanged) {
+                    partner_ads_validate(array_merge(partner_ads_row_to_payload($r), $patch), false);
+                    // Toute modification repasse en validation.
+                    $patch['status'] = 'pending';
+                    $patch['reviewNote'] = null;
+                } elseif ($statusReq === 'paused') {
+                    $patch['status'] = 'paused';
+                } elseif ($statusReq === 'pending') {
+                    // Reprise après pause / nouvelle soumission après refus.
+                    $patch['status'] = 'pending';
+                } elseif ($statusReq !== null && $statusReq !== $r['status']) {
+                    json_error('forbidden', 'Changement de statut non autorisé.', 403);
+                }
+            }
+            if (partner_ads_is_manager($u)
+                && array_intersect_key($patch, array_flip(['kind', 'title', 'description', 'imageUrl', 'linkUrl', 'ctaLabel', 'promoCode', 'startsAt', 'endsAt']))) {
+                partner_ads_validate(array_merge(partner_ads_row_to_payload($r), $patch), false);
+            }
+            $patch['updatedAt'] = gmdate('Y-m-d H:i:s');
+            return $patch;
+        },
+        'afterUpdate' => function (array $u, array $before, array $after): void {
+            // Re-soumission par le partenaire (modification ou relance) :
+            // on prévient les gestionnaires.
+            if ($after['status'] === 'pending' && ($after['owner_uid'] ?? null) === $u['uid']
+                && ($before['status'] !== 'pending' || $before['updated_at'] !== $after['updated_at'])) {
+                push_notifications_to_users(partner_ads_manager_uids(), [
+                    'type'     => 'partner_ad_submitted',
+                    'title'    => 'Publicité modifiée à valider',
+                    'body'     => trim((string)($after['partner_name'] ?? '') . ' — ' . (string)($after['title'] ?? ''), ' —'),
+                    'link'     => '/espace-adherents?tab=admin-ads',
+                    'icon'     => 'megaphone',
+                    'priority' => 'normal',
+                    'data'     => ['adId' => $after['id']],
+                ]);
+                return;
+            }
+            // Informe le partenaire de la décision de modération.
+            if ($before['status'] === $after['status']) return;
+            if (!in_array($after['status'], ['approved', 'rejected'], true)) return;
+            if (empty($after['owner_uid']) || $after['owner_uid'] === $u['uid']) return;
+            $ok = $after['status'] === 'approved';
+            push_notifications_to_users([(string)$after['owner_uid']], [
+                'type'     => 'partner_ad_reviewed',
+                'title'    => $ok ? 'Votre publicité est en ligne' : 'Votre publicité a été refusée',
+                'body'     => (string)$after['title'] . (!$ok && !empty($after['review_note']) ? ' — ' . (string)$after['review_note'] : ''),
+                'link'     => '/espace-adherents?tab=partner-ads',
+                'icon'     => 'megaphone',
+                'priority' => 'normal',
+                'data'     => ['adId' => $after['id']],
+            ]);
+        },
+        // Gestionnaires : tout. Partenaires : leurs propres dépôts.
+        // Adhérents : publicités approuvées (période filtrée par canGet).
+        'listFilter' => function (array $u, array $qs): array {
+            if (partner_ads_is_manager($u)) return [];
+            if (is_partner_account($u) || user_has_permission($u, 'ads_submit')) {
+                return [['owner_uid', '=', $u['uid']]];
+            }
+            return [['status', '=', 'approved']];
+        },
+        'canList' => fn(?array $u) => $u !== null && ($u['status'] === 'active' || is_admin($u)),
+        'canGet' => function (?array $u, array $r): bool {
+            if (!$u) return false;
+            if (partner_ads_is_manager($u)) return true;
+            if (($r['owner_uid'] ?? null) === $u['uid']) return true;
+            return is_active_member($u) && partner_ads_is_live($r);
+        },
+        'canCreate' => fn(?array $u, array $p) => $u
+            && ($u['status'] === 'active' || is_admin($u))
+            && (partner_ads_is_manager($u) || user_has_permission($u, 'ads_submit')),
+        'canUpdate' => fn(array $u, array $r, array $patch) => partner_ads_is_manager($u)
+            || (($r['owner_uid'] ?? null) === $u['uid'] && $u['status'] === 'active' && user_has_permission($u, 'ads_submit')),
+        'canDelete' => fn(array $u, array $r) => partner_ads_is_manager($u)
+            || (($r['owner_uid'] ?? null) === $u['uid'] && user_has_permission($u, 'ads_submit')),
     ];
 
     // ---------------- commission_pvs ----------------
@@ -315,8 +533,8 @@ function build_specs(): array
                 'data'     => ['pvId' => $view['id'] ?? null],
             ]);
         },
-        'canList' => fn(?array $u) => $u && (is_admin($u) || ($u['status'] === 'active')),
-        'canGet'  => fn(?array $u, array $r) => $u && (is_admin($u) || ($u['status'] === 'active')),
+        'canList' => fn(?array $u) => is_active_member($u),
+        'canGet'  => fn(?array $u, array $r) => is_active_member($u),
         'canCreate' => fn(?array $u, array $p) => $u && (is_admin($u) || user_has_permission($u, 'commissions_create') || (is_representative($u) && $u['status'] === 'active')),
         'canUpdate' => fn(array $u, array $r, array $patch) => is_admin($u) || user_has_permission($u, 'commissions_create'),
         'canDelete' => fn(array $u, array $r) => is_admin($u) || user_has_permission($u, 'commissions_create'),
@@ -526,8 +744,8 @@ function build_specs(): array
             if (is_admin($u) || user_has_permission($u, 'library_manage')) return [];
             return [['archived', '=', 0]];
         },
-        'canList' => fn(?array $u) => $u && $u['status'] === 'active',
-        'canGet'  => fn(?array $u, array $r) => $u && $u['status'] === 'active'
+        'canList' => fn(?array $u) => is_active_member($u),
+        'canGet'  => fn(?array $u, array $r) => is_active_member($u)
             && (!(int)($r['archived'] ?? 0) || is_admin($u) || user_has_permission($u, 'library_manage')),
         'canCreate' => fn(?array $u, array $p) => $u && (is_admin($u) || user_has_permission($u, 'library_manage')),
         'canUpdate' => fn(array $u, array $r, array $patch) => is_admin($u) || user_has_permission($u, 'library_manage'),
@@ -1110,7 +1328,8 @@ function chat_user_can_access_channel_row(array $u, array $r): bool
 {
     if (is_admin($u) || user_has_permission($u, 'chat_manage')) return true;
     if (($r['status'] ?? 'pending') !== 'approved') return $r['created_by'] === $u['uid'];
-    if ((int)($r['is_all_members'] ?? 0)) return true;
+    // Les comptes partenaires ne font pas partie des canaux « tous les membres ».
+    if ((int)($r['is_all_members'] ?? 0)) return !is_partner_account($u);
     $members = $r['member_uids'];
     if (is_string($members)) $members = json_decode($members, true) ?: [];
     return is_array($members) && in_array($u['uid'], $members, true);
@@ -1265,6 +1484,9 @@ function update_one(array $spec, string $id): void
     if (!($spec['canUpdate'])($user, $row, $patch)) {
         json_error('forbidden', 'Modification non autorisée.', 403);
     }
+    // Optional hook: validate / normalise the patch with knowledge of the
+    // caller and the current row (e.g. force re-review on content change).
+    if (isset($spec['beforeUpdate'])) $patch = ($spec['beforeUpdate'])($user, $row, $patch);
 
     $patchRow = ($spec['toRow'])($patch);
     if (!$patchRow) {
@@ -1280,7 +1502,15 @@ function update_one(array $spec, string $id): void
     $stmt->execute();
 
     $get->execute([$id]);
-    json_response(['item' => ($spec['toView'])($get->fetch())]);
+    $freshRow = $get->fetch();
+    if (isset($spec['afterUpdate'])) {
+        try {
+            ($spec['afterUpdate'])($user, $row, $freshRow);
+        } catch (Throwable $e) {
+            error_log('afterUpdate hook failed for ' . $spec['table'] . ': ' . $e->getMessage());
+        }
+    }
+    json_response(['item' => ($spec['toView'])($freshRow)]);
 }
 
 function delete_one(array $spec, string $id): void
@@ -1382,4 +1612,147 @@ HTML;
         'item' => ($spec['toView'])($fresh),
         'emailSent' => $emailSent,
     ]);
+}
+
+/* -----------------------------------------------------------------
+ * Espace publicitaire partenaires — helpers
+ * ----------------------------------------------------------------- */
+
+function partner_ads_is_manager(?array $u): bool
+{
+    return $u !== null && (is_admin($u) || user_has_permission($u, 'ads_manage'));
+}
+
+function partner_account_uid_visible(array $partnerRow): bool
+{
+    $u = current_user();
+    if (!$u) return false;
+    if (is_admin($u) || user_has_permission($u, 'partners_manage') || user_has_permission($u, 'ads_manage')) return true;
+    return !empty($partnerRow['account_uid']) && $partnerRow['account_uid'] === $u['uid'];
+}
+
+/** Garde uniquement les champs éditables (+ extras autorisés). */
+function partner_ads_whitelist(array $p, array $extra = []): array
+{
+    $editable = ['kind', 'title', 'description', 'imageUrl', 'imageFileId', 'linkUrl',
+                 'ctaLabel', 'promoCode', 'startsAt', 'endsAt'];
+    $keep = array_merge($editable, $extra);
+    return array_intersect_key($p, array_flip($keep));
+}
+
+function partner_ads_row_to_payload(array $r): array
+{
+    return [
+        'kind' => $r['kind'], 'title' => $r['title'], 'description' => $r['description'],
+        'imageUrl' => $r['image_url'], 'linkUrl' => $r['link_url'], 'ctaLabel' => $r['cta_label'],
+        'promoCode' => $r['promo_code'], 'startsAt' => $r['starts_at'], 'endsAt' => $r['ends_at'],
+    ];
+}
+
+function partner_ads_validate(array $p, bool $isCreate): void
+{
+    global $CONFIG;
+    $title = trim((string)($p['title'] ?? ''));
+    if ($title === '') json_error('invalid_input', 'Le titre est requis.', 400);
+    if (mb_strlen($title) > 120) json_error('invalid_input', 'Titre trop long (120 caractères max).', 400);
+    if (mb_strlen((string)($p['description'] ?? '')) > 300) {
+        json_error('invalid_input', 'Description trop longue (300 caractères max).', 400);
+    }
+    if (!in_array($p['kind'] ?? 'offer', ['offer', 'product'], true)) {
+        json_error('invalid_input', 'Type de publicité invalide.', 400);
+    }
+    // Le visuel doit provenir de nos propres uploads (pas de hotlink externe).
+    $img = (string)($p['imageUrl'] ?? '');
+    $base = rtrim((string)($CONFIG['site']['uploads_base'] ?? '/api/files'), '/') . '/';
+    if ($isCreate || array_key_exists('imageUrl', $p)) {
+        if ($img === '' || strpos($img, $base) !== 0) {
+            json_error('invalid_input', 'Visuel requis (image déposée via le formulaire).', 400);
+        }
+    }
+    $link = trim((string)($p['linkUrl'] ?? ''));
+    if ($link !== '') {
+        $scheme = strtolower((string)parse_url($link, PHP_URL_SCHEME));
+        if (!filter_var($link, FILTER_VALIDATE_URL) || !in_array($scheme, ['http', 'https'], true)) {
+            json_error('invalid_input', 'Lien invalide : utilisez une adresse http(s)://', 400);
+        }
+    }
+    foreach (['startsAt', 'endsAt'] as $k) {
+        $v = (string)($p[$k] ?? '');
+        if ($v !== '' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $v)) {
+            json_error('invalid_input', 'Date invalide (AAAA-MM-JJ).', 400);
+        }
+    }
+    if (!empty($p['startsAt']) && !empty($p['endsAt']) && $p['endsAt'] < $p['startsAt']) {
+        json_error('invalid_input', 'La date de fin précède la date de début.', 400);
+    }
+    if (mb_strlen((string)($p['ctaLabel'] ?? '')) > 40) json_error('invalid_input', 'Libellé du bouton trop long.', 400);
+    if (mb_strlen((string)($p['promoCode'] ?? '')) > 40) json_error('invalid_input', 'Code promo trop long.', 400);
+}
+
+/** Publiée et dans sa période de diffusion. */
+function partner_ads_is_live(array $r): bool
+{
+    if (($r['status'] ?? '') !== 'approved') return false;
+    $today = gmdate('Y-m-d');
+    if (!empty($r['starts_at']) && $r['starts_at'] > $today) return false;
+    if (!empty($r['ends_at']) && $r['ends_at'] < $today) return false;
+    return true;
+}
+
+function partner_ads_load_partner_by_id(string $id): ?array
+{
+    $stmt = db()->prepare('SELECT * FROM partners WHERE id = ? LIMIT 1');
+    $stmt->execute([$id]);
+    return $stmt->fetch() ?: null;
+}
+
+function partner_ads_load_partner_for_account(string $uid): ?array
+{
+    try {
+        $stmt = db()->prepare('SELECT * FROM partners WHERE account_uid = ? LIMIT 1');
+        $stmt->execute([$uid]);
+        return $stmt->fetch() ?: null;
+    } catch (Throwable $e) {
+        return null; // colonne absente sur une base non migrée
+    }
+}
+
+/** Admins + rôles disposant de ads_manage. */
+function partner_ads_manager_uids(): array
+{
+    $uids = admin_recipient_uids();
+    try {
+        $roles = [];
+        foreach (db()->query('SELECT id, permissions, is_all_access FROM roles')->fetchAll() as $role) {
+            $perms = json_decode((string)$role['permissions'], true) ?: [];
+            if ((int)$role['is_all_access'] || !empty($perms['ads_manage'])) $roles[] = (string)$role['id'];
+        }
+        if ($roles) {
+            $in = implode(',', array_fill(0, count($roles), '?'));
+            $stmt = db()->prepare("SELECT uid FROM users WHERE status = 'active' AND role IN ($in)");
+            $stmt->execute($roles);
+            foreach ($stmt->fetchAll() as $row) $uids[] = (string)$row['uid'];
+        }
+    } catch (Throwable $e) {
+        error_log('partner_ads_manager_uids: ' . $e->getMessage());
+    }
+    return array_values(array_unique($uids));
+}
+
+/**
+ * POST /collections/partner_ads/<id>/click
+ * Compteur de clics (statistique fournie au partenaire). Seuls les clics
+ * d'adhérents sur une publicité en ligne sont comptés.
+ */
+function partner_ads_track_click(string $id): void
+{
+    $u = require_auth();
+    $stmt = db()->prepare('SELECT * FROM partner_ads WHERE id = ? LIMIT 1');
+    $stmt->execute([$id]);
+    $row = $stmt->fetch();
+    if (!$row) json_error('not_found', 'Publicité introuvable.', 404);
+    if (is_active_member($u) && !is_admin($u) && $row['owner_uid'] !== $u['uid'] && partner_ads_is_live($row)) {
+        db()->prepare('UPDATE partner_ads SET clicks = clicks + 1 WHERE id = ?')->execute([$id]);
+    }
+    json_response(['ok' => true]);
 }

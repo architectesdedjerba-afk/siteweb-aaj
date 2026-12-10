@@ -444,10 +444,12 @@ function resolve_notification_scope(string $scope): array
     $sql = null;
     switch ($scope) {
         case 'all':
-            $sql = "SELECT uid FROM users WHERE archived_at IS NULL";
+            // Les comptes partenaires (accès publicitaire limité) ne reçoivent
+            // pas les diffusions destinées aux adhérents.
+            $sql = "SELECT uid FROM users WHERE role <> 'partner' AND archived_at IS NULL";
             break;
         case 'active':
-            $sql = "SELECT uid FROM users WHERE status = 'active' AND archived_at IS NULL";
+            $sql = "SELECT uid FROM users WHERE status = 'active' AND role <> 'partner' AND archived_at IS NULL";
             break;
         case 'admins':
             $sql = "SELECT uid FROM users WHERE role IN ('admin','super-admin') AND (archived_at IS NULL)";
