@@ -32,10 +32,10 @@ type Phase =
   | 'done'
   | 'failed';
 
-/** Time given to perform each gesture before the first capture. */
-const STEP_LEAD_MS = 2600;
-/** Gap between the two captures of a step. */
-const STEP_GAP_MS = 900;
+/** Pictures taken each time the member presses the capture button. */
+const FRAMES_PER_STEP = 3;
+/** Gap between those pictures (natural hand movement helps the check). */
+const FRAME_GAP_MS = 350;
 
 const sleep = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
 
@@ -69,9 +69,10 @@ export const CardLoginPage = () => {
   const [pairCode, setPairCode] = useState('');
   const [pairBusy, setPairBusy] = useState(false);
   const [stepIndex, setStepIndex] = useState(0);
-  const [countdown, setCountdown] = useState(0);
   const [resultMessage, setResultMessage] = useState('');
   const [hints, setHints] = useState<string[]>([]);
+  const [canRetry, setCanRetry] = useState(false);
+  const [retryBusy, setRetryBusy] = useState(false);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -116,6 +117,7 @@ export const CardLoginPage = () => {
       try {
         const res = await cardLogin.phoneStatus(requestId, phoneSecret);
         if (res.hints) setHints(res.hints);
+        setCanRetry(!!res.canRetry);
         if (res.status === 'approved' || res.status === 'consumed') {
           setResultMessage(res.message);
           setPhase('done');
@@ -169,46 +171,59 @@ export const CardLoginPage = () => {
     }
   };
 
+  const framesRef = useRef<Array<{ step: string; blob: Blob }>>([]);
+  const [shooting, setShooting] = useState(false);
+
   const run = async () => {
+    framesRef.current = [];
+    setStepIndex(0);
     setPhase('capturing');
     // Let React mount the <video> before attaching the stream.
     await sleep(50);
     if (!(await startCamera())) {
       setPhase('intro');
-      return;
     }
-    const video = videoRef.current!;
-    // Wait for the first real frame.
-    for (let i = 0; i < 40 && video.videoWidth === 0; i++) await sleep(100);
+  };
 
-    const frames: Array<{ step: string; blob: Blob }> = [];
+  const cancelCapture = () => {
+    stopCamera();
+    setPhase('intro');
+  };
+
+  /** The member presses the button once the step is in place. */
+  const captureStep = async () => {
+    const video = videoRef.current;
+    if (!video || shooting) return;
+    setShooting(true);
     try {
-      for (let i = 0; i < steps.length; i++) {
-        setStepIndex(i);
-        const lead = i === 0 ? STEP_LEAD_MS + 800 : STEP_LEAD_MS;
-        const end = Date.now() + lead;
-        while (Date.now() < end) {
-          setCountdown(Math.ceil((end - Date.now()) / 1000));
-          await sleep(200);
-        }
-        setCountdown(0);
-        frames.push({ step: steps[i].id, blob: await captureFrame(video) });
-        await sleep(STEP_GAP_MS);
-        frames.push({ step: steps[i].id, blob: await captureFrame(video) });
+      for (let i = 0; i < 40 && video.videoWidth === 0; i++) await sleep(100);
+      for (let k = 0; k < FRAMES_PER_STEP; k++) {
+        if (k > 0) await sleep(FRAME_GAP_MS);
+        framesRef.current.push({ step: steps[stepIndex].id, blob: await captureFrame(video) });
       }
     } catch {
+      setShooting(false);
       stopCamera();
       setError('La capture a échoué. Réessayez.');
       setPhase('intro');
       return;
     }
+    setShooting(false);
+    if (stepIndex + 1 < steps.length) {
+      setStepIndex(stepIndex + 1);
+      return;
+    }
     stopCamera();
+    await upload(framesRef.current);
+  };
 
+  const upload = async (frames: Array<{ step: string; blob: Blob }>) => {
     setPhase('uploading');
     try {
       const res = await cardLogin.verify(requestId, phoneSecret, pairCode, frames);
       setResultMessage(res.message);
       setHints(res.hints ?? []);
+      setCanRetry(!!res.canRetry);
       if (res.status === 'approved' || res.status === 'consumed') setPhase('done');
       else if (res.status === 'review') setPhase('review');
       else {
@@ -218,6 +233,24 @@ export const CardLoginPage = () => {
     } catch (err: any) {
       setError(err?.message || "L'envoi a échoué.");
       setPhase('failed');
+    }
+  };
+
+  const retry = async () => {
+    setRetryBusy(true);
+    try {
+      const res = await cardLogin.retry(requestId, phoneSecret);
+      setSteps(res.steps);
+      setHints([]);
+      setError(null);
+      setCanRetry(false);
+      setPhase('intro');
+    } catch (err: any) {
+      setError(err?.message || 'Impossible de refaire un essai.');
+      setCanRetry(false);
+      setPhase('failed');
+    } finally {
+      setRetryBusy(false);
     }
   };
 
@@ -255,12 +288,20 @@ export const CardLoginPage = () => {
     </div>
   );
 
+  const retryButton = canRetry && (
+    <button type="button" className={button} onClick={retry} disabled={retryBusy}>
+      {retryBusy ? <Loader2 className="animate-spin" size={16} /> : <Camera size={16} />}
+      Refaire un essai
+    </button>
+  );
+
   if (phase === 'failed') {
     return shell(
       <div className="rounded-2xl border border-red-200 bg-aaj-error-soft p-6 space-y-3">
         <ShieldAlert className="text-aaj-error" size={32} />
         <p className="font-bold">{error || 'Connexion refusée.'}</p>
         {hintsList}
+        {retryButton}
         <p className="text-aaj-gray text-sm">
           Pour réessayer, relancez la connexion par carte depuis votre ordinateur et scannez le nouveau
           QR code.
@@ -320,10 +361,10 @@ export const CardLoginPage = () => {
           <p className="font-bold">Préparez votre carte adhérent (la vraie carte, pas une photo).</p>
           <ul className="list-disc pl-5 text-aaj-gray space-y-1">
             <li>Placez-vous dans un endroit bien éclairé.</li>
-            <li>Tenez la carte dans la main, recto visible, en entier dans le cadre.</li>
+            <li>Tenez la carte dans la main, la face avec votre nom et le QR code visible.</li>
             <li>
-              Suivez les {steps.length} consignes qui s&apos;afficheront (environ{' '}
-              {Math.round((steps.length * (STEP_LEAD_MS + STEP_GAP_MS)) / 1000) + 1} secondes).
+              {steps.length} étapes : pour chacune, mettez-vous en place puis appuyez sur
+              « Capturer ». Vous avez tout votre temps.
             </li>
           </ul>
         </div>
@@ -360,8 +401,27 @@ export const CardLoginPage = () => {
           </p>
           <p className="text-xl font-bold">{step?.instruction}</p>
           <p className="text-sky-300 text-sm h-5">
-            {countdown > 0 ? `Capture dans ${countdown}…` : 'Ne bougez plus…'}
+            {shooting ? 'Ne bougez plus…' : 'Appuyez sur « Capturer » quand vous êtes prêt.'}
           </p>
+          <div className="flex gap-3 pt-1">
+            <button
+              type="button"
+              onClick={cancelCapture}
+              disabled={shooting}
+              className="px-4 py-4 rounded border border-white/30 text-[11px] font-black uppercase tracking-[2px] disabled:opacity-50"
+            >
+              Annuler
+            </button>
+            <button
+              type="button"
+              onClick={captureStep}
+              disabled={shooting}
+              className="flex-1 bg-white text-aaj-dark py-4 rounded font-black uppercase tracking-[3px] text-[11px] disabled:opacity-60 flex items-center justify-center gap-2"
+            >
+              {shooting ? <Loader2 className="animate-spin" size={16} /> : <Camera size={16} />}
+              Capturer
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -384,6 +444,7 @@ export const CardLoginPage = () => {
         <p className="font-bold">{resultMessage}</p>
         <Loader2 className="animate-spin text-aaj-gray-light mx-auto" size={20} />
         {hintsList}
+        {retryButton}
       </div>
     );
   }
