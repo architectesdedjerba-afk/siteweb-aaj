@@ -326,7 +326,7 @@ export const NotificationProvider = ({ children }: { children: ReactNode }) => {
       if (!user) return;
       const existing = preferences.find((p) => p.type === type);
       const inApp = channels.inApp ?? existing?.inApp ?? true;
-      const email = channels.email ?? existing?.email ?? false;
+      const email = channels.email ?? existing?.email ?? defaultEmailFor(type);
       const optimistic: NotificationPreference = existing
         ? { ...existing, inApp, email, updatedAt: new Date().toISOString() }
         : {
@@ -443,6 +443,8 @@ export interface NotificationTypeMeta {
    * aux membres simples). Absence = visible par tous.
    */
   requiresAnyPermission?: string[];
+  /** Email envoyé par défaut (l'adhérent peut le désactiver). */
+  emailDefault?: boolean;
 }
 
 export const NOTIFICATION_TYPES: NotificationTypeMeta[] = [
@@ -502,6 +504,30 @@ export const NOTIFICATION_TYPES: NotificationTypeMeta[] = [
     requiresAnyPermission: ['unesco_permits_submit'],
   },
   {
+    type: 'call',
+    label: 'Appels \u00e0 candidatures',
+    description: 'Nouvel appel \u00e0 candidatures publi\u00e9 par l\u2019association.',
+    icon: 'megaphone',
+    requiresAnyPermission: ['calls_view'],
+    emailDefault: true,
+  },
+  {
+    type: 'call_application_status',
+    label: 'Suivi de mes candidatures',
+    description: 'R\u00e9ponse \u00e0 une candidature que vous avez d\u00e9pos\u00e9e.',
+    icon: 'check-circle',
+    requiresAnyPermission: ['calls_apply'],
+    emailDefault: true,
+  },
+  {
+    type: 'call_application',
+    label: 'Candidatures re\u00e7ues',
+    description: 'Nouvelle candidature d\u2019un adh\u00e9rent (gestionnaires).',
+    icon: 'file-check',
+    requiresAnyPermission: ['calls_manage'],
+    emailDefault: true,
+  },
+  {
     type: 'broadcast',
     label: 'Annonces de l\u2019\u00e9quipe',
     description: 'Diffusions ponctuelles de l\u2019\u00e9quipe AAJ.',
@@ -531,6 +557,10 @@ export const filterNotificationTypesForUser = (
   });
 };
 
+/** Valeur email par défaut d'un type (false sauf si emailDefault). */
+export const defaultEmailFor = (type: string): boolean =>
+  NOTIFICATION_TYPES.find((t) => t.type === type)?.emailDefault === true;
+
 export const getNotificationTypeMeta = (type: string): NotificationTypeMeta => {
   return (
     NOTIFICATION_TYPES.find((t) => t.type === type) || {
@@ -555,11 +585,14 @@ const TYPE_TARGET_TAB: Record<string, string> = {
   commission_pv: 'commissions',
   unesco_permit_submitted: 'admin-unesco-requests',
   unesco_permit_status: 'unesco',
+  call: 'calls',
+  call_application: 'admin-calls',
+  call_application_status: 'calls',
   partner_ad_submitted: 'admin-ads',
   partner_ad_reviewed: 'partner-ads',
 };
 
-const DATA_ID_KEYS = ['applicationId', 'requestId', 'messageId', 'pvId', 'permitId'];
+const DATA_ID_KEYS = ['applicationId', 'requestId', 'messageId', 'pvId', 'permitId', 'callId'];
 
 export const resolveNotificationLink = (
   n: Pick<Notification, 'type' | 'link' | 'data'>

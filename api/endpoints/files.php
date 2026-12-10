@@ -35,7 +35,7 @@ function files_upload(): void
         json_error('no_file', 'Aucun fichier envoyé.', 400);
     }
     $folder = preg_replace('/[^a-z0-9_\-]/', '', strtolower((string)($_POST['folder'] ?? 'misc'))) ?: 'misc';
-    if (!in_array($folder, ['news', 'partners', 'users', 'documents', 'commission_pvs', 'contact_messages', 'chat', 'unesco', 'unesco_permits', 'jobs_cv', 'partner_ads', 'misc'], true)) {
+    if (!in_array($folder, ['news', 'partners', 'users', 'documents', 'commission_pvs', 'contact_messages', 'chat', 'unesco', 'unesco_permits', 'jobs_cv', 'partner_ads', 'calls', 'call_applications', 'misc'], true)) {
         json_error('invalid_folder', 'Dossier inconnu.', 400);
     }
 
@@ -73,6 +73,13 @@ function files_upload(): void
                 || user_has_permission($user, 'unesco_manage'))) {
                 json_error('forbidden', 'Upload réservé aux utilisateurs autorisés.', 403);
             }
+            if ($user['status'] !== 'active' && !is_admin($user)) json_error('forbidden', 'Compte inactif.', 403);
+            break;
+        case 'calls':
+            if (!(is_admin($user) || user_has_permission($user, 'calls_manage'))) json_error('forbidden', 'Upload réservé aux gestionnaires des appels.', 403);
+            break;
+        case 'call_applications':
+            if (!(is_admin($user) || user_has_permission($user, 'calls_apply'))) json_error('forbidden', 'Upload réservé aux adhérents autorisés.', 403);
             if ($user['status'] !== 'active' && !is_admin($user)) json_error('forbidden', 'Compte inactif.', 403);
             break;
         case 'partner_ads':
@@ -150,6 +157,10 @@ function files_upload(): void
     // Anonymous CVs are always gated to logged-in members regardless of the
     // posted `access` field — the upload route is public, the download is not.
     if ($folder === 'jobs_cv') $access = 'members';
+    // Dossiers de candidature : visibles du seul candidat et des gestionnaires
+    // (voir files_download). Pièces jointes des appels : tous les adhérents.
+    if ($folder === 'call_applications') $access = 'private';
+    if ($folder === 'calls') $access = 'members';
     // Les visuels publicitaires ne sont diffusés que dans l'espace adhérents.
     if ($folder === 'partner_ads') $access = 'members';
 
@@ -196,7 +207,8 @@ function files_download(string $id): void
         }
     } elseif ($access === 'private') {
         if (!$user) { http_response_code(403); exit; }
-        if (!is_admin($user) && $row['owner_uid'] !== $user['uid']) { http_response_code(403); exit; }
+        $isCallReviewer = ($row['folder'] ?? '') === 'call_applications' && user_has_permission($user, 'calls_manage');
+        if (!is_admin($user) && $row['owner_uid'] !== $user['uid'] && !$isCallReviewer) { http_response_code(403); exit; }
     }
 
     $full = rtrim((string)$CONFIG['uploads']['storage_dir'], '/\\') . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, (string)$row['stored_path']);
