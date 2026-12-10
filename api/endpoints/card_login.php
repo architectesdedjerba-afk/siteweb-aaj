@@ -429,6 +429,7 @@ function card_verify(): void
         'status'  => $decision['decision'],
         'message' => card_phone_message($decision['decision']),
         'reason'  => $decision['decision'] === 'rejected' ? $decision['reason'] : null,
+        'hints'   => $decision['decision'] === 'approved' ? [] : card_login_member_hints(card_load($id) ?? []),
     ]);
 }
 
@@ -456,6 +457,7 @@ function card_phone_status(): void
         'status'  => $status,
         'message' => card_phone_message($status),
         'reason'  => $status === 'rejected' ? card_public_reason($row) : null,
+        'hints'   => in_array($status, ['review', 'rejected'], true) ? card_login_member_hints($row) : [],
     ]);
 }
 

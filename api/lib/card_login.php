@@ -371,7 +371,7 @@ Expected content of each frame:
 
 Decide whether these frames show a REAL physical card held live in front of the camera, versus a reproduction: a photo or video displayed on a screen (look for pixel grid, moiré, screen bezel, screen glare, uniform backlight, refresh banding, a phone/monitor frame), a printed photo or photocopy (flat paper texture, no card thickness, no plastic edge, ink that does not reflect, paper curling), or a manipulated/edited image. Strong evidence of a real card: rounded plastic corners and edge thickness when tilted, metallic text highlights that change between frames as the card moves, consistent hand/fingers interacting with the card, natural perspective change during tilts.
 
-Also check that each instruction was actually performed in the corresponding frames, and that all frames show the same card.
+Also check that each instruction was actually performed in the corresponding frames, and that all frames show the same card. "steps_followed" has exactly one boolean per frame, in frame order (true = that frame shows its expected content).
 
 Read the printed text exactly as printed (do not guess characters you cannot see; use an empty string if unreadable). The current year is {$year}.
 
@@ -708,6 +708,82 @@ function card_login_decide(array $ai, int $stepCount): array
     }
     $out['reason'] = 'À vérifier : ' . implode(' ; ', $problems) . '. ' . $explanation;
     return $out;
+}
+
+/**
+ * Plain-language list, for the member, of the checks that did not pass —
+ * so they know what to do better next time. Built from the stored AI
+ * result; never contains anything the member could not see themselves.
+ * @return string[]
+ */
+function card_login_member_hints(array $row): array
+{
+    $ai = json_decode((string)($row['ai_result'] ?? ''), true);
+    if (!is_array($ai)) return [];
+    if (isset($ai['error'])) {
+        return ['L\'analyse automatique n\'a pas fonctionné (problème technique du site, pas de votre fait). Un administrateur va vérifier les images.'];
+    }
+    $hints = [];
+    $reason = (string)($row['decision_reason'] ?? '');
+    if (str_starts_with($reason, 'Plusieurs refus récents')) {
+        $hints[] = 'Plusieurs tentatives refusées ces dernières 24 h : une validation par un administrateur est obligatoire.';
+    }
+    if (empty($ai['card_detected'])) {
+        $hints[] = 'La carte n\'a pas été bien vue : placez-la en entier dans le cadre, à 15-20 cm du téléphone.';
+    } elseif (empty($ai['matches_aaj_template'])) {
+        $hints[] = 'Le modèle de carte AAJ n\'a pas été reconnu : montrez bien le recto (nom, matricule, validité, QR code).';
+    }
+    if (!empty($ai['screen_detected']) || !empty($ai['paper_copy_detected']) || empty($ai['physical_card'])) {
+        $hints[] = 'La carte n\'a pas été reconnue comme une carte plastique réelle : filmez la carte elle-même (pas une photo ou une copie), dans une pièce bien éclairée.';
+    }
+    if (empty($ai['same_card_all_frames'])) {
+        $hints[] = 'La carte doit rester visible du début à la fin de la capture.';
+    }
+
+    $matricule = card_login_normalize_matricule((string)($ai['matricule'] ?? ''));
+    if ($matricule === '' || !preg_match('/^AAJ\d{6}[A-Z]$/', $matricule)) {
+        $hints[] = 'Le matricule n\'a pas pu être lu : évitez les reflets et le flou, tenez la carte immobile.';
+    } elseif (empty($row['uid'])) {
+        $hints[] = 'Le matricule lu (' . $matricule . ') ne correspond à aucun compte : vérifiez qu\'il est bien lisible ; sinon contactez l\'administration.';
+    }
+    if (!card_login_parse_validity((string)($ai['validity'] ?? ''))) {
+        $hints[] = 'Les années de validité n\'ont pas pu être lues.';
+    }
+    if (str_contains($reason, 'nom lu')) {
+        $hints[] = 'Le nom lu sur la carte ne correspond pas exactement à votre compte.';
+    }
+
+    // Gestures: steps_followed has one entry per frame (or per step).
+    $challenge = json_decode((string)($row['challenge'] ?? ''), true) ?: [];
+    $followed = is_array($ai['steps_followed'] ?? null) ? array_values($ai['steps_followed']) : [];
+    $c = count($challenge);
+    $n = count($followed);
+    if ($c > 0) {
+        $missed = [];
+        if ($n === 0) {
+            $missed = array_keys($challenge);
+        } else {
+            foreach ($followed as $i => $ok) {
+                if ($ok === false) $missed[(int)floor($i * $c / $n)] = true;
+            }
+            $missed = array_keys($missed);
+            if ($n < $c) $missed = array_merge($missed, range($n, $c - 1));
+        }
+        sort($missed);
+        foreach (array_unique($missed) as $k) {
+            if (isset($challenge[$k]['instruction'])) {
+                $hints[] = 'Consigne non reconnue : « ' . $challenge[$k]['instruction'] . ' ». Faites le geste franchement et gardez-le jusqu\'au signal.';
+            }
+        }
+    }
+
+    $confidence = (float)($ai['confidence'] ?? 0);
+    if (!$hints && ($ai['verdict'] ?? '') !== 'genuine') {
+        $hints[] = 'Images jugées pas assez nettes pour conclure : meilleure lumière, sans contre-jour, carte immobile.';
+    } elseif (!$hints && $confidence < card_login_config()['auto_approve_min_confidence']) {
+        $hints[] = sprintf('L\'analyse n\'était pas assez sûre (%.0f %%) : meilleure lumière, sans contre-jour, carte immobile.', $confidence * 100);
+    }
+    return $hints;
 }
 
 /** Session for a card login: JWT + cookie valid `session_days`. */
