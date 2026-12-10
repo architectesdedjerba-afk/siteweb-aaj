@@ -72,7 +72,42 @@ export const LegalNoticePage = () => {
           <p className="text-sm leading-relaxed text-aaj-gray mb-4">
             Les données collectées via les formulaires (inscription événement, demande d'adhésion,
             demande de partenariat, messagerie) sont utilisées uniquement pour le traitement de
-            votre demande et ne sont pas cédées à des tiers.
+            votre demande et ne sont pas cédées à des tiers, sous réserve du service de
+            vérification décrit ci-dessous.
+          </p>
+          <h3 className="text-sm font-black uppercase tracking-widest mb-2 text-aaj-dark">
+            Connexion avec la carte adhérent
+          </h3>
+          <p className="text-sm leading-relaxed text-aaj-gray mb-4">
+            Lors d'une connexion avec la carte adhérent, votre téléphone prend une série de photos
+            (environ 8) de votre carte tenue en main. Ces photos montrent les informations
+            imprimées sur la carte (nom, prénom, matricule, années de validité). Elles sont
+            transmises au service d'intelligence artificielle Google Gemini (Google LLC), qui les
+            analyse pour vérifier qu'il s'agit d'une carte authentique et pour en lire les
+            informations. Cette vérification a pour but de sécuriser l'accès à l'espace adhérents.
+          </p>
+          <p className="text-sm leading-relaxed text-aaj-gray mb-4">
+            Les photos peuvent être traitées par Google hors de Tunisie. Dans le cadre de
+            l'utilisation gratuite de ce service, Google peut conserver les données reçues et les
+            utiliser pour améliorer ses produits, conformément à ses propres règles de
+            confidentialité (
+            <a
+              href="https://policies.google.com/privacy"
+              target="_blank"
+              rel="noreferrer"
+              className="text-aaj-royal hover:underline"
+            >
+              policies.google.com/privacy
+            </a>
+            ).
+          </p>
+          <p className="text-sm leading-relaxed text-aaj-gray mb-4">
+            Sur les serveurs de l'AAJ, les photos sont supprimées dès que la carte est validée
+            automatiquement. Lorsqu'une vérification par un administrateur est nécessaire, ou si
+            la connexion est refusée, elles sont conservées 30 jours au plus, consultables
+            uniquement par les administrateurs, puis supprimées. L'AAJ conserve également un
+            historique des connexions (date, type de navigateur, adresse IP, décision) à des fins
+            de sécurité.
           </p>
           <p className="text-sm leading-relaxed text-aaj-gray">
             Pour exercer vos droits :{' '}
