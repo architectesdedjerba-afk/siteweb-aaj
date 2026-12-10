@@ -96,6 +96,16 @@ export function cardLoginScanUrl(start: CardLoginStart): string {
   return u.toString();
 }
 
+export interface CardLoginSettings {
+  enabled: boolean;
+  requireForMembers: boolean;
+  model: string;
+  hasKey: boolean;
+  keyHint: string | null;
+  keySource: 'admin' | 'config' | 'none';
+  keyUnreadable: boolean;
+}
+
 export const cardLogin = {
   config: () =>
     http<{ enabled: boolean; requiredForMembers: boolean; sessionDays: number }>(
@@ -163,4 +173,16 @@ export const cardLogin = {
     action: 'revoke' | 'restore' | 'logout' | 'validity',
     validity?: string
   ) => http<{ ok: true }>('/auth/card/admin/card', json({ uid, action, validity })),
+
+  // ---- super-admin settings ----
+  settings: () => http<CardLoginSettings>('/auth/card/admin/settings'),
+  saveSettings: (patch: {
+    apiKey?: string;
+    clearKey?: boolean;
+    model?: string;
+    enabled?: boolean;
+    requireForMembers?: boolean;
+  }) => http<CardLoginSettings>('/auth/card/admin/settings', json(patch)),
+  testSettings: () =>
+    http<{ ok: boolean; message: string }>('/auth/card/admin/settings/test', json({})),
 };

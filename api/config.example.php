@@ -52,6 +52,9 @@ return [
     ],
 
     // ---- Connexion par carte adhérent ----
+    // Plus simple : tout se règle dans l'espace adhérents (super-admin) →
+    // Paramètres → « Connexion par carte adhérent » (clé Gemini chiffrée en
+    // base, carte obligatoire…). Ces valeurs-là priment sur celles ci-dessous.
     // Le membre scanne un QR à usage unique affiché sur l'ordinateur, saisit
     // le code à 2 chiffres, puis filme sa carte en suivant des gestes tirés au
     // hasard. Gemini analyse les images ; en cas de doute (ou si Gemini est

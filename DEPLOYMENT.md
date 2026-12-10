@@ -144,10 +144,19 @@ Parcours :
    dans l'onglet **Connexions carte**.
 6. L'ordinateur reçoit une session de **7 jours**.
 
-Configuration : section `card_login` de `api/config.php` (voir
-`config.example.php`), dont la clé Gemini. Sans clé, toutes les connexions
-par carte passent par un admin. Mettre `require_for_members` à `true` pour
-interdire le mot de passe aux membres (les admins le gardent).
+Configuration (super-admin) : **Espace adhérents → Paramètres → Connexion
+par carte adhérent**.
+1. Créer une clé gratuite sur https://aistudio.google.com/apikey.
+2. La coller dans « Clé API Gemini » → Enregistrer, puis « Tester la clé ».
+   La clé est chiffrée en base (table `app_secrets`, clé dérivée de
+   `jwt.secret`) et n'est jamais renvoyée au navigateur. Si `jwt.secret`
+   change, il faut la saisir à nouveau.
+3. Après la phase de test, cocher « Carte obligatoire pour les membres »
+   (les admins gardent le mot de passe).
+
+Sans clé, toutes les connexions par carte passent par un admin. La section
+`card_login` de `api/config.php` reste possible (voir `config.example.php`),
+mais les valeurs saisies dans l'écran Paramètres sont prioritaires.
 
 Onglet admin **Connexions carte** :
 - **À valider** : images, gestes demandés, avis de l'IA, boutons Valider /

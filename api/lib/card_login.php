@@ -20,15 +20,86 @@ declare(strict_types=1);
  * difficile, pas impossible.
  */
 
-/** Effective configuration with defaults (config.php → 'card_login'). */
+// ----------------------------------------------------------------------
+// Encrypted settings stored in the database (super-admin screen)
+// ----------------------------------------------------------------------
+
+/** AES key derived from the JWT secret (already private to the server). */
+function app_secret_key(): string
+{
+    global $CONFIG;
+    return hash('sha256', 'aaj-app-secrets|' . (string)($CONFIG['jwt']['secret'] ?? ''), true);
+}
+
+function app_secret_encrypt(string $plain): string
+{
+    $iv = random_bytes(12);
+    $tag = '';
+    $ct = openssl_encrypt($plain, 'aes-256-gcm', app_secret_key(), OPENSSL_RAW_DATA, $iv, $tag);
+    return base64_encode($iv . $tag . $ct);
+}
+
+/** Null when unreadable (e.g. the JWT secret changed since it was saved). */
+function app_secret_decrypt(string $stored): ?string
+{
+    $raw = base64_decode($stored, true);
+    if ($raw === false || strlen($raw) < 29) return null;
+    $plain = openssl_decrypt(substr($raw, 28), 'aes-256-gcm', app_secret_key(), OPENSSL_RAW_DATA,
+        substr($raw, 0, 12), substr($raw, 12, 16));
+    return $plain === false ? null : $plain;
+}
+
+/** Raw stored settings row for card login (never sent to the browser as is). */
+function card_login_db_settings(bool $fresh = false): array
+{
+    static $cache = null;
+    if ($cache !== null && !$fresh) return $cache;
+    $cache = [];
+    try {
+        $stmt = db()->prepare("SELECT value FROM app_secrets WHERE id = 'card_login' LIMIT 1");
+        $stmt->execute();
+        $v = $stmt->fetchColumn();
+        $decoded = is_string($v) ? json_decode($v, true) : null;
+        if (is_array($decoded)) $cache = $decoded;
+    } catch (Throwable $e) {
+        // Table missing before the migration ran: fall back to config.php.
+    }
+    return $cache;
+}
+
+function card_login_save_db_settings(array $values, string $byUid): void
+{
+    db()->prepare(
+        "INSERT INTO app_secrets (id, value, updated_by) VALUES ('card_login', ?, ?)
+         ON DUPLICATE KEY UPDATE value = VALUES(value), updated_by = VALUES(updated_by)"
+    )->execute([json_encode($values, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), $byUid]);
+    card_login_db_settings(true);
+}
+
+/**
+ * Effective configuration: defaults, overridden by config.php → 'card_login',
+ * overridden by what the super-admin saved in the settings screen.
+ */
 function card_login_config(): array
 {
     global $CONFIG;
     $c = is_array($CONFIG['card_login'] ?? null) ? $CONFIG['card_login'] : [];
     $g = is_array($c['gemini'] ?? null) ? $c['gemini'] : [];
+    $db = card_login_db_settings();
+
+    $apiKey = (string)($g['api_key'] ?? '');
+    $keySource = $apiKey !== '' ? 'config' : 'none';
+    if (!empty($db['gemini_api_key_enc'])) {
+        $k = app_secret_decrypt((string)$db['gemini_api_key_enc']);
+        if ($k !== null && $k !== '') {
+            $apiKey = $k;
+            $keySource = 'admin';
+        }
+    }
+
     return [
-        'enabled'                     => (bool)($c['enabled'] ?? true),
-        'require_for_members'         => (bool)($c['require_for_members'] ?? false),
+        'enabled'                     => (bool)($db['enabled'] ?? $c['enabled'] ?? true),
+        'require_for_members'         => (bool)($db['require_for_members'] ?? $c['require_for_members'] ?? false),
         'session_days'                => max(1, (int)($c['session_days'] ?? 7)),
         'scan_ttl_seconds'            => max(30, (int)($c['scan_ttl_seconds'] ?? 90)),
         'request_ttl_seconds'         => max(120, (int)($c['request_ttl_seconds'] ?? 900)),
@@ -37,10 +108,11 @@ function card_login_config(): array
         'frames_retention_days'       => max(1, (int)($c['frames_retention_days'] ?? 30)),
         'max_starts_per_ip_per_hour'  => max(1, (int)($c['max_starts_per_ip_per_hour'] ?? 30)),
         'gemini' => [
-            'api_key' => (string)($g['api_key'] ?? ''),
-            'model'   => (string)($g['model'] ?? 'gemini-2.5-flash'),
-            'base_url'=> rtrim((string)($g['base_url'] ?? 'https://generativelanguage.googleapis.com/v1beta'), '/'),
-            'timeout' => max(5, (int)($g['timeout'] ?? 40)),
+            'api_key'    => $apiKey,
+            'key_source' => $keySource,
+            'model'      => (string)(($db['gemini_model'] ?? '') !== '' ? $db['gemini_model'] : ($g['model'] ?? 'gemini-2.5-flash')),
+            'base_url'   => rtrim((string)($g['base_url'] ?? 'https://generativelanguage.googleapis.com/v1beta'), '/'),
+            'timeout'    => max(5, (int)($g['timeout'] ?? 40)),
         ],
     ];
 }
@@ -325,39 +397,12 @@ function card_login_ai_schema(): array
 }
 
 /**
- * Sends the frames to Gemini. Returns the parsed analysis, or
- * ['error' => '...'] when the AI could not be used (no key, quota, network…)
- * — in that case the request goes to an admin.
- *
- * @param string[] $framePaths absolute JPEG paths, in capture order
- * @param string[] $frameSteps step id of each frame
+ * POST a generateContent request.
+ * @return array{0:int,1:string|false} [HTTP status, raw body]
  */
-function card_login_ai_analyze(array $framePaths, array $frameSteps): array
+function card_login_gemini_post(array $cfg, string $body): array
 {
-    $cfg = card_login_config()['gemini'];
-    if ($cfg['api_key'] === '') {
-        return ['error' => 'gemini_not_configured'];
-    }
-
-    $parts = [['text' => card_login_ai_prompt($frameSteps)]];
-    foreach ($framePaths as $i => $path) {
-        $data = @file_get_contents($path);
-        if ($data === false) return ['error' => 'frame_unreadable'];
-        $parts[] = ['text' => 'Frame ' . ($i + 1) . ':'];
-        $parts[] = ['inline_data' => ['mime_type' => 'image/jpeg', 'data' => base64_encode($data)]];
-    }
-
-    $body = json_encode([
-        'contents' => [['role' => 'user', 'parts' => $parts]],
-        'generationConfig' => [
-            'temperature'      => 0,
-            'responseMimeType' => 'application/json',
-            'responseSchema'   => card_login_ai_schema(),
-        ],
-    ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
-
-    $url = $cfg['base_url'] . '/models/'
-         . rawurlencode($cfg['model']) . ':generateContent';
+    $url = $cfg['base_url'] . '/models/' . rawurlencode($cfg['model']) . ':generateContent';
     $headers = ['Content-Type: application/json', 'x-goog-api-key: ' . $cfg['api_key']];
 
     $status = 0;
@@ -389,6 +434,67 @@ function card_login_ai_analyze(array $framePaths, array $frameSteps): array
             if (preg_match('#^HTTP/\S+\s+(\d{3})#', $h, $m)) $status = (int)$m[1];
         }
     }
+    return [$status, $raw];
+}
+
+/**
+ * Quick key check from the settings screen: tiny text-only request.
+ * @return array{ok: bool, message: string}
+ */
+function card_login_gemini_test(): array
+{
+    $cfg = card_login_config()['gemini'];
+    if ($cfg['api_key'] === '') return ['ok' => false, 'message' => 'Aucune clé enregistrée.'];
+    $body = json_encode([
+        'contents' => [['role' => 'user', 'parts' => [['text' => 'Réponds uniquement par OK.']]]],
+        'generationConfig' => ['temperature' => 0, 'maxOutputTokens' => 20],
+    ]);
+    [$status, $raw] = card_login_gemini_post($cfg, (string)$body);
+    if ($status === 200) return ['ok' => true, 'message' => 'Clé valide : Gemini (' . $cfg['model'] . ') répond.'];
+    $msg = json_decode((string)$raw, true)['error']['message'] ?? '';
+    $hint = match (true) {
+        $status === 0                   => 'serveur injoignable depuis l\'hébergement',
+        $status === 400 || $status === 403 => 'clé refusée',
+        $status === 404                 => 'modèle « ' . $cfg['model'] . ' » introuvable',
+        $status === 429                 => 'quota atteint',
+        default                         => 'erreur HTTP ' . $status,
+    };
+    return ['ok' => false, 'message' => 'Échec : ' . $hint . ($msg !== '' ? ' (' . mb_substr((string)$msg, 0, 200) . ')' : '') . '.'];
+}
+
+/**
+ * Sends the frames to Gemini. Returns the parsed analysis, or
+ * ['error' => '...'] when the AI could not be used (no key, quota, network…)
+ * — in that case the request goes to an admin.
+ *
+ * @param string[] $framePaths absolute JPEG paths, in capture order
+ * @param string[] $frameSteps step id of each frame
+ */
+function card_login_ai_analyze(array $framePaths, array $frameSteps): array
+{
+    $cfg = card_login_config()['gemini'];
+    if ($cfg['api_key'] === '') {
+        return ['error' => 'gemini_not_configured'];
+    }
+
+    $parts = [['text' => card_login_ai_prompt($frameSteps)]];
+    foreach ($framePaths as $i => $path) {
+        $data = @file_get_contents($path);
+        if ($data === false) return ['error' => 'frame_unreadable'];
+        $parts[] = ['text' => 'Frame ' . ($i + 1) . ':'];
+        $parts[] = ['inline_data' => ['mime_type' => 'image/jpeg', 'data' => base64_encode($data)]];
+    }
+
+    $body = json_encode([
+        'contents' => [['role' => 'user', 'parts' => $parts]],
+        'generationConfig' => [
+            'temperature'      => 0,
+            'responseMimeType' => 'application/json',
+            'responseSchema'   => card_login_ai_schema(),
+        ],
+    ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+
+    [$status, $raw] = card_login_gemini_post($cfg, $body);
 
     if ($raw === false || $status !== 200) {
         error_log('[card-login] gemini HTTP ' . $status . ': ' . substr((string)$raw, 0, 500));

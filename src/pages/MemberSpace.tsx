@@ -7,6 +7,7 @@ import { useState, useEffect, FormEvent, useRef, Fragment, lazy, Suspense } from
 import { createPortal } from 'react-dom';
 import { Link, useSearchParams } from 'react-router-dom';
 import { CardLoginPanel } from '../components/cardLogin/CardLoginPanel';
+import { CardLoginSettings } from '../components/cardLogin/CardLoginSettings';
 import { cardLogin } from '../lib/cardLogin';
 import {
   UserCircle,
@@ -5909,6 +5910,8 @@ export const MemberSpacePage = () => {
                         {configMessage.text}
                       </div>
                     )}
+
+                    {isSuperAdmin && <CardLoginSettings />}
 
                     {/* SMTP diagnostic */}
                     <section className="border border-aaj-border rounded overflow-hidden">

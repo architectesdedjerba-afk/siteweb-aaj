@@ -21,6 +21,11 @@ declare(strict_types=1);
  *   POST /auth/card/admin/requests/{id}/decision   { decision: approve|reject, matricule? }
  *   GET  /auth/card/admin/members?q=…
  *   POST /auth/card/admin/card            { uid, action: revoke|restore|logout|validity, validity? }
+ *
+ * Super-admin (écran Paramètres) :
+ *   GET  /auth/card/admin/settings        → état (la clé n'est jamais renvoyée)
+ *   POST /auth/card/admin/settings        { apiKey?, clearKey?, model?, enabled?, requireForMembers? }
+ *   POST /auth/card/admin/settings/test   → appel test à Gemini
  */
 
 function handle_card_login(string $method, array $rest): void
@@ -501,6 +506,14 @@ function card_admin_route(string $method, array $rest): void
     if ($sub === 'frame' && $method === 'GET') { card_admin_frame((string)($rest[1] ?? ''), (string)($rest[2] ?? '')); return; }
     if ($sub === 'members' && $method === 'GET') { card_admin_members(); return; }
     if ($sub === 'card' && $method === 'POST') { card_admin_card($actor); return; }
+    if ($sub === 'settings') {
+        require_super_admin($actor);
+        if (($rest[1] ?? '') === 'test' && $method === 'POST') {
+            json_response(card_login_gemini_test());
+        }
+        if (!isset($rest[1]) && $method === 'GET') { card_settings_view(); return; }
+        if (!isset($rest[1]) && $method === 'POST') { card_settings_save($actor); return; }
+    }
 
     json_error('not_found', 'Endpoint admin carte inconnu.', 404);
 }
@@ -699,4 +712,56 @@ function card_admin_card(array $actor): void
             json_error('invalid_input', 'Action inconnue.', 400);
     }
     json_response(['ok' => true]);
+}
+
+// ----------------------------------------------------------------------
+// Super-admin settings
+// ----------------------------------------------------------------------
+
+function card_settings_view(): void
+{
+    $cfg = card_login_config();
+    $key = $cfg['gemini']['api_key'];
+    $db = card_login_db_settings();
+    json_response([
+        'enabled'           => $cfg['enabled'],
+        'requireForMembers' => $cfg['require_for_members'],
+        'model'             => $cfg['gemini']['model'],
+        'hasKey'            => $key !== '',
+        // Only the last 4 characters, to recognise which key is in place.
+        'keyHint'           => $key !== '' ? '…' . substr($key, -4) : null,
+        'keySource'         => $cfg['gemini']['key_source'], // admin | config | none
+        'keyUnreadable'     => !empty($db['gemini_api_key_enc']) && $cfg['gemini']['key_source'] !== 'admin',
+    ]);
+}
+
+function card_settings_save(array $actor): void
+{
+    $body = read_json_body();
+    $db = card_login_db_settings(true);
+
+    if (!empty($body['clearKey'])) {
+        unset($db['gemini_api_key_enc']);
+    }
+    if (isset($body['apiKey'])) {
+        $key = trim((string)$body['apiKey']);
+        if ($key !== '') {
+            if (strlen($key) < 20 || strlen($key) > 200 || preg_match('/\s/', $key)) {
+                json_error('invalid_input', 'Clé API invalide.', 400);
+            }
+            $db['gemini_api_key_enc'] = app_secret_encrypt($key);
+        }
+    }
+    if (array_key_exists('model', $body)) {
+        $model = trim((string)$body['model']);
+        if ($model !== '' && !preg_match('/^[A-Za-z0-9._-]{3,80}$/', $model)) {
+            json_error('invalid_input', 'Nom de modèle invalide.', 400);
+        }
+        $db['gemini_model'] = $model;
+    }
+    if (array_key_exists('enabled', $body)) $db['enabled'] = (bool)$body['enabled'];
+    if (array_key_exists('requireForMembers', $body)) $db['require_for_members'] = (bool)$body['requireForMembers'];
+
+    card_login_save_db_settings($db, (string)$actor['uid']);
+    card_settings_view();
 }

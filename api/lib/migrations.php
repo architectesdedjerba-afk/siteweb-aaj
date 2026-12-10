@@ -719,6 +719,26 @@ SQL);
     }
 }
 
+/**
+ * Migration 016 — réglages sensibles (clé API Gemini…) modifiables par le
+ * super-admin. Table séparée de `config`, qui est lisible par tout membre
+ * connecté via l'API des collections : `app_secrets` n'est exposée par aucun
+ * endpoint générique.
+ */
+function migration_016_app_secrets(): void
+{
+    if (table_exists('app_secrets')) return;
+    db()->exec(<<<'SQL'
+CREATE TABLE IF NOT EXISTS app_secrets (
+  id         VARCHAR(64) NOT NULL,
+  value      JSON NOT NULL,
+  updated_by VARCHAR(64) NULL,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+SQL);
+}
+
 function run_auto_migrations(): void
 {
     try {
@@ -795,6 +815,11 @@ function run_auto_migrations(): void
     }
     try {
         migration_015_card_login();
+    } catch (Throwable $e) {
+        error_log('[migrations] ' . $e->getMessage());
+    }
+    try {
+        migration_016_app_secrets();
     } catch (Throwable $e) {
         error_log('[migrations] ' . $e->getMessage());
     }
