@@ -1,7 +1,7 @@
 name: Android APK (AAJ Adhérents)
 
 # Compile l'application Android et la dépose sur le site
-# (https://architectes-jerba.tn/app/aaj-adherents.apk).
+# (https://aaj-web.com/app/aaj-adherents.apk).
 #
 # L'application affiche l'espace adhérents en ligne : il n'est utile de la
 # recompiler que lorsque le dossier android/ change.

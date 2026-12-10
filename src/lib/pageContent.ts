@@ -313,3 +313,103 @@ export async function loadPagePartners(): Promise<PagePartnersContent> {
 export async function savePagePartners(content: PagePartnersContent): Promise<void> {
   await savePageDoc(PAGE_PARTNERS_DOC.col, PAGE_PARTNERS_DOC.id, content);
 }
+
+// ---------------- Comité directeur ----------------
+//
+// Section à part, modifiable par les admins (onglet « Comité directeur ») :
+// à chaque changement de comité après les élections, on met à jour ici les
+// rôles, noms et numéros. C'est la source unique utilisée par :
+//   - la page publique « À propos » (liste du comité),
+//   - les écrans « Cotisation requise » / « Essai 24h » (trésoriers + RIB),
+//   - l'email de rappel de cotisation (api/lib/cotisation_reminders.php).
+// Stocké dans config/pageComite (lecture publique). Côté serveur, les
+// numéros des membres non-trésoriers sont masqués aux visiteurs non connectés
+// sauf si « téléphone public » est coché.
+
+export interface ComiteMember {
+  role: string;
+  name: string;
+  city: string;
+  phone: string;
+  /** Contact pour le paiement des cotisations (écrans de blocage, email). */
+  treasurer: boolean;
+  /** Afficher le téléphone sur la page publique « À propos ». */
+  phonePublic: boolean;
+  /** Adhérent du site dont la fiche a servi à remplir ce membre (facultatif). */
+  uid?: string;
+}
+
+/** Ancien comité (historique public) — pas de téléphone conservé. */
+export interface ComitePastMember {
+  role: string;
+  name: string;
+}
+export interface ComitePast {
+  /** Ex. « 2021 – 2024 ». */
+  mandate: string;
+  members: ComitePastMember[];
+}
+
+export interface PageComiteContent {
+  eyebrow: string;
+  title: string;
+  /** Ex. « Mandat 2024 – 2027 ». */
+  mandate: string;
+  members: ComiteMember[];
+  bankName: string;
+  rib: string;
+  /** Anciens comités, du plus récent au plus ancien. */
+  history: ComitePast[];
+}
+
+export const COMITE_ROLE_SUGGESTIONS = [
+  'Président(e)',
+  'Vice-président(e)',
+  'Secrétaire général(e)',
+  'Secrétaire général(e) adjoint(e)',
+  'Trésorier(ère)',
+  'Trésorier(ère) adjoint(e)',
+  'Membre',
+];
+
+export const DEFAULT_PAGE_COMITE: PageComiteContent = {
+  eyebrow: 'Gouvernance',
+  title: 'Le Comité Directeur',
+  mandate: '',
+  members: [
+    { role: 'Trésorier', name: 'M. Salah Najaa', city: 'Houmt Souk', phone: '52 655 382', treasurer: true, phonePublic: false },
+    { role: 'Trésorière', name: 'Mme Oumayma Engadi', city: 'Midoun', phone: '94 053 286', treasurer: true, phonePublic: false },
+  ],
+  bankName: 'BNA',
+  rib: '03 902 013 0101 106688 12',
+  history: [],
+};
+
+export const PAGE_COMITE_DOC = { col: 'config', id: 'pageComite' } as const;
+
+export async function loadPageComite(): Promise<PageComiteContent> {
+  const c = await loadPageDoc(PAGE_COMITE_DOC.col, PAGE_COMITE_DOC.id, DEFAULT_PAGE_COMITE, (d) => d?.content ?? d);
+  // Normalise les entrées (anciens enregistrements, champs manquants).
+  return {
+    ...c,
+    members: (Array.isArray(c.members) ? c.members : []).map((m: any) => ({
+      role: String(m?.role ?? ''),
+      name: String(m?.name ?? ''),
+      city: String(m?.city ?? ''),
+      phone: String(m?.phone ?? ''),
+      treasurer: !!m?.treasurer,
+      phonePublic: !!m?.phonePublic,
+      ...(m?.uid ? { uid: String(m.uid) } : {}),
+    })),
+    history: (Array.isArray(c.history) ? c.history : []).map((h: any) => ({
+      mandate: String(h?.mandate ?? ''),
+      members: (Array.isArray(h?.members) ? h.members : []).map((m: any) => ({
+        role: String(m?.role ?? ''),
+        name: String(m?.name ?? ''),
+      })),
+    })),
+  };
+}
+export async function savePageComite(content: PageComiteContent): Promise<void> {
+  await savePageDoc(PAGE_COMITE_DOC.col, PAGE_COMITE_DOC.id, content);
+}

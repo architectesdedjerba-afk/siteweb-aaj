@@ -589,7 +589,7 @@ CREATE TABLE IF NOT EXISTS notification_preferences (
 
 
 -- -------------------------------------------------------------
--- partner_ads — espace publicitaire partenaires (voir migration 017)
+-- partner_ads — espace publicitaire partenaires (voir migration 018)
 -- -------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS partner_ads (
   id             VARCHAR(64)  NOT NULL,

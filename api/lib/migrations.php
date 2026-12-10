@@ -739,14 +739,21 @@ CREATE TABLE IF NOT EXISTS app_secrets (
 SQL);
 }
 
+/** Nombre d'essais de capture par demande (bouton « Refaire un essai »). */
+function migration_017_card_login_attempts(): void
+{
+    if (!table_exists('card_login_requests') || column_exists('card_login_requests', 'attempts')) return;
+    db()->exec('ALTER TABLE card_login_requests ADD COLUMN attempts TINYINT UNSIGNED NOT NULL DEFAULT 0');
+}
+
 /**
- * Migration 017 — Espace publicitaire partenaires.
+ * Migration 018 — Espace publicitaire partenaires.
  *
  * Table `partner_ads` (visuels cliquables déposés par les partenaires) +
  * colonne `partners.account_uid` qui relie une fiche partenaire au compte
  * (rôle « partner ») autorisé à publier pour elle. Idempotent.
  */
-function migration_017_partner_ads(): void
+function migration_018_partner_ads(): void
 {
     $pdo = db();
     if (!table_exists('partner_ads')) {
@@ -789,11 +796,11 @@ SQL);
 }
 
 /**
- * Migration 018 — backfill `ads_manage` sur le rôle admin existant (le rôle
+ * Migration 019 — backfill `ads_manage` sur le rôle admin existant (le rôle
  * « partner » est créé par seed_default_roles_if_missing). On n'ajoute que
  * les clés absentes pour préserver les réglages du super-admin.
  */
-function migration_018_ads_default_perms(): void
+function migration_019_ads_default_perms(): void
 {
     $pdo = db();
     $matrix = [
@@ -909,12 +916,17 @@ function run_auto_migrations(): void
         error_log('[migrations] ' . $e->getMessage());
     }
     try {
-        migration_017_partner_ads();
+        migration_017_card_login_attempts();
     } catch (Throwable $e) {
         error_log('[migrations] ' . $e->getMessage());
     }
     try {
-        migration_018_ads_default_perms();
+        migration_018_partner_ads();
+    } catch (Throwable $e) {
+        error_log('[migrations] ' . $e->getMessage());
+    }
+    try {
+        migration_019_ads_default_perms();
     } catch (Throwable $e) {
         error_log('[migrations] ' . $e->getMessage());
     }

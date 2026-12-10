@@ -14,6 +14,7 @@ declare(strict_types=1);
  *   POST /auth/card/pair                 → { id, pairCode } : code à 2 chiffres lu sur le PC
  *   POST /auth/card/verify               → multipart : pairCode, frames[], steps (JSON)
  *   GET  /auth/card/phone-status?id=…    → état (attente de validation admin)
+ *   POST /auth/card/retry  { id }         → refaire la capture (X-Card-Phone)
  *
  * Admin (permission members_manage) :
  *   GET  /auth/card/admin/requests?status=review|all
@@ -57,6 +58,7 @@ function handle_card_login(string $method, array $rest): void
     if ($sub === 'pair' && $method === 'POST') { card_pair(); return; }
     if ($sub === 'verify' && $method === 'POST') { card_verify(); return; }
     if ($sub === 'phone-status' && $method === 'GET') { card_phone_status(); return; }
+    if ($sub === 'retry' && $method === 'POST') { card_retry(); return; }
 
     json_error('not_found', 'Endpoint carte inconnu.', 404);
 }
@@ -381,7 +383,8 @@ function card_verify(): void
 
     $pdo->prepare(
         "UPDATE card_login_requests
-            SET status = 'analyzing', frames_dir = ?, frame_count = ?, submitted_at = UTC_TIMESTAMP()
+            SET status = 'analyzing', frames_dir = ?, frame_count = ?, submitted_at = UTC_TIMESTAMP(),
+                attempts = attempts + 1
           WHERE id = ? AND status = 'scanned'"
     )->execute([basename($dir), $n, $id]);
 
@@ -429,6 +432,8 @@ function card_verify(): void
         'status'  => $decision['decision'],
         'message' => card_phone_message($decision['decision']),
         'reason'  => $decision['decision'] === 'rejected' ? $decision['reason'] : null,
+        'hints'   => $decision['decision'] === 'approved' ? [] : card_login_member_hints(card_load($id) ?? []),
+        'canRetry'=> card_can_retry(card_load($id) ?? []),
     ]);
 }
 
@@ -456,7 +461,49 @@ function card_phone_status(): void
         'status'  => $status,
         'message' => card_phone_message($status),
         'reason'  => $status === 'rejected' ? card_public_reason($row) : null,
+        'hints'   => in_array($status, ['review', 'rejected'], true) ? card_login_member_hints($row) : [],
+        'canRetry'=> card_can_retry($row),
     ]);
+}
+
+const CARD_LOGIN_MAX_ATTEMPTS = 3;
+
+/**
+ * A new capture is allowed while the request waits for an administrator
+ * (analysis unsure or unavailable), within its lifetime and up to
+ * CARD_LOGIN_MAX_ATTEMPTS. Never after a refusal: refusals stay recorded
+ * (they feed the "3 refusals in 24 h" rule).
+ */
+function card_can_retry(array $row): bool
+{
+    if ((string)($row['status'] ?? '') !== 'review') return false;
+    if ((int)($row['attempts'] ?? 0) >= CARD_LOGIN_MAX_ATTEMPTS) return false;
+    if (strtotime((string)$row['expires_at'] . ' UTC') < time()) return false;
+    return true;
+}
+
+function card_retry(): void
+{
+    $body = read_json_body();
+    $id = (string)($body['id'] ?? '');
+    $row = card_load($id);
+    if (!$row) json_error('not_found', 'Demande introuvable.', 404);
+    card_require_secret($row, 'phone_secret_hash', 'X-Card-Phone');
+    if (!card_can_retry($row)) {
+        json_error('retry_not_allowed', 'Plus d\'essai possible pour cette demande. Relancez la connexion depuis votre ordinateur.', 409);
+    }
+    card_login_delete_frames($id);
+    $challenge = card_login_new_challenge();
+    $upd = db()->prepare(
+        "UPDATE card_login_requests
+            SET status = 'scanned', challenge = ?, frames_dir = NULL, frame_count = 0,
+                uid = NULL, matricule_read = NULL, ai_verdict = NULL, ai_result = NULL,
+                decision_reason = NULL, decided_at = NULL
+          WHERE id = ? AND status = 'review'"
+    );
+    $upd->execute([json_encode($challenge, JSON_UNESCAPED_UNICODE), $id]);
+    if ($upd->rowCount() !== 1) json_error('bad_state', 'Cette demande a déjà été traitée.', 409);
+    json_response(['steps' => $challenge, 'attemptsLeft' => CARD_LOGIN_MAX_ATTEMPTS - (int)$row['attempts']]);
 }
 
 function card_notify_admins_review(string $id, array $decision): void
@@ -599,6 +646,11 @@ function card_admin_decide(array $actor, string $id): void
 
         $uid = $row['uid'];
         if ($decision === 'approve') {
+            // Nobody validates their own card login (admins included).
+            if ($uid !== null && $uid === (string)$actor['uid']) {
+                $pdo->rollBack();
+                json_error('self_review', 'Vous ne pouvez pas valider votre propre connexion : un autre administrateur doit le faire.', 403);
+            }
             // The admin may correct a matricule the AI misread.
             $mat = card_login_normalize_matricule((string)($body['matricule'] ?? ''));
             if ($mat !== '') {
@@ -612,6 +664,10 @@ function card_admin_decide(array $actor, string $id): void
                     json_error('unknown_member', 'Aucun membre unique avec ce matricule.', 404);
                 }
                 $uid = (string)$found[0]['uid'];
+                if ($uid === (string)$actor['uid']) {
+                    $pdo->rollBack();
+                    json_error('self_review', 'Vous ne pouvez pas valider votre propre connexion : un autre administrateur doit le faire.', 403);
+                }
             }
             if (!$uid) {
                 $pdo->rollBack();
@@ -726,6 +782,7 @@ function card_settings_view(): void
     json_response([
         'enabled'           => $cfg['enabled'],
         'requireForMembers' => $cfg['require_for_members'],
+        'requireForAdmins'  => $cfg['require_for_admins'],
         'model'             => $cfg['gemini']['model'],
         'hasKey'            => $key !== '',
         // Only the last 4 characters, to recognise which key is in place.
@@ -761,6 +818,7 @@ function card_settings_save(array $actor): void
     }
     if (array_key_exists('enabled', $body)) $db['enabled'] = (bool)$body['enabled'];
     if (array_key_exists('requireForMembers', $body)) $db['require_for_members'] = (bool)$body['requireForMembers'];
+    if (array_key_exists('requireForAdmins', $body)) $db['require_for_admins'] = (bool)$body['requireForAdmins'];
 
     card_login_save_db_settings($db, (string)$actor['uid']);
     card_settings_view();

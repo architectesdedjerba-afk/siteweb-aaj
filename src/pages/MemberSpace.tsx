@@ -130,6 +130,11 @@ import { NewsPostCard } from '../components/NewsPostCard';
 import { PasswordInput } from '../components/PasswordInput';
 import { NotificationSettingsPanel } from '../components/NotificationSettingsPanel';
 import { DocumentThumbnail } from '../components/DocumentThumbnail';
+import { LibraryView } from '../components/library/LibraryView';
+import { LibraryAdmin } from '../components/library/LibraryAdmin';
+import { JobsView } from '../components/jobs/JobsView';
+import { JobPublishForm } from '../components/jobs/JobPublishForm';
+import { JobsAdmin } from '../components/jobs/JobsAdmin';
 import { uploadFile, deleteFile } from '../lib/storage';
 import { SearchableSelect } from '../components/SearchableSelect';
 import { PhotoCropperModal } from '../components/PhotoCropperModal';
@@ -161,6 +166,9 @@ const HomePageEditor = lazy(() =>
 const AboutPageEditor = lazy(() =>
   import('../components/admin/PageContentEditors').then((m) => ({ default: m.AboutPageEditor }))
 );
+const ComiteEditor = lazy(() =>
+  import('../components/admin/PageContentEditors').then((m) => ({ default: m.ComiteEditor }))
+);
 const PartnersPageEditor = lazy(() =>
   import('../components/admin/PageContentEditors').then((m) => ({ default: m.PartnersPageEditor }))
 );
@@ -172,6 +180,13 @@ import { AdCarousel, AdShowcase, AdSidebarSlot } from '../components/ads/AdSpace
 import { PartnerAdsPortal } from '../components/ads/PartnerAdsPortal';
 import { AdsAdmin } from '../components/ads/AdsAdmin';
 import { useLiveAds } from '../lib/partnerAds';
+import {
+  DEFAULT_PAGE_COMITE,
+  loadPageComite,
+  type PageComiteContent,
+} from '../lib/pageContent';
+import { isCotisationUpToDate, isCotisationInGrace } from '../lib/cotisation';
+import { PartnerApplicationsPanel } from '../components/PartnerApplicationsPanel';
 
 /**
  * Petit fallback affiché pendant le chargement async d'un onglet/composant
@@ -239,6 +254,57 @@ const formatReplyTimestamp = (raw: any): string => {
   );
 };
 
+// Les champs `…At` arrivent soit en chaîne ISO, soit en objet Timestamp
+// (cf. src/lib/firebase.ts) : `new Date(timestamp)` donnerait NaN.
+const dateFieldToMs = (v: any): number => {
+  if (!v) return NaN;
+  if (typeof v === 'number') return v;
+  if (typeof v.toMillis === 'function') return v.toMillis();
+  if (v instanceof Date) return v.getTime();
+  return new Date(v).getTime();
+};
+
+// Contacts de paiement (trésoriers + RIB) — lus depuis la section
+// « Comité directeur » (config/pageComite), mise à jour après chaque élection.
+const PaymentContacts = ({ comite }: { comite: PageComiteContent }) => {
+  const treasurers = comite.members.filter((m) => m.treasurer && (m.name || m.phone));
+  return (
+    <>
+      {treasurers.length > 0 && (
+        <div>
+          <p className="text-[10px] font-black uppercase tracking-[2px] text-aaj-royal mb-2">
+            {treasurers.length > 1 ? 'Trésoriers AAJ' : 'Trésorier AAJ'}
+          </p>
+          <ul className="space-y-1.5 text-sm">
+            {treasurers.map((t, i) => (
+              <li key={i} className="flex items-center gap-2 flex-wrap">
+                <span className="font-bold">{t.name}</span>
+                {t.city && <span className="text-aaj-gray">({t.city})</span>}
+                {t.phone && (
+                  <a
+                    href={`tel:${t.phone.replace(/[^0-9+]/g, '')}`}
+                    className="ml-auto inline-flex items-center gap-1 text-aaj-royal font-bold"
+                  >
+                    <Phone size={12} /> {t.phone}
+                  </a>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {comite.rib && (
+        <div className="border border-aaj-border rounded p-4 bg-slate-50/50">
+          <p className="text-[10px] font-black uppercase tracking-[2px] text-aaj-royal mb-2">
+            Virement bancaire{comite.bankName ? ` — ${comite.bankName}` : ''}
+          </p>
+          <p className="font-mono text-sm tracking-wide">RIB : {comite.rib}</p>
+        </div>
+      )}
+    </>
+  );
+};
+
 export const MemberSpacePage = () => {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
@@ -296,28 +362,7 @@ export const MemberSpacePage = () => {
   const [newsItems, setNewsItems] = useState<any[]>([]);
   const [commissionPVs, setCommissionPVs] = useState<any[]>([]);
   const [jobItems, setJobItems] = useState<any[]>([]);
-  const [jobsTabFilter, setJobsTabFilter] = useState<'all' | 'offer' | 'request'>('all');
-  const [jobDetail, setJobDetail] = useState<any | null>(null);
-  const [newJob, setNewJob] = useState<{
-    contractType: string;
-    title: string;
-    description: string;
-    city: string;
-    company: string;
-    contactEmail: string;
-    contactPhone: string;
-  }>({
-    contractType: 'CDI',
-    title: '',
-    description: '',
-    city: 'Houmt Souk',
-    company: '',
-    contactEmail: '',
-    contactPhone: '',
-  });
   const [selectedCommune, setSelectedCommune] = useState<string | null>(null);
-  const [libraryFilterCommune, setLibraryFilterCommune] = useState<string>('Toutes');
-  const [libraryFilterLegal, setLibraryFilterLegal] = useState<string>('Tous');
   const [showNewsHistory, setShowNewsHistory] = useState(false);
   const [selectedNews, setSelectedNews] = useState<any | null>(null);
   const [partnersList, setPartnersList] = useState<any[]>([]);
@@ -413,47 +458,71 @@ export const MemberSpacePage = () => {
     if (isAdmin || isRepresentative) return 'none' as const;
     const startedAtRaw = userProfile.trialStartedAt;
     if (!startedAtRaw) return 'none' as const;
-    const yearLabel = String(new Date().getFullYear());
-    const currentYearPaid = !!userProfile.cotisations?.[yearLabel]?.paid;
-    if (currentYearPaid) return 'none' as const;
+    // Dès qu'une cotisation a été réglée (quelle que soit l'année), l'essai
+    // est terminé : sinon, au 1er janvier, un ancien membre "essai" qui a
+    // payé l'année précédente serait bloqué alors que les autres non.
+    const anyPaid = Object.values(userProfile.cotisations ?? {}).some(
+      (c: any) => !!c?.paid
+    );
+    if (anyPaid) return 'none' as const;
     const firstUsedRaw = userProfile.trialFirstUsedAt;
     if (!firstUsedRaw) return 'pre-use' as const;
-    const firstUsedMs = new Date(firstUsedRaw).getTime();
+    const firstUsedMs = dateFieldToMs(firstUsedRaw);
     if (!Number.isFinite(firstUsedMs)) return 'pre-use' as const;
     const expiresMs = firstUsedMs + 24 * 60 * 60 * 1000;
     return Date.now() < expiresMs ? ('in-trial' as const) : ('expired' as const);
   })();
-  const trialExpiresAtMs =
-    userProfile?.trialFirstUsedAt
-      ? new Date(userProfile.trialFirstUsedAt).getTime() + 24 * 60 * 60 * 1000
-      : null;
+  // Accès réservé aux adhérents à jour : un membre dont la cotisation de
+  // l'année en cours n'est pas payée (après le délai de grâce) est bloqué (même écran que la fin
+  // d'essai). Exemptés : admins / représentants / super-admin, comptes
+  // d'administration externes (INP) et membres en période d'essai de 24h.
+  const cotisationBlocked = (() => {
+    if (!userProfile || mustChangePassword) return false;
+    if (isAdmin || isRepresentative) return false;
+    if (userProfile.role === 'agent-administration') return false;
+    // Les comptes partenaires (sponsors) ne paient pas de cotisation.
+    if (userProfile.role === 'partner') return false;
+    if (trialState === 'pre-use' || trialState === 'in-trial' || trialState === 'expired') return false;
+    // Délai de grâce jusqu'au 31 mars si l'année précédente est payée.
+    return !isCotisationUpToDate(userProfile.cotisations);
+  })();
+  // Délai de grâce (1er janvier → 31 mars) : simple rappel, non bloquant.
+  const cotisationGraceReminder =
+    !!userProfile &&
+    !mustChangePassword &&
+    !isAdmin &&
+    !isRepresentative &&
+    userProfile.role !== 'agent-administration' &&
+    userProfile.role !== 'partner' &&
+    trialState === 'none' &&
+    isCotisationInGrace(userProfile.cotisations);
+  const trialFirstUsedMs = dateFieldToMs(userProfile?.trialFirstUsedAt);
+  const trialExpiresAtMs = Number.isFinite(trialFirstUsedMs)
+    ? trialFirstUsedMs + 24 * 60 * 60 * 1000
+    : null;
 
-  // Stamp trial_first_used_at the first time the dashboard renders for a
-  // user whose admin granted them the 24h trial. Done after the forced
-  // password change so the first-login modal doesn't burn part of the 24h.
-  useEffect(() => {
-    if (trialState !== 'pre-use') return;
-    const uid = userProfile?.uid;
-    if (!uid) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        await updateDoc(doc(db, 'users', uid), {
-          trialFirstUsedAt: new Date().toISOString(),
-        });
-      } catch (err) {
-        if (!cancelled) console.error('Could not stamp trial first-use:', err);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [trialState, userProfile?.uid]);
+  // Le compteur de 24h (trial_first_used_at) est démarré côté serveur à la
+  // première requête authentifiée après le changement du mot de passe
+  // temporaire ; le serveur refuse ensuite toute requête une fois l'essai
+  // expiré (voir api/lib/auth.php).
 
   // Welcome / cotisation reminder banner — visible while a trial is active
   // (pre-use, in-trial). The user can dismiss it for the current session;
   // it reappears on every fresh login until the cotisation is paid.
   const [welcomeBannerDismissed, setWelcomeBannerDismissed] = useState(false);
+
+  // Comité directeur (trésoriers, RIB) — chargé une fois ; valeurs par défaut
+  // en attendant ou si la lecture échoue.
+  const [comite, setComite] = useState<PageComiteContent>(DEFAULT_PAGE_COMITE);
+  useEffect(() => {
+    let cancelled = false;
+    loadPageComite().then((c) => {
+      if (!cancelled) setComite(c);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const showWelcomeBanner =
     (trialState === 'pre-use' || trialState === 'in-trial') && !welcomeBannerDismissed;
 
@@ -702,7 +771,6 @@ export const MemberSpacePage = () => {
   }, [canReviewCards, cardLoginEnabled]);
 
   const profileFileInputRef = useRef<HTMLInputElement>(null);
-  const libraryFileInputRef = useRef<HTMLInputElement>(null);
   const newsFileInputRef = useRef<HTMLInputElement>(null);
   const pvFileInputRef = useRef<HTMLInputElement>(null);
 
@@ -1332,304 +1400,6 @@ export const MemberSpacePage = () => {
     setResetSent(false);
   };
 
-  const [newDoc, setNewDoc] = useState<{
-    name: string;
-    url: string;
-    category: string;
-    commune: string;
-    arrondissement: string;
-    approvalDate: string;
-    legalType: string;
-    fileType: string;
-    file: File | null;
-    fileName: string;
-  }>({
-    name: '',
-    url: '',
-    category: "Plan d'Aménagement",
-    commune: 'Houmt Souk',
-    arrondissement: '',
-    approvalDate: '',
-    legalType: 'Contrat',
-    fileType: 'pdf',
-    file: null,
-    fileName: '',
-  });
-
-  // ---- Edit / archive state for the library admin panel ----
-  // `editingDoc` holds the in-progress patch when an admin clicks "Modifier"
-  // on a library row. Mirrors the shape of `newDoc` plus the original id and
-  // the existing fileId/url so we know whether to re-upload or keep them.
-  type EditingDocState = {
-    id: string;
-    name: string;
-    url: string;
-    category: string;
-    commune: string;
-    arrondissement: string;
-    approvalDate: string;
-    legalType: string;
-    fileType: string;
-    file: File | null;
-    fileName: string;
-    /** id of the file currently stored on disk (to delete if replaced). */
-    existingFileId: string | null;
-  };
-  const [editingDoc, setEditingDoc] = useState<EditingDocState | null>(null);
-  const editLibraryFileInputRef = useRef<HTMLInputElement>(null);
-  const [archivingDocId, setArchivingDocId] = useState<string | null>(null);
-  const [showArchivedDocs, setShowArchivedDocs] = useState(false);
-
-  const handleLibraryFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!e.target.files?.[0]) return;
-    const file = e.target.files[0];
-    setNewDoc({
-      ...newDoc,
-      file,
-      fileName: file.name,
-      fileType: file.name.split('.').pop()?.toLowerCase() || 'pdf',
-    });
-  };
-
-  const handleAddDocument = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!can('library_manage')) return;
-
-    if (!newDoc.url && !newDoc.file) {
-      alert('Veuillez fournir un lien ou uploader un document.');
-      return;
-    }
-
-    setIsSaving(true);
-    let uploadedFileId: string | null = null;
-    try {
-      const docData: any = {
-        name: newDoc.name,
-        category: newDoc.category,
-        fileType: newDoc.fileType,
-        createdAt: serverTimestamp(),
-      };
-
-      if (newDoc.file) {
-        // Stream the binary to /api/files (cPanel disk storage). The DB only
-        // stores the public URL + file id — no more base64 blobs in MySQL.
-        const result = await uploadFile(newDoc.file, 'documents');
-        docData.url = result.url;
-        docData.fileId = result.path;
-        docData.fileName = newDoc.file.name;
-        uploadedFileId = result.path;
-      } else if (newDoc.url) {
-        docData.url = newDoc.url;
-      }
-
-      if (newDoc.category === "Plan d'Aménagement") {
-        docData.commune = newDoc.commune;
-        docData.arrondissement = newDoc.arrondissement;
-        docData.subCategory = `${newDoc.commune}${newDoc.arrondissement ? ' - ' + newDoc.arrondissement : ''}`;
-        if (newDoc.approvalDate) docData.approvalDate = newDoc.approvalDate;
-      } else if (newDoc.category === 'Cadre Contractuel & Légal') {
-        docData.subCategory = newDoc.legalType;
-      }
-
-      await addDoc(collection(db, 'documents'), docData);
-
-      setNewDoc({
-        name: '',
-        url: '',
-        category: "Plan d'Aménagement",
-        commune: 'Houmt Souk',
-        arrondissement: '',
-        approvalDate: '',
-        legalType: 'Contrat',
-        fileType: 'pdf',
-        file: null,
-        fileName: '',
-      });
-      if (libraryFileInputRef.current) libraryFileInputRef.current.value = '';
-      alert('Document ajouté avec succès !');
-    } catch (err) {
-      // If the file upload succeeded but the DB insert failed, clean up the
-      // orphan on disk so /api/files-storage doesn't accumulate dead blobs.
-      if (uploadedFileId) {
-        try {
-          await deleteFile(uploadedFileId);
-        } catch {
-          /* best-effort */
-        }
-      }
-      console.error('Error adding document:', err);
-      const msg = err instanceof Error && err.message ? err.message : "Erreur lors de l'ajout du document.";
-      alert(msg);
-    } finally {
-      setIsSaving(false);
-    }
-  };
-
-  const handleDeleteDocument = async (docId: string) => {
-    if (!can('library_manage')) return;
-    if (!window.confirm('Êtes-vous sûr de vouloir supprimer ce document ?')) return;
-
-    // Best-effort cleanup of the underlying file blob on disk.
-    const docRecord = libraryDocs.find((d) => d.id === docId);
-    try {
-      await deleteDoc(doc(db, 'documents', docId));
-      if (docRecord?.fileId) {
-        await deleteFile(docRecord.fileId);
-      }
-    } catch (err) {
-      console.error('Error deleting document:', err);
-      alert('Erreur lors de la suppression.');
-    }
-  };
-
-  /**
-   * Open the "Modifier le document" modal pre-filled with the row data.
-   * The admin can then change any field (and optionally replace the
-   * underlying file) before confirming.
-   */
-  const handleStartEditDocument = (docRecord: any) => {
-    if (!can('library_manage')) return;
-    // The doc may live under a "Plan d'Aménagement" subCategory shaped as
-    // "Commune - Arrondissement". Split it back so the form can edit each.
-    let commune = docRecord.commune || 'Houmt Souk';
-    let arrondissement = docRecord.arrondissement || '';
-    if (
-      docRecord.category === "Plan d'Aménagement" &&
-      typeof docRecord.subCategory === 'string' &&
-      docRecord.subCategory.includes(' - ') &&
-      !docRecord.commune
-    ) {
-      const [c, a] = docRecord.subCategory.split(' - ');
-      commune = c;
-      arrondissement = a || '';
-    }
-    setEditingDoc({
-      id: docRecord.id,
-      name: docRecord.name || '',
-      url: docRecord.url || '',
-      category: docRecord.category || "Plan d'Aménagement",
-      commune,
-      arrondissement,
-      approvalDate: docRecord.approvalDate || '',
-      legalType: docRecord.subCategory || 'Contrat',
-      fileType: docRecord.fileType || 'pdf',
-      file: null,
-      fileName: docRecord.fileName || '',
-      existingFileId: docRecord.fileId || null,
-    });
-  };
-
-  const handleEditLibraryFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (!editingDoc) return;
-    if (!e.target.files?.[0]) return;
-    const file = e.target.files[0];
-    setEditingDoc({
-      ...editingDoc,
-      file,
-      fileName: file.name,
-      fileType: file.name.split('.').pop()?.toLowerCase() || 'pdf',
-    });
-  };
-
-  /**
-   * Persist the patch from the edit modal. If the admin chose a new file we
-   * upload it first, swap the URL/fileId, and then delete the old blob to
-   * keep the disk tidy.
-   */
-  const handleUpdateDocument = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!editingDoc || !can('library_manage')) return;
-
-    setIsSaving(true);
-    let uploadedFileId: string | null = null;
-    let oldFileIdToDelete: string | null = null;
-    try {
-      const patch: any = {
-        name: editingDoc.name,
-        category: editingDoc.category,
-        fileType: editingDoc.fileType,
-      };
-
-      if (editingDoc.file) {
-        // New file → upload, point url+fileId at it, schedule the old blob
-        // for deletion after the DB write succeeds.
-        const result = await uploadFile(editingDoc.file, 'documents');
-        patch.url = result.url;
-        patch.fileId = result.path;
-        patch.fileName = editingDoc.file.name;
-        uploadedFileId = result.path;
-        oldFileIdToDelete = editingDoc.existingFileId;
-      } else if (editingDoc.url) {
-        patch.url = editingDoc.url;
-      }
-
-      if (editingDoc.category === "Plan d'Aménagement") {
-        patch.commune = editingDoc.commune;
-        patch.arrondissement = editingDoc.arrondissement;
-        patch.subCategory = `${editingDoc.commune}${
-          editingDoc.arrondissement ? ' - ' + editingDoc.arrondissement : ''
-        }`;
-        patch.approvalDate = editingDoc.approvalDate || '';
-      } else if (editingDoc.category === 'Cadre Contractuel & Légal') {
-        patch.subCategory = editingDoc.legalType;
-        // Drop approvalDate when the doc is no longer a PAU.
-        patch.approvalDate = '';
-      }
-
-      await updateDoc(doc(db, 'documents', editingDoc.id), patch);
-
-      // Old file cleanup (best-effort, after the DB has acknowledged the
-      // swap so a failure here doesn't strand the row pointing at nothing).
-      if (oldFileIdToDelete) {
-        try {
-          await deleteFile(oldFileIdToDelete);
-        } catch {
-          /* best-effort */
-        }
-      }
-
-      setEditingDoc(null);
-      if (editLibraryFileInputRef.current) editLibraryFileInputRef.current.value = '';
-    } catch (err) {
-      // If we uploaded a new file but the DB patch failed, drop the orphan.
-      if (uploadedFileId) {
-        try {
-          await deleteFile(uploadedFileId);
-        } catch {
-          /* best-effort */
-        }
-      }
-      console.error('Error updating document:', err);
-      const msg =
-        err instanceof Error && err.message
-          ? err.message
-          : 'Erreur lors de la mise à jour du document.';
-      alert(msg);
-    } finally {
-      setIsSaving(false);
-    }
-  };
-
-  /**
-   * Toggle the archived flag on a document. Archived rows stay in the DB
-   * (admins can restore them) but are filtered out of the member-facing
-   * library listing by the `documents` collection's listFilter on the API.
-   */
-  const handleToggleArchiveDocument = async (docId: string, currentlyArchived: boolean) => {
-    if (!can('library_manage')) return;
-    setArchivingDocId(docId);
-    try {
-      await updateDoc(doc(db, 'documents', docId), { archived: !currentlyArchived });
-    } catch (err) {
-      console.error('Error archiving document:', err);
-      alert(
-        currentlyArchived ? 'Erreur lors de la restauration.' : "Erreur lors de l'archivage."
-      );
-    } finally {
-      setArchivingDocId(null);
-    }
-  };
-
   const handleNewsFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -1975,85 +1745,6 @@ export const MemberSpacePage = () => {
     }
   };
 
-  const handlePublishJobOffer = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!can('jobs_create')) return;
-    if (!newJob.title.trim() || !newJob.description.trim() || !newJob.contactEmail.trim()) {
-      alert('Veuillez remplir le titre, la description et un email de contact.');
-      return;
-    }
-    setIsSaving(true);
-    try {
-      const authorName = [userProfile?.firstName, userProfile?.lastName]
-        .filter(Boolean)
-        .join(' ')
-        .trim() || userProfile?.displayName || user?.email || 'Adhérent AAJ';
-      await addDoc(collection(db, 'jobs'), {
-        kind: 'offer',
-        contractType: newJob.contractType,
-        title: newJob.title.trim(),
-        description: newJob.description.trim(),
-        city: newJob.city,
-        company: newJob.company.trim(),
-        authorUid: user?.uid || null,
-        authorName,
-        authorRole: userProfile?.category || '',
-        authorEmail: newJob.contactEmail.trim(),
-        authorPhone: newJob.contactPhone.trim(),
-        source: 'member',
-        status: 'approved',
-        createdAt: serverTimestamp(),
-      });
-      setNewJob({
-        contractType: 'CDI',
-        title: '',
-        description: '',
-        city: 'Houmt Souk',
-        company: '',
-        contactEmail: userProfile?.email || user?.email || '',
-        contactPhone: userProfile?.mobile || '',
-      });
-      alert('Offre publiée avec succès.');
-    } catch (err) {
-      console.error('Error publishing job offer:', err);
-      alert("Erreur lors de la publication de l'offre.");
-    } finally {
-      setIsSaving(false);
-    }
-  };
-
-  const handleApproveJob = async (id: string) => {
-    if (!can('jobs_manage')) return;
-    try {
-      await updateDoc(doc(db, 'jobs', id), { status: 'approved' });
-    } catch (err) {
-      console.error('Error approving job:', err);
-      alert('Erreur lors de la validation.');
-    }
-  };
-
-  const handleRejectJob = async (id: string) => {
-    if (!can('jobs_manage')) return;
-    if (!window.confirm('Rejeter cette annonce ?')) return;
-    try {
-      await updateDoc(doc(db, 'jobs', id), { status: 'rejected' });
-    } catch (err) {
-      console.error('Error rejecting job:', err);
-      alert('Erreur lors du rejet.');
-    }
-  };
-
-  const handleDeleteJob = async (id: string) => {
-    if (!can('jobs_manage')) return;
-    if (!window.confirm('Supprimer définitivement cette annonce ?')) return;
-    try {
-      await deleteDoc(doc(db, 'jobs', id));
-    } catch (err) {
-      console.error('Error deleting job:', err);
-      alert('Erreur lors de la suppression.');
-    }
-  };
-
   const getMemberStartYear = (member: any): number => {
     const now = new Date().getFullYear();
     const raw = member?.createdAt;
@@ -2081,6 +1772,17 @@ export const MemberSpacePage = () => {
   };
 
   const currentYearLabel = String(new Date().getFullYear());
+
+  // Annuaire : uniquement les adhérents actifs à jour de leur cotisation de
+  // l'année en cours. Les comptes techniques (super-admin, agents
+  // d'administration externes type INP) ne sont pas des adhérents.
+  const NON_MEMBER_ROLES = ['super-admin', 'agent-administration', 'partner'];
+  const annuaireMembers = allUsers.filter(
+    (m) =>
+      m.status === 'active' &&
+      !NON_MEMBER_ROLES.includes(m.role) &&
+      isCotisationUpToDate(m.cotisations)
+  );
 
   const openMemberEditor = (member: any) => {
     setEditingMember({
@@ -2116,6 +1818,21 @@ export const MemberSpacePage = () => {
     });
   };
 
+  // Dons (donations) are stored alongside the cotisation of the same year,
+  // in `cotisations[year].don` (TND). A don never marks the year as paid.
+  const updateDonAmount = (year: string, amount: string) => {
+    setEditingMember((prev: any) => {
+      if (!prev) return prev;
+      const current = prev.cotisations || {};
+      const entry = current[year] || { paid: false };
+      const n = amount === '' ? undefined : Number(amount);
+      return {
+        ...prev,
+        cotisations: { ...current, [year]: { ...entry, don: n } },
+      };
+    });
+  };
+
   const toggleYearSelection = (year: string) => {
     setEditSelectedYears((prev) =>
       prev.includes(year) ? prev.filter((y) => y !== year) : [...prev, year]
@@ -2131,6 +1848,7 @@ export const MemberSpacePage = () => {
       const nowIso = new Date().toISOString();
       editSelectedYears.forEach((year) => {
         current[year] = {
+          ...(current[year] || {}),
           paid: true,
           paidAt: nowIso,
           ...(amountNum !== undefined ? { amount: amountNum } : {}),
@@ -3149,6 +2867,7 @@ export const MemberSpacePage = () => {
             },
             { id: 'admin-news', icon: <FileText size={18} />, label: 'Actions & Infos', perm: 'news_manage' },
             { id: 'admin-page-home', icon: <LayoutDashboard size={18} />, label: "Page d'Accueil", perm: 'config_manage' },
+            { id: 'admin-comite', icon: <Users size={18} />, label: 'Comité Directeur', perm: 'config_manage' },
             { id: 'admin-page-about', icon: <BookOpen size={18} />, label: 'Page À Propos', perm: 'config_manage' },
             { id: 'admin-page-partners', icon: <Shield size={18} />, label: 'Page Partenaires', perm: 'config_manage' },
             {
@@ -3326,7 +3045,7 @@ export const MemberSpacePage = () => {
                     <h3 className="text-xl font-black uppercase tracking-tight text-aaj-dark mt-1">
                       Bienvenue sur la plateforme AAJ
                     </h3>
-                    {trialExpiresAtMs && trialState === 'in-trial' && (() => {
+                    {trialExpiresAtMs !== null && trialState === 'in-trial' && (() => {
                       const remainingMs = trialExpiresAtMs - Date.now();
                       const hours = Math.max(0, Math.floor(remainingMs / 3_600_000));
                       const minutes = Math.max(
@@ -3347,35 +3066,7 @@ export const MemberSpacePage = () => {
                   Pour continuer après cette période, merci de régler votre cotisation
                   annuelle :
                 </p>
-                <div>
-                  <p className="text-[10px] font-black uppercase tracking-[2px] text-aaj-royal mb-2">
-                    Trésoriers AAJ
-                  </p>
-                  <ul className="space-y-1.5 text-sm">
-                    <li className="flex items-center gap-2">
-                      <span className="font-bold">M. Salah Najaa</span>
-                      <span className="text-aaj-gray">(Houmt Souk)</span>
-                      <span className="ml-auto inline-flex items-center gap-1 text-aaj-royal font-bold">
-                        <Phone size={12} /> 52 655 382
-                      </span>
-                    </li>
-                    <li className="flex items-center gap-2">
-                      <span className="font-bold">Mme Oumayma Engadi</span>
-                      <span className="text-aaj-gray">(Midoun)</span>
-                      <span className="ml-auto inline-flex items-center gap-1 text-aaj-royal font-bold">
-                        <Phone size={12} /> 94 053 286
-                      </span>
-                    </li>
-                  </ul>
-                </div>
-                <div className="border border-aaj-border rounded p-4 bg-slate-50/50">
-                  <p className="text-[10px] font-black uppercase tracking-[2px] text-aaj-royal mb-2">
-                    Virement bancaire — BNA
-                  </p>
-                  <p className="font-mono text-sm tracking-wide">
-                    RIB : 03 902 013 0101 106688 12
-                  </p>
-                </div>
+                <PaymentContacts comite={comite} />
                 <button
                   type="button"
                   onClick={() => setWelcomeBannerDismissed(true)}
@@ -3387,7 +3078,7 @@ export const MemberSpacePage = () => {
             </motion.div>
           </div>
         )}
-        {trialState === 'expired' && (
+        {(trialState === 'expired' || cotisationBlocked) && (
           <div className="fixed inset-0 z-[180] flex items-center justify-center p-4">
             <div className="absolute inset-0 bg-aaj-dark/95 backdrop-blur-sm" />
             <motion.div
@@ -3402,48 +3093,32 @@ export const MemberSpacePage = () => {
                   </div>
                   <div>
                     <span className="text-[10px] uppercase tracking-[3px] text-red-600 font-black block">
-                      Période d&apos;essai expirée
+                      {cotisationBlocked
+                        ? `Cotisation ${new Date().getFullYear()} non réglée`
+                        : <>Période d&apos;essai expirée</>}
                     </span>
                     <h3 className="text-xl font-black uppercase tracking-tight text-aaj-dark mt-1">
                       Cotisation requise pour continuer
                     </h3>
                     <p className="text-[11px] text-aaj-gray font-bold uppercase tracking-widest mt-2 leading-relaxed">
-                      Vos 24h d&apos;accès d&apos;essai sont écoulées. Réglez votre
-                      cotisation annuelle pour réactiver votre compte.
+                      {cotisationBlocked ? (
+                        <>
+                          L&apos;espace adhérents est réservé aux membres à jour de leur
+                          cotisation. Réglez votre cotisation {new Date().getFullYear()} pour
+                          réactiver votre accès.
+                        </>
+                      ) : (
+                        <>
+                          Vos 24h d&apos;accès d&apos;essai sont écoulées. Réglez votre
+                          cotisation annuelle pour réactiver votre compte.
+                        </>
+                      )}
                     </p>
                   </div>
                 </div>
               </div>
               <div className="p-8 space-y-5 text-sm text-aaj-dark">
-                <div>
-                  <p className="text-[10px] font-black uppercase tracking-[2px] text-aaj-royal mb-2">
-                    Trésoriers AAJ
-                  </p>
-                  <ul className="space-y-1.5 text-sm">
-                    <li className="flex items-center gap-2">
-                      <span className="font-bold">M. Salah Najaa</span>
-                      <span className="text-aaj-gray">(Houmt Souk)</span>
-                      <span className="ml-auto inline-flex items-center gap-1 text-aaj-royal font-bold">
-                        <Phone size={12} /> 52 655 382
-                      </span>
-                    </li>
-                    <li className="flex items-center gap-2">
-                      <span className="font-bold">Mme Oumayma Engadi</span>
-                      <span className="text-aaj-gray">(Midoun)</span>
-                      <span className="ml-auto inline-flex items-center gap-1 text-aaj-royal font-bold">
-                        <Phone size={12} /> 94 053 286
-                      </span>
-                    </li>
-                  </ul>
-                </div>
-                <div className="border border-aaj-border rounded p-4 bg-slate-50/50">
-                  <p className="text-[10px] font-black uppercase tracking-[2px] text-aaj-royal mb-2">
-                    Virement bancaire — BNA
-                  </p>
-                  <p className="font-mono text-sm tracking-wide">
-                    RIB : 03 902 013 0101 106688 12
-                  </p>
-                </div>
+                <PaymentContacts comite={comite} />
                 <button
                   type="button"
                   onClick={handleLogout}
@@ -3456,6 +3131,23 @@ export const MemberSpacePage = () => {
           </div>
         )}
         <div className="w-full px-3 sm:px-4 md:px-6 lg:px-8 xl:px-10 py-4 md:py-6">
+          {cotisationGraceReminder && (
+            <div className="mb-4 p-4 rounded border border-amber-200 bg-amber-50 text-amber-900 flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4">
+              <Clock size={18} className="flex-shrink-0" />
+              <p className="text-[11px] font-black uppercase tracking-widest leading-relaxed">
+                Cotisation {new Date().getFullYear()} à régler avant le 31 mars — passé
+                ce délai, l&apos;accès à l&apos;espace adhérents sera suspendu.
+              </p>
+              {comite.members.some((m) => m.treasurer && m.phone) && (
+                <p className="sm:ml-auto text-[11px] font-bold">
+                  {comite.members
+                    .filter((m) => m.treasurer && m.phone)
+                    .map((m) => `${m.name} : ${m.phone}`)
+                    .join(' · ')}
+                </p>
+              )}
+            </div>
+          )}
           {/* Header Dashboard */}
           <div className="flex flex-col md:flex-row md:items-center justify-between mb-6 pb-4 border-b border-aaj-border">
             <div>
@@ -3466,7 +3158,7 @@ export const MemberSpacePage = () => {
                 Bienvenue, {userProfile?.displayName || 'Cher Confrère'}
               </h1>
             </div>
-            <div className="mt-4 md:mt-0 flex items-center gap-4">
+            <div className="mt-4 md:mt-0 flex flex-wrap items-center gap-3 sm:gap-4">
               <div className="text-right">
                 <span className="block text-[10px] uppercase font-black tracking-widest text-aaj-gray">
                   {isPartnerAccount ? 'Statut' : 'Statut Adhérent'}
@@ -3481,6 +3173,15 @@ export const MemberSpacePage = () => {
                       : 'Membre Actif 2026'}
                 </span>
               </div>
+              {!isMobileApp() && (
+                <Link
+                  to="/application"
+                  className="h-10 inline-flex items-center gap-2 bg-aaj-dark text-white px-4 rounded text-[11px] font-black uppercase tracking-[2px] hover:bg-aaj-royal transition-colors"
+                >
+                  <Smartphone size={16} aria-hidden="true" />
+                  <span>Application mobile</span>
+                </Link>
+              )}
               <button
                 onClick={handleLogout}
                 className="w-10 h-10 border border-aaj-border flex items-center justify-center text-red-500 hover:bg-red-50 transition-colors rounded"
@@ -3744,15 +3445,14 @@ export const MemberSpacePage = () => {
                           </button>
                         </div>
                         <div className="text-[10px] font-black uppercase tracking-widest text-aaj-gray">
-                          {allUsers.filter((m) => m.status !== 'archived').length} Architectes
+                          {annuaireMembers.length} Architectes
                         </div>
                       </div>
                     </div>
 
                     {annuaireViewMode === 'grid' ? (
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                        {allUsers
-                          .filter((m) => m.status !== 'suspended' && m.status !== 'archived')
+                        {annuaireMembers
                           .map((member) => (
                             <div
                               key={member.uid}
@@ -3814,8 +3514,7 @@ export const MemberSpacePage = () => {
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-aaj-border">
-                            {allUsers
-                              .filter((m) => m.status !== 'suspended' && m.status !== 'archived')
+                            {annuaireMembers
                               .map((member) => (
                                 <tr
                                   key={member.uid}
@@ -4288,169 +3987,7 @@ export const MemberSpacePage = () => {
                     exit={{ opacity: 0, x: -10 }}
                     className="space-y-12"
                   >
-                    <div>
-                      <h2 className="text-2xl font-black uppercase tracking-tighter mb-4">
-                        Bibliothèque Technique & Légale
-                      </h2>
-                      <p className="text-sm text-aaj-gray font-medium uppercase tracking-widest max-w-2xl mb-12">
-                        Accédez aux documents de référence, plans d&apos;aménagement et cadres
-                        contractuels essentiels à votre pratique professionnelle sur l&apos;île.
-                      </p>
-
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                        {/* Urbanisme section */}
-                        <div className="space-y-6">
-                          <div className="flex justify-between items-center bg-slate-50 p-4 border border-aaj-border rounded">
-                            <h3 className="text-[10px] uppercase font-black tracking-widest text-aaj-royal">
-                              Plan d&apos;Aménagement
-                            </h3>
-                            <select
-                              value={libraryFilterCommune}
-                              onChange={(e) => setLibraryFilterCommune(e.target.value)}
-                              className="text-[10px] font-black uppercase tracking-widest bg-white border border-aaj-border px-3 py-1.5 rounded outline-none"
-                            >
-                              <option value="Toutes">Toutes</option>
-                              <option value="Houmt Souk">Houmt Souk</option>
-                              <option value="Midoun">Midoun</option>
-                              <option value="Ajim">Ajim</option>
-                            </select>
-                          </div>
-                          <div className="space-y-3">
-                            {libraryDocs
-                              .filter((d) => d.category === "Plan d'Aménagement" && !d.archived)
-                              .filter(
-                                (d) =>
-                                  libraryFilterCommune === 'Toutes' ||
-                                  d.commune === libraryFilterCommune
-                              )
-                              .map((doc, i) => (
-                                <a
-                                  key={doc.id}
-                                  href={doc.url}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="flex items-center gap-4 p-4 border border-aaj-border rounded hover:bg-slate-50 transition-colors group"
-                                >
-                                  <DocumentThumbnail
-                                    url={doc.url}
-                                    name={doc.name}
-                                    fileType={doc.fileType}
-                                  />
-                                  <div className="flex flex-col flex-1 min-w-0">
-                                    <span className="text-[10px] font-bold uppercase tracking-widest flex items-center gap-3">
-                                      <MapPin size={12} className="text-aaj-royal shrink-0" />
-                                      <span className="truncate">{doc.name}</span>
-                                    </span>
-                                    {doc.subCategory && (
-                                      <span className="text-[9px] text-aaj-gray font-black uppercase tracking-widest mt-1 ml-6 truncate">
-                                        {doc.subCategory}
-                                      </span>
-                                    )}
-                                    {doc.approvalDate && (
-                                      <span className="text-[9px] text-aaj-gray font-black uppercase tracking-widest mt-1 ml-6 flex items-center gap-1.5">
-                                        <Calendar size={9} className="text-aaj-royal/70 shrink-0" />
-                                        Approuvé le{' '}
-                                        {new Date(doc.approvalDate).toLocaleDateString('fr-FR', {
-                                          day: '2-digit',
-                                          month: '2-digit',
-                                          year: 'numeric',
-                                        })}
-                                      </span>
-                                    )}
-                                  </div>
-                                  <div className="flex items-center gap-3 shrink-0">
-                                    <span className="text-[9px] font-black text-aaj-gray uppercase border border-aaj-border px-2 py-1 rounded group-hover:bg-white transition-colors">
-                                      {doc.fileType}
-                                    </span>
-                                    <Download
-                                      size={14}
-                                      className="text-aaj-gray group-hover:text-aaj-royal"
-                                    />
-                                  </div>
-                                </a>
-                              ))}
-                            {libraryDocs.filter((d) => d.category === "Plan d'Aménagement" && !d.archived)
-                              .length === 0 && (
-                              <p className="text-[10px] text-aaj-gray font-bold uppercase tracking-widest text-center py-4 italic">
-                                Aucun document disponible
-                              </p>
-                            )}
-                          </div>
-                        </div>
-
-                        {/* Juridique section */}
-                        <div className="space-y-6">
-                          <div className="flex justify-between items-center bg-slate-50 p-4 border border-aaj-border rounded">
-                            <h3 className="text-[10px] uppercase font-black tracking-widest text-aaj-royal">
-                              Cadre Contractuel & Légal
-                            </h3>
-                            <select
-                              value={libraryFilterLegal}
-                              onChange={(e) => setLibraryFilterLegal(e.target.value)}
-                              className="text-[10px] font-black uppercase tracking-widest bg-white border border-aaj-border px-3 py-1.5 rounded outline-none"
-                            >
-                              <option value="Tous">Tous</option>
-                              <option value="Contrat">Contrats</option>
-                              <option value="Texte & Loi">Textes & Lois</option>
-                            </select>
-                          </div>
-                          <div className="space-y-3">
-                            {libraryDocs
-                              .filter((d) => d.category === 'Cadre Contractuel & Légal' && !d.archived)
-                              .filter(
-                                (d) =>
-                                  libraryFilterLegal === 'Tous' ||
-                                  d.subCategory === libraryFilterLegal
-                              )
-                              .map((doc, i) => (
-                                <a
-                                  key={doc.id}
-                                  href={doc.url}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="flex items-center gap-4 p-4 border border-aaj-border rounded hover:bg-slate-50 transition-colors group"
-                                >
-                                  <DocumentThumbnail
-                                    url={doc.url}
-                                    name={doc.name}
-                                    fileType={doc.fileType}
-                                  />
-                                  <div className="flex flex-col flex-1 min-w-0">
-                                    <span className="text-[10px] font-bold uppercase tracking-widest flex items-center gap-3">
-                                      {doc.fileType === 'xlsx' || doc.fileType === 'xls' ? (
-                                        <FileSpreadsheet size={12} className="text-aaj-royal shrink-0" />
-                                      ) : (
-                                        <FileText size={12} className="text-aaj-royal shrink-0" />
-                                      )}
-                                      <span className="truncate">{doc.name}</span>
-                                    </span>
-                                    {doc.subCategory && (
-                                      <span className="text-[9px] text-aaj-gray font-black uppercase tracking-widest mt-1 ml-6 truncate">
-                                        {doc.subCategory}
-                                      </span>
-                                    )}
-                                  </div>
-                                  <div className="flex items-center gap-3 shrink-0">
-                                    <span className="text-[9px] font-black text-aaj-gray uppercase border border-aaj-border px-2 py-1 rounded group-hover:bg-white transition-colors">
-                                      {doc.fileType}
-                                    </span>
-                                    <Download
-                                      size={14}
-                                      className="text-aaj-gray group-hover:text-aaj-royal"
-                                    />
-                                  </div>
-                                </a>
-                              ))}
-                            {libraryDocs.filter((d) => d.category === 'Cadre Contractuel & Légal' && !d.archived)
-                              .length === 0 && (
-                              <p className="text-[10px] text-aaj-gray font-bold uppercase tracking-widest text-center py-4 italic">
-                                Aucun document disponible
-                              </p>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                    </div>
+                    <LibraryView docs={libraryDocs} />
                   </motion.div>
                 )}
 
@@ -4462,331 +3999,7 @@ export const MemberSpacePage = () => {
                     exit={{ opacity: 0, x: -10 }}
                     className="space-y-12"
                   >
-                    <div>
-                      <h2 className="text-2xl font-black uppercase tracking-tighter mb-4">
-                        Gestion de la Bibliothèque
-                      </h2>
-                      <p className="text-sm text-aaj-gray font-medium uppercase tracking-widest max-w-2xl mb-12">
-                        Ajoutez, organisez et supprimez les documents techniques et légaux mis à
-                        disposition des membres.
-                      </p>
-
-                      <form
-                        onSubmit={handleAddDocument}
-                        className="bg-slate-50 border border-aaj-border p-10 rounded mb-12 space-y-8 shadow-sm"
-                      >
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                          <div className="space-y-3">
-                            <label className="text-[10px] uppercase font-black tracking-widest text-aaj-gray ml-1">
-                              Nom du Document
-                            </label>
-                            <input
-                              type="text"
-                              required
-                              value={newDoc.name}
-                              onChange={(e) => setNewDoc({ ...newDoc, name: e.target.value })}
-                              placeholder="Plan d'Aménagement Urbain..."
-                              className="w-full bg-white border border-aaj-border rounded px-5 py-3.5 text-xs font-bold focus:ring-1 focus:ring-aaj-royal focus:border-aaj-royal outline-none transition-all"
-                            />
-                          </div>
-                          <div className="space-y-3">
-                            <label className="text-[10px] uppercase font-black tracking-widest text-aaj-gray ml-1">
-                              Lien Document (Optionnel si fichier chargé)
-                            </label>
-                            <input
-                              type="url"
-                              value={newDoc.url}
-                              onChange={(e) => setNewDoc({ ...newDoc, url: e.target.value })}
-                              placeholder="https://..."
-                              className="w-full bg-white border border-aaj-border rounded px-5 py-3.5 text-xs font-bold focus:ring-1 focus:ring-aaj-royal focus:border-aaj-royal outline-none transition-all"
-                            />
-                          </div>
-                        </div>
-
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                          <div className="space-y-3">
-                            <label className="text-[10px] uppercase font-black tracking-widest text-aaj-gray ml-1">
-                              Catégorie Utilité
-                            </label>
-                            <select
-                              value={newDoc.category}
-                              onChange={(e) => setNewDoc({ ...newDoc, category: e.target.value })}
-                              className="w-full bg-white border border-aaj-border rounded px-5 py-3.5 text-xs font-bold focus:ring-1 focus:ring-aaj-royal outline-none appearance-none cursor-pointer"
-                            >
-                              <option value="Plan d'Aménagement">Plan d&apos;Aménagement</option>
-                              <option value="Cadre Contractuel & Légal">
-                                Cadre Contractuel & Légal
-                              </option>
-                            </select>
-                          </div>
-                          <div className="space-y-3">
-                            <label className="text-[10px] uppercase font-black tracking-widest text-aaj-gray ml-1">
-                              Document (PC ou Mobile)
-                            </label>
-                            <div className="flex gap-4">
-                              <input
-                                type="file"
-                                ref={libraryFileInputRef}
-                                onChange={handleLibraryFileChange}
-                                className="hidden"
-                              />
-                              <button
-                                type="button"
-                                onClick={() => libraryFileInputRef.current?.click()}
-                                className="flex-1 bg-white border border-dashed border-aaj-border hover:border-aaj-royal hover:bg-white px-5 py-3.5 rounded text-left flex items-center justify-between group transition-all"
-                              >
-                                <span className="text-[10px] font-bold uppercase tracking-widest text-aaj-gray group-hover:text-aaj-royal truncate">
-                                  {newDoc.fileName || 'Choisir un fichier...'}
-                                </span>
-                                <Upload
-                                  size={14}
-                                  className="text-aaj-gray group-hover:text-aaj-royal shrink-0"
-                                />
-                              </button>
-                              {newDoc.file && (
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setNewDoc({
-                                      ...newDoc,
-                                      file: null,
-                                      fileName: '',
-                                      fileType: 'pdf',
-                                    });
-                                    if (libraryFileInputRef.current) {
-                                      libraryFileInputRef.current.value = '';
-                                    }
-                                  }}
-                                  className="bg-red-50 text-red-500 px-4 rounded hover:bg-red-100 transition-colors"
-                                >
-                                  <XCircle size={16} />
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-
-                        {newDoc.category === "Plan d'Aménagement" ? (
-                          <div className="grid grid-cols-1 md:grid-cols-2 gap-8 pt-4 border-t border-slate-200">
-                            <div className="space-y-3">
-                              <label className="text-[10px] uppercase font-black tracking-widest text-aaj-gray ml-1">
-                                Commune
-                              </label>
-                              <select
-                                value={newDoc.commune}
-                                onChange={(e) => setNewDoc({ ...newDoc, commune: e.target.value })}
-                                className="w-full bg-white border border-aaj-border rounded px-5 py-3.5 text-xs font-bold focus:ring-1 focus:ring-aaj-royal outline-none"
-                              >
-                                <option value="Houmt Souk">Houmt Souk</option>
-                                <option value="Midoun">Midoun</option>
-                                <option value="Ajim">Ajim</option>
-                              </select>
-                            </div>
-                            <div className="space-y-3">
-                              <label className="text-[10px] uppercase font-black tracking-widest text-aaj-gray ml-1">
-                                Arrondissement (Optionnel)
-                              </label>
-                              <input
-                                type="text"
-                                value={newDoc.arrondissement}
-                                onChange={(e) =>
-                                  setNewDoc({ ...newDoc, arrondissement: e.target.value })
-                                }
-                                placeholder="Ex: Cedghiane, Erriadh..."
-                                className="w-full bg-white border border-aaj-border rounded px-5 py-3.5 text-xs font-bold focus:ring-1 focus:ring-aaj-royal outline-none"
-                              />
-                            </div>
-                            <div className="space-y-3 md:col-span-2">
-                              <label className="text-[10px] uppercase font-black tracking-widest text-aaj-gray ml-1 flex items-center gap-2">
-                                <Calendar size={11} className="text-aaj-royal" />
-                                Date d&apos;approbation du PAU (Optionnel)
-                              </label>
-                              <input
-                                type="date"
-                                value={newDoc.approvalDate}
-                                onChange={(e) =>
-                                  setNewDoc({ ...newDoc, approvalDate: e.target.value })
-                                }
-                                className="w-full bg-white border border-aaj-border rounded px-5 py-3.5 text-xs font-bold focus:ring-1 focus:ring-aaj-royal outline-none"
-                              />
-                            </div>
-                          </div>
-                        ) : (
-                          <div className="pt-4 border-t border-slate-200">
-                            <div className="space-y-3 max-w-md">
-                              <label className="text-[10px] uppercase font-black tracking-widest text-aaj-gray ml-1">
-                                Type de Document
-                              </label>
-                              <select
-                                value={newDoc.legalType}
-                                onChange={(e) =>
-                                  setNewDoc({ ...newDoc, legalType: e.target.value })
-                                }
-                                className="w-full bg-white border border-aaj-border rounded px-5 py-3.5 text-xs font-bold focus:ring-1 focus:ring-aaj-royal outline-none appearance-none cursor-pointer"
-                              >
-                                <option value="Contrat">Contrat</option>
-                                <option value="Texte & Loi">Texte & Loi</option>
-                              </select>
-                            </div>
-                          </div>
-                        )}
-
-                        <div className="flex justify-end pt-4">
-                          <button
-                            type="submit"
-                            disabled={isSaving}
-                            className="bg-aaj-dark text-white px-12 py-4 rounded font-black uppercase tracking-widest text-[11px] hover:bg-aaj-royal transition-all flex items-center gap-3 shadow-lg shadow-aaj-dark/20 disabled:bg-aaj-gray"
-                          >
-                            {isSaving ? (
-                              <Loader2 size={16} className="animate-spin" />
-                            ) : (
-                              <PlusCircle size={16} />
-                            )}
-                            Ajouter à la bibliothèque
-                          </button>
-                        </div>
-                      </form>
-
-                      {/* Filter bar — admin can flip between active rows and the
-                          full archive (incl. hidden docs). Shows live counts. */}
-                      <div className="flex items-center justify-between mb-6 px-1">
-                        <div className="text-[10px] font-black uppercase tracking-widest text-aaj-gray">
-                          {(() => {
-                            const total = libraryDocs.length;
-                            const archived = libraryDocs.filter((d) => d.archived).length;
-                            const active = total - archived;
-                            return showArchivedDocs
-                              ? `${total} document${total > 1 ? 's' : ''} · ${archived} archivé${archived > 1 ? 's' : ''}`
-                              : `${active} document${active > 1 ? 's' : ''} actif${active > 1 ? 's' : ''}${archived ? ` · ${archived} archivé${archived > 1 ? 's' : ''}` : ''}`;
-                          })()}
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setShowArchivedDocs((v) => !v)}
-                          className={`text-[10px] font-black uppercase tracking-widest px-3 py-1.5 rounded border transition-colors flex items-center gap-2 ${
-                            showArchivedDocs
-                              ? 'bg-aaj-royal text-white border-aaj-royal'
-                              : 'bg-white text-aaj-gray border-aaj-border hover:border-aaj-royal/40 hover:text-aaj-royal'
-                          }`}
-                        >
-                          {showArchivedDocs ? <Eye size={12} /> : <EyeOff size={12} />}
-                          {showArchivedDocs ? 'Tous (archives incluses)' : 'Actifs uniquement'}
-                        </button>
-                      </div>
-
-                      <div className="grid grid-cols-1 gap-4">
-                        {libraryDocs
-                          .filter((d) => showArchivedDocs || !d.archived)
-                          .map((doc) => (
-                          <div
-                            key={doc.id}
-                            className={`flex items-center justify-between p-6 bg-white border rounded transition-all ${
-                              doc.archived
-                                ? 'border-slate-300 bg-slate-50/60 opacity-70 hover:opacity-100'
-                                : 'border-aaj-border hover:border-aaj-royal/30'
-                            }`}
-                          >
-                            <div className="flex items-center gap-6">
-                              <div className="w-12 h-12 bg-slate-50 rounded flex items-center justify-center text-aaj-gray">
-                                {doc.fileType === 'pdf' ? (
-                                  <FileText size={24} />
-                                ) : doc.fileType === 'xlsx' ? (
-                                  <FileSpreadsheet size={24} />
-                                ) : (
-                                  <FileCode size={24} />
-                                )}
-                              </div>
-                              <div>
-                                <h4 className="font-black uppercase tracking-tight leading-none mb-2">
-                                  {doc.name}
-                                </h4>
-                                <div className="flex items-center gap-3 flex-wrap">
-                                  {doc.archived && (
-                                    <span className="text-[9px] font-black uppercase tracking-widest text-slate-700 bg-slate-200 border border-slate-300 px-2 py-0.5 rounded flex items-center gap-1">
-                                      <Archive size={9} />
-                                      Archivé
-                                    </span>
-                                  )}
-                                  <span className="text-[9px] font-black uppercase tracking-widest text-aaj-royal bg-blue-50 px-2 py-0.5 rounded">
-                                    {doc.category}
-                                  </span>
-                                  {doc.subCategory && (
-                                    <span className="text-[9px] font-black uppercase tracking-widest text-aaj-gray">
-                                      {doc.subCategory}
-                                    </span>
-                                  )}
-                                  {doc.approvalDate && (
-                                    <span className="text-[9px] font-black uppercase tracking-widest text-aaj-royal/80 flex items-center gap-1">
-                                      <Calendar size={9} />
-                                      {new Date(doc.approvalDate).toLocaleDateString('fr-FR', {
-                                        day: '2-digit',
-                                        month: '2-digit',
-                                        year: 'numeric',
-                                      })}
-                                    </span>
-                                  )}
-                                  <span className="text-[9px] font-black uppercase tracking-widest text-aaj-gray/50">
-                                    {doc.fileType.toUpperCase()}
-                                  </span>
-                                </div>
-                              </div>
-                            </div>
-                            <div className="flex items-center gap-2">
-                              <a
-                                href={doc.url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="p-2 text-aaj-gray hover:text-aaj-royal transition-colors"
-                                title="Télécharger"
-                              >
-                                <Download size={18} />
-                              </a>
-                              <button
-                                onClick={() => handleStartEditDocument(doc)}
-                                className="p-2 text-aaj-gray hover:text-aaj-royal transition-colors"
-                                title="Modifier"
-                              >
-                                <Pencil size={18} />
-                              </button>
-                              <button
-                                onClick={() =>
-                                  handleToggleArchiveDocument(doc.id, !!doc.archived)
-                                }
-                                disabled={archivingDocId === doc.id}
-                                className={`p-2 transition-colors disabled:opacity-50 ${
-                                  doc.archived
-                                    ? 'text-emerald-600 hover:text-emerald-700'
-                                    : 'text-aaj-gray hover:text-amber-600'
-                                }`}
-                                title={doc.archived ? 'Restaurer' : 'Archiver'}
-                              >
-                                {archivingDocId === doc.id ? (
-                                  <Loader2 size={18} className="animate-spin" />
-                                ) : doc.archived ? (
-                                  <ArchiveRestore size={18} />
-                                ) : (
-                                  <Archive size={18} />
-                                )}
-                              </button>
-                              <button
-                                onClick={() => handleDeleteDocument(doc.id)}
-                                className="p-2 text-aaj-gray hover:text-red-500 transition-colors"
-                                title="Supprimer"
-                              >
-                                <Trash2 size={18} />
-                              </button>
-                            </div>
-                          </div>
-                        ))}
-                        {libraryDocs.filter((d) => showArchivedDocs || !d.archived).length === 0 && (
-                          <p className="text-[10px] text-aaj-gray font-bold uppercase tracking-widest text-center py-8 italic">
-                            {showArchivedDocs
-                              ? 'Aucun document dans la bibliothèque'
-                              : 'Aucun document actif. Activez "Tous" pour voir les archives.'}
-                          </p>
-                        )}
-                      </div>
-                    </div>
+                    <LibraryAdmin docs={libraryDocs} can={can} />
                   </motion.div>
                 )}
 
@@ -5101,6 +4314,65 @@ export const MemberSpacePage = () => {
                             {userProfile?.address || '-'}
                           </p>
                         </div>
+
+                        {(() => {
+                          const entries = Object.entries(userProfile?.cotisations || {})
+                            .filter(([, e]: [string, any]) => e?.paid || Number(e?.don) > 0)
+                            .sort(([a], [b]) => b.localeCompare(a));
+                          const totalDons = entries.reduce(
+                            (sum, [, e]: [string, any]) => sum + (Number(e?.don) || 0),
+                            0
+                          );
+                          return (
+                            <div>
+                              <label className="text-[10px] uppercase font-black tracking-widest text-aaj-gray ml-1">
+                                Cotisations &amp; dons
+                              </label>
+                              {entries.length === 0 ? (
+                                <p className="mt-2 text-sm font-bold border-b border-slate-100 pb-2">-</p>
+                              ) : (
+                                <table className="mt-2 w-full text-left text-xs">
+                                  <thead>
+                                    <tr className="text-[9px] font-black uppercase tracking-widest text-aaj-gray">
+                                      <th className="py-1">Année</th>
+                                      <th className="py-1">Cotisation</th>
+                                      <th className="py-1 text-right">Don (TND)</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-slate-100">
+                                    {entries.map(([year, e]: [string, any]) => (
+                                      <tr key={year}>
+                                        <td className="py-2 font-black">{year}</td>
+                                        <td className="py-2 font-bold">
+                                          {e?.paid ? (
+                                            <span className="text-green-700">
+                                              Payée{e?.amount ? ` (${e.amount} TND)` : ''}
+                                            </span>
+                                          ) : (
+                                            <span className="text-amber-700">Non payée</span>
+                                          )}
+                                        </td>
+                                        <td className="py-2 font-bold text-right">
+                                          {Number(e?.don) > 0 ? e.don : '-'}
+                                        </td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                  {totalDons > 0 && (
+                                    <tfoot>
+                                      <tr>
+                                        <td colSpan={2} className="pt-2 text-[10px] font-black uppercase tracking-widest text-aaj-gray">
+                                          Total des dons
+                                        </td>
+                                        <td className="pt-2 font-black text-right">{totalDons} TND</td>
+                                      </tr>
+                                    </tfoot>
+                                  )}
+                                </table>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </div>
                     </div>
                   </motion.div>
@@ -5364,7 +4636,14 @@ export const MemberSpacePage = () => {
 
                     {(() => {
                       const searchQuery = adminMembersSearch.trim().toLowerCase();
+                      // Comptes techniques (super-admin, agents d'administration
+                      // type INP) : pas des adhérents, donc pas de cotisation —
+                      // ils sont listés à part, sous le tableau.
+                      const technicalAccounts = allUsers.filter(
+                        (m) => NON_MEMBER_ROLES.includes(m.role) && m.status !== 'archived'
+                      );
                       const filteredMembers = allUsers.filter((m) => {
+                        if (NON_MEMBER_ROLES.includes(m.role)) return false;
                         // Archivés vs actifs (toggle existant)
                         if (showArchivedMembers) {
                           if (m.status !== 'archived') return false;
@@ -5444,10 +4723,12 @@ export const MemberSpacePage = () => {
                         return adminMembersSort.dir === 'asc' ? cmp : -cmp;
                       });
 
-                      const totalForView = allUsers.filter((m) =>
-                        showArchivedMembers
-                          ? m.status === 'archived'
-                          : m.status !== 'archived'
+                      const totalForView = allUsers.filter(
+                        (m) =>
+                          !NON_MEMBER_ROLES.includes(m.role) &&
+                          (showArchivedMembers
+                            ? m.status === 'archived'
+                            : m.status !== 'archived')
                       ).length;
 
                       return (
@@ -5554,6 +4835,42 @@ export const MemberSpacePage = () => {
                                               <p className="text-[10px] text-aaj-gray font-bold uppercase tracking-widest">
                                                 {member.email}
                                               </p>
+                                              {member.trialStartedAt &&
+                                                // Mêmes exemptions que le serveur (api/lib/auth.php
+                                                // → trial_applies) : l'essai ne s'applique pas aux
+                                                // admins, représentants et rôles « tous accès ».
+                                                !['admin', 'super-admin', 'representative'].includes(
+                                                  member.role
+                                                ) &&
+                                                !rolesList.some(
+                                                  (r) => r.id === member.role && r.isAllAccess
+                                                ) &&
+                                                !Object.values(member.cotisations ?? {}).some(
+                                                  (c: any) => !!c?.paid
+                                                ) &&
+                                                (() => {
+                                                  const firstUsed = dateFieldToMs(member.trialFirstUsedAt);
+                                                  let label = 'Essai 24h · pas encore connecté';
+                                                  let cls = 'bg-blue-50 text-aaj-royal border-blue-100';
+                                                  if (Number.isFinite(firstUsed)) {
+                                                    const left = firstUsed + 86_400_000 - Date.now();
+                                                    if (left > 0) {
+                                                      const h = Math.floor(left / 3_600_000);
+                                                      const m = Math.floor((left % 3_600_000) / 60_000);
+                                                      label = `Essai 24h · reste ${h}h${String(m).padStart(2, '0')}`;
+                                                    } else {
+                                                      label = 'Essai 24h expiré';
+                                                      cls = 'bg-red-50 text-red-600 border-red-100';
+                                                    }
+                                                  }
+                                                  return (
+                                                    <span
+                                                      className={`mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[9px] font-black uppercase tracking-widest ${cls}`}
+                                                    >
+                                                      <Clock size={10} /> {label}
+                                                    </span>
+                                                  );
+                                                })()}
                                             </div>
                                           </div>
                                         </td>
@@ -5641,6 +4958,40 @@ export const MemberSpacePage = () => {
                               </tbody>
                             </table>
                           </div>
+                          {!showArchivedMembers && technicalAccounts.length > 0 && (
+                            <div className="border border-aaj-border rounded p-4 bg-slate-50/50 space-y-3">
+                              <p className="text-[10px] font-black uppercase tracking-widest text-aaj-gray">
+                                Comptes techniques — non adhérents, sans cotisation (
+                                {technicalAccounts.length})
+                              </p>
+                              <ul className="divide-y divide-aaj-border">
+                                {technicalAccounts.map((acc) => (
+                                  <li
+                                    key={acc.uid}
+                                    className="flex items-center justify-between gap-3 py-2"
+                                  >
+                                    <div className="min-w-0">
+                                      <p className="text-sm font-black uppercase tracking-tight truncate">
+                                        {acc.displayName}
+                                      </p>
+                                      <p className="text-[10px] text-aaj-gray font-bold uppercase tracking-widest truncate">
+                                        {acc.email} ·{' '}
+                                        {acc.role === 'super-admin'
+                                          ? 'Super admin'
+                                          : "Agent d'administration"}
+                                      </p>
+                                    </div>
+                                    <button
+                                      onClick={() => openMemberEditor(acc)}
+                                      className="text-[10px] font-black text-aaj-royal uppercase tracking-widest hover:underline px-3 flex-shrink-0"
+                                    >
+                                      Éditer
+                                    </button>
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          )}
                         </>
                       );
                     })()}
@@ -6510,6 +5861,9 @@ export const MemberSpacePage = () => {
                       </button>
                     </div>
 
+                    {/* Demandes reçues via le formulaire « Devenir partenaire » */}
+                    <PartnerApplicationsPanel focusId={notifOpenId} />
+
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                       {partnersList.map((partner) => (
                         <div
@@ -6960,140 +6314,7 @@ export const MemberSpacePage = () => {
                     exit={{ opacity: 0, x: -10 }}
                     className="space-y-8"
                   >
-                    <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 pb-4 border-b border-aaj-border">
-                      <div>
-                        <h2 className="text-2xl font-black uppercase tracking-tighter">
-                          Emplois & Stages
-                        </h2>
-                        <p className="text-[11px] font-bold text-aaj-gray uppercase tracking-widest mt-2">
-                          Offres déposées par les adhérents · Demandes émises par les candidats
-                        </p>
-                      </div>
-                      {can('jobs_create') && (
-                        <button
-                          type="button"
-                          onClick={() => selectTab('publish-job')}
-                          className="inline-flex items-center gap-2 bg-aaj-dark text-white px-5 py-3 rounded text-[10px] font-black uppercase tracking-widest hover:bg-aaj-royal transition-all"
-                        >
-                          <Plus size={14} /> Publier une offre
-                        </button>
-                      )}
-                    </div>
-
-                    <div className="flex flex-wrap gap-2">
-                      {([
-                        { key: 'all', label: 'Tous' },
-                        { key: 'offer', label: 'Offres' },
-                        { key: 'request', label: 'Demandes' },
-                      ] as { key: 'all' | 'offer' | 'request'; label: string }[]).map((f) => {
-                        const active = jobsTabFilter === f.key;
-                        const count = jobItems.filter((j) => {
-                          if ((j.status || 'pending') !== 'approved') return false;
-                          if (f.key === 'all') return true;
-                          return j.kind === f.key;
-                        }).length;
-                        return (
-                          <button
-                            key={f.key}
-                            type="button"
-                            onClick={() => setJobsTabFilter(f.key)}
-                            className={`inline-flex items-center gap-2 px-5 py-2.5 text-[10px] font-black uppercase tracking-[2px] rounded transition-all ${
-                              active
-                                ? 'bg-aaj-dark text-white'
-                                : 'border border-aaj-border text-aaj-gray hover:border-aaj-dark hover:text-aaj-dark'
-                            }`}
-                          >
-                            {f.label}
-                            <span className={`text-[9px] ${active ? 'text-white/70' : 'text-aaj-gray'}`}>
-                              ({count})
-                            </span>
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    {(() => {
-                      const visible = jobItems.filter(
-                        (j) =>
-                          (j.status || 'pending') === 'approved' &&
-                          (jobsTabFilter === 'all' || j.kind === jobsTabFilter)
-                      );
-                      if (visible.length === 0) {
-                        return (
-                          <div className="p-12 border border-dashed border-aaj-border rounded text-center bg-slate-50/50">
-                            <Briefcase size={40} className="mx-auto text-aaj-gray/40 mb-4" />
-                            <p className="text-sm font-black uppercase tracking-widest text-aaj-gray">
-                              Aucune annonce pour le moment.
-                            </p>
-                          </div>
-                        );
-                      }
-                      return (
-                        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
-                          {visible.map((it) => {
-                            const isOffer = it.kind === 'offer';
-                            const date = it.createdAt?.toDate?.()?.toLocaleDateString('fr-FR', {
-                              day: 'numeric',
-                              month: 'short',
-                              year: 'numeric',
-                            });
-                            return (
-                              <button
-                                key={it.id}
-                                type="button"
-                                onClick={() => setJobDetail(it)}
-                                className="text-left border border-aaj-border rounded bg-white p-6 hover:border-aaj-royal hover:shadow-md transition-all flex flex-col h-full"
-                              >
-                                <div className="flex items-center justify-between mb-3">
-                                  <span
-                                    className={`inline-flex items-center gap-1.5 text-[9px] font-black uppercase tracking-[2px] px-2.5 py-1 rounded border ${
-                                      isOffer
-                                        ? 'bg-aaj-soft text-aaj-royal border-aaj-royal/20'
-                                        : 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                    }`}
-                                  >
-                                    {isOffer ? 'Offre' : 'Demande'}
-                                  </span>
-                                  <span className="text-[9px] font-black uppercase tracking-widest text-aaj-gray border border-aaj-border px-2 py-0.5 rounded">
-                                    {it.contractType || '—'}
-                                  </span>
-                                </div>
-                                <h3 className="text-base font-black uppercase tracking-tight text-aaj-dark mb-2 line-clamp-2">
-                                  {it.title}
-                                </h3>
-                                <p className="text-[12px] text-aaj-gray font-medium leading-relaxed mb-4 line-clamp-3 flex-1">
-                                  {it.description}
-                                </p>
-                                <div className="space-y-1.5 text-[10px] font-bold text-aaj-gray uppercase tracking-tight">
-                                  {it.company && (
-                                    <div className="flex items-center gap-2">
-                                      <Building2 size={11} className="text-aaj-royal" />
-                                      <span className="truncate">{it.company}</span>
-                                    </div>
-                                  )}
-                                  {!it.company && it.authorName && (
-                                    <div className="flex items-center gap-2">
-                                      <UserCircle size={11} className="text-aaj-royal" />
-                                      <span className="truncate">{it.authorName}</span>
-                                    </div>
-                                  )}
-                                  <div className="flex items-center gap-2">
-                                    <MapPin size={11} className="text-aaj-royal" />
-                                    <span>{it.city}</span>
-                                  </div>
-                                  {date && (
-                                    <div className="flex items-center gap-2">
-                                      <FileText size={11} className="text-aaj-royal" />
-                                      <span>{date}</span>
-                                    </div>
-                                  )}
-                                </div>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      );
-                    })()}
+                    <JobsView jobs={jobItems} can={can} onPublish={() => selectTab('publish-job')} />
                   </motion.div>
                 )}
 
@@ -7105,149 +6326,7 @@ export const MemberSpacePage = () => {
                     exit={{ opacity: 0, x: -10 }}
                     className="space-y-8"
                   >
-                    <div className="flex justify-between items-center pb-4 border-b border-aaj-border">
-                      <h2 className="text-2xl font-black uppercase tracking-tighter">
-                        Publier une offre d&apos;emploi ou de stage
-                      </h2>
-                      <button
-                        type="button"
-                        onClick={() => selectTab('jobs')}
-                        className="text-[10px] font-black uppercase tracking-widest text-aaj-gray hover:text-aaj-royal flex items-center gap-2 border border-aaj-border px-4 py-2 rounded"
-                      >
-                        <Briefcase size={14} /> Voir le tableau
-                      </button>
-                    </div>
-
-                    <form
-                      onSubmit={handlePublishJobOffer}
-                      className="max-w-3xl bg-slate-50/50 p-10 border border-aaj-border rounded space-y-8"
-                    >
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                        <div className="space-y-2">
-                          <label className="text-[10px] font-black uppercase tracking-widest text-aaj-gray ml-1">
-                            Type de contrat
-                          </label>
-                          <select
-                            value={newJob.contractType}
-                            onChange={(e) =>
-                              setNewJob({ ...newJob, contractType: e.target.value })
-                            }
-                            className="w-full bg-white border border-aaj-border rounded px-4 py-3 text-xs font-bold uppercase tracking-widest"
-                          >
-                            <option>CDI</option>
-                            <option>CDD</option>
-                            <option>Stage</option>
-                            <option>Apprentissage</option>
-                            <option>Freelance</option>
-                            <option>Autre</option>
-                          </select>
-                        </div>
-                        <div className="space-y-2">
-                          <label className="text-[10px] font-black uppercase tracking-widest text-aaj-gray ml-1">
-                            Ville
-                          </label>
-                          <select
-                            value={newJob.city}
-                            onChange={(e) => setNewJob({ ...newJob, city: e.target.value })}
-                            className="w-full bg-white border border-aaj-border rounded px-4 py-3 text-xs font-bold uppercase tracking-widest"
-                          >
-                            {villesList.map((v) => (
-                              <option key={v} value={v}>
-                                {v}
-                              </option>
-                            ))}
-                          </select>
-                        </div>
-                      </div>
-
-                      <div className="space-y-2">
-                        <label className="text-[10px] font-black uppercase tracking-widest text-aaj-gray ml-1">
-                          Intitulé du poste
-                        </label>
-                        <input
-                          type="text"
-                          required
-                          value={newJob.title}
-                          onChange={(e) => setNewJob({ ...newJob, title: e.target.value })}
-                          placeholder="Ex: Architecte de projet senior"
-                          className="w-full bg-white border border-aaj-border rounded px-4 py-3 text-xs font-bold focus:ring-1 focus:ring-aaj-royal outline-none transition-all"
-                        />
-                      </div>
-
-                      <div className="space-y-2">
-                        <label className="text-[10px] font-black uppercase tracking-widest text-aaj-gray ml-1">
-                          Cabinet / Entreprise
-                        </label>
-                        <input
-                          type="text"
-                          value={newJob.company}
-                          onChange={(e) => setNewJob({ ...newJob, company: e.target.value })}
-                          placeholder="Nom du cabinet ou de la structure"
-                          className="w-full bg-white border border-aaj-border rounded px-4 py-3 text-xs font-bold focus:ring-1 focus:ring-aaj-royal outline-none transition-all"
-                        />
-                      </div>
-
-                      <div className="space-y-2">
-                        <label className="text-[10px] font-black uppercase tracking-widest text-aaj-gray ml-1">
-                          Description du poste
-                        </label>
-                        <textarea
-                          required
-                          rows={6}
-                          value={newJob.description}
-                          onChange={(e) =>
-                            setNewJob({ ...newJob, description: e.target.value })
-                          }
-                          placeholder="Missions, profil recherché, compétences attendues, modalités…"
-                          className="w-full bg-white border border-aaj-border rounded px-4 py-3 text-xs font-medium focus:ring-1 focus:ring-aaj-royal outline-none transition-all"
-                        />
-                      </div>
-
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                        <div className="space-y-2">
-                          <label className="text-[10px] font-black uppercase tracking-widest text-aaj-gray ml-1">
-                            Email de contact
-                          </label>
-                          <input
-                            type="email"
-                            required
-                            value={newJob.contactEmail}
-                            onChange={(e) =>
-                              setNewJob({ ...newJob, contactEmail: e.target.value })
-                            }
-                            placeholder="contact@cabinet.com"
-                            className="w-full bg-white border border-aaj-border rounded px-4 py-3 text-xs font-bold focus:ring-1 focus:ring-aaj-royal outline-none transition-all"
-                          />
-                        </div>
-                        <div className="space-y-2">
-                          <label className="text-[10px] font-black uppercase tracking-widest text-aaj-gray ml-1">
-                            Téléphone (optionnel)
-                          </label>
-                          <input
-                            type="tel"
-                            value={newJob.contactPhone}
-                            onChange={(e) =>
-                              setNewJob({ ...newJob, contactPhone: e.target.value })
-                            }
-                            placeholder="+216 ..."
-                            className="w-full bg-white border border-aaj-border rounded px-4 py-3 text-xs font-medium focus:ring-1 focus:ring-aaj-royal outline-none transition-all"
-                          />
-                        </div>
-                      </div>
-
-                      <button
-                        type="submit"
-                        disabled={isSaving}
-                        className="w-full bg-aaj-royal text-white py-4 rounded font-black uppercase tracking-widest text-[11px] shadow-lg shadow-aaj-royal/20 active:scale-95 transition-all flex justify-center items-center gap-2"
-                      >
-                        {isSaving ? (
-                          <Loader2 size={16} className="animate-spin" />
-                        ) : (
-                          <CheckCircle2 size={16} />
-                        )}
-                        Publier l&apos;offre
-                      </button>
-                    </form>
+                    <JobPublishForm can={can} user={user} userProfile={userProfile} villesList={villesList} onBack={() => selectTab('jobs')} />
                   </motion.div>
                 )}
 
@@ -7259,212 +6338,7 @@ export const MemberSpacePage = () => {
                     exit={{ opacity: 0, x: -10 }}
                     className="space-y-8"
                   >
-                    <div className="pb-4 border-b border-aaj-border">
-                      <h2 className="text-2xl font-black uppercase tracking-tighter">
-                        Modération des Emplois & Stages
-                      </h2>
-                      <p className="text-[11px] font-bold text-aaj-gray uppercase tracking-widest mt-2">
-                        Validez les demandes envoyées via l&apos;espace public et gérez toutes les
-                        annonces.
-                      </p>
-                    </div>
-
-                    <section className="space-y-4">
-                      <h3 className="text-[10px] font-black uppercase tracking-[3px] text-aaj-royal flex items-center gap-2">
-                        <Clock size={12} /> En attente de validation
-                        <span className="ml-2 px-2 py-0.5 rounded bg-aaj-soft text-aaj-royal text-[9px]">
-                          {jobItems.filter((j) => (j.status || 'pending') === 'pending').length}
-                        </span>
-                      </h3>
-                      {jobItems.filter((j) => (j.status || 'pending') === 'pending').length ===
-                      0 ? (
-                        <div className="p-8 border border-dashed border-aaj-border rounded text-center bg-slate-50/50">
-                          <CheckCircle2 size={32} className="mx-auto text-emerald-200 mb-3" />
-                          <p className="text-[11px] font-black uppercase tracking-widest text-aaj-gray">
-                            Toutes les demandes ont été traitées.
-                          </p>
-                        </div>
-                      ) : (
-                        <div className="space-y-4">
-                          {jobItems
-                            .filter((j) => (j.status || 'pending') === 'pending')
-                            .map((j) => (
-                              <article
-                                key={j.id}
-                                className="border border-aaj-border rounded bg-white overflow-hidden"
-                              >
-                                <div className="px-6 py-4 bg-slate-50 border-b border-aaj-border flex flex-wrap items-center gap-3 justify-between">
-                                  <div className="flex items-center gap-2 flex-wrap">
-                                    <span
-                                      className={`inline-flex items-center gap-1.5 text-[9px] font-black uppercase tracking-[2px] px-2.5 py-1 rounded border ${
-                                        j.kind === 'offer'
-                                          ? 'bg-aaj-soft text-aaj-royal border-aaj-royal/20'
-                                          : 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                      }`}
-                                    >
-                                      {j.kind === 'offer' ? 'Offre' : 'Demande'}
-                                    </span>
-                                    <span className="text-[9px] font-black uppercase tracking-widest text-aaj-gray border border-aaj-border px-2 py-0.5 rounded">
-                                      {j.contractType || '—'}
-                                    </span>
-                                    <span className="text-[9px] font-black uppercase tracking-widest text-aaj-gray">
-                                      {j.source === 'public' ? 'Espace public' : 'Espace adhérent'}
-                                    </span>
-                                  </div>
-                                  <span className="text-[9px] font-black uppercase tracking-widest text-aaj-gray">
-                                    {j.createdAt?.toDate?.()?.toLocaleDateString('fr-FR') || ''}
-                                  </span>
-                                </div>
-                                <div className="p-6 space-y-3">
-                                  <h4 className="text-base font-black uppercase tracking-tight">
-                                    {j.title}
-                                  </h4>
-                                  <p className="text-[12px] text-aaj-gray font-medium leading-relaxed whitespace-pre-wrap">
-                                    {j.description}
-                                  </p>
-                                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[11px] font-bold text-aaj-gray uppercase tracking-tight pt-2 border-t border-aaj-border">
-                                    <span>{j.authorName || '—'} · {j.city}</span>
-                                    <span className="md:text-right">
-                                      {j.authorEmail || ''}
-                                      {j.authorPhone ? ` · ${j.authorPhone}` : ''}
-                                    </span>
-                                  </div>
-                                  {j.cvFileId && (
-                                    <a
-                                      href={`/api/files/${encodeURIComponent(j.cvFileId)}`}
-                                      target="_blank"
-                                      rel="noopener noreferrer"
-                                      className="inline-flex items-center gap-2 text-[11px] font-black uppercase tracking-widest text-aaj-royal hover:underline"
-                                    >
-                                      <FileText size={12} />
-                                      {j.cvFileName || 'CV / Portfolio'}
-                                    </a>
-                                  )}
-                                </div>
-                                <div className="px-6 py-4 bg-slate-50 border-t border-aaj-border flex justify-end gap-3">
-                                  <button
-                                    type="button"
-                                    onClick={() => handleRejectJob(j.id)}
-                                    className="px-5 py-2 border border-red-200 text-red-500 rounded text-[10px] font-black uppercase tracking-widest hover:bg-red-50 transition-colors"
-                                  >
-                                    Rejeter
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleApproveJob(j.id)}
-                                    className="px-5 py-2 bg-emerald-600 text-white rounded text-[10px] font-black uppercase tracking-widest hover:bg-emerald-700 transition-colors shadow-lg shadow-emerald-100"
-                                  >
-                                    Publier
-                                  </button>
-                                </div>
-                              </article>
-                            ))}
-                        </div>
-                      )}
-                    </section>
-
-                    <section className="space-y-4">
-                      <h3 className="text-[10px] font-black uppercase tracking-[3px] text-aaj-royal flex items-center gap-2">
-                        <FileText size={12} /> Toutes les annonces
-                      </h3>
-                      <div className="border border-aaj-border rounded overflow-hidden">
-                        <table className="w-full text-left text-[11px]">
-                          <thead className="bg-slate-50 border-b border-aaj-border">
-                            <tr className="text-[9px] font-black uppercase tracking-widest text-aaj-gray">
-                              <th className="px-4 py-3">Type</th>
-                              <th className="px-4 py-3">Titre</th>
-                              <th className="px-4 py-3">Auteur</th>
-                              <th className="px-4 py-3">Statut</th>
-                              <th className="px-4 py-3 text-right">Actions</th>
-                            </tr>
-                          </thead>
-                          <tbody>
-                            {jobItems.length === 0 ? (
-                              <tr>
-                                <td
-                                  colSpan={5}
-                                  className="px-4 py-8 text-center text-aaj-gray font-bold uppercase tracking-widest"
-                                >
-                                  Aucune annonce.
-                                </td>
-                              </tr>
-                            ) : (
-                              jobItems.map((j) => {
-                                const status = j.status || 'pending';
-                                const statusClass =
-                                  status === 'approved'
-                                    ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                                    : status === 'rejected'
-                                      ? 'bg-red-50 text-red-700 border-red-200'
-                                      : 'bg-amber-50 text-amber-700 border-amber-200';
-                                return (
-                                  <tr
-                                    key={j.id}
-                                    className="border-t border-aaj-border hover:bg-slate-50/50"
-                                  >
-                                    <td className="px-4 py-3 font-black uppercase tracking-widest text-aaj-dark text-[10px]">
-                                      {j.kind === 'offer' ? 'Offre' : 'Demande'}
-                                    </td>
-                                    <td className="px-4 py-3 font-bold text-aaj-dark">
-                                      <button
-                                        type="button"
-                                        onClick={() => setJobDetail(j)}
-                                        className="text-left hover:text-aaj-royal"
-                                      >
-                                        {j.title}
-                                      </button>
-                                    </td>
-                                    <td className="px-4 py-3 text-aaj-gray">
-                                      {j.authorName || '—'}
-                                    </td>
-                                    <td className="px-4 py-3">
-                                      <span
-                                        className={`inline-block text-[9px] font-black uppercase tracking-widest px-2 py-1 rounded border ${statusClass}`}
-                                      >
-                                        {status === 'approved'
-                                          ? 'Publié'
-                                          : status === 'rejected'
-                                            ? 'Rejeté'
-                                            : 'En attente'}
-                                      </span>
-                                    </td>
-                                    <td className="px-4 py-3 text-right">
-                                      <div className="inline-flex items-center gap-2">
-                                        {status !== 'approved' && (
-                                          <button
-                                            type="button"
-                                            onClick={() => handleApproveJob(j.id)}
-                                            className="text-[9px] font-black uppercase tracking-widest text-emerald-700 hover:underline"
-                                          >
-                                            Publier
-                                          </button>
-                                        )}
-                                        {status !== 'rejected' && (
-                                          <button
-                                            type="button"
-                                            onClick={() => handleRejectJob(j.id)}
-                                            className="text-[9px] font-black uppercase tracking-widest text-amber-700 hover:underline"
-                                          >
-                                            Rejeter
-                                          </button>
-                                        )}
-                                        <button
-                                          type="button"
-                                          onClick={() => handleDeleteJob(j.id)}
-                                          className="text-[9px] font-black uppercase tracking-widest text-red-600 hover:underline"
-                                        >
-                                          Supprimer
-                                        </button>
-                                      </div>
-                                    </td>
-                                  </tr>
-                                );
-                              })
-                            )}
-                          </tbody>
-                        </table>
-                      </div>
-                    </section>
+                    <JobsAdmin jobs={jobItems} can={can} />
                   </motion.div>
                 )}
 
@@ -7761,6 +6635,11 @@ export const MemberSpacePage = () => {
                 {activeTab === 'admin-page-home' && can('config_manage') && (
                   <Suspense fallback={<TabLoader />}>
                     <HomePageEditor />
+                  </Suspense>
+                )}
+                {activeTab === 'admin-comite' && can('config_manage') && (
+                  <Suspense fallback={<TabLoader />}>
+                    <ComiteEditor members={allUsers} />
                   </Suspense>
                 )}
                 {activeTab === 'admin-page-about' && can('config_manage') && (
@@ -8358,6 +7237,9 @@ export const MemberSpacePage = () => {
                               Montant (TND)
                             </th>
                             <th className="p-3 text-[9px] font-black uppercase tracking-widest text-aaj-gray">
+                              Don (TND)
+                            </th>
+                            <th className="p-3 text-[9px] font-black uppercase tracking-widest text-aaj-gray">
                               Date de paiement
                             </th>
                             <th className="p-3 text-[9px] font-black uppercase tracking-widest text-aaj-gray text-right">
@@ -8411,6 +7293,17 @@ export const MemberSpacePage = () => {
                                     step="1"
                                     value={entry?.amount ?? ''}
                                     onChange={(e) => updateCotisationAmount(year, e.target.value)}
+                                    placeholder="—"
+                                    className="w-24 bg-slate-50/50 border border-aaj-border rounded px-2 py-1 text-xs font-bold"
+                                  />
+                                </td>
+                                <td className="p-3">
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    step="1"
+                                    value={entry?.don ?? ''}
+                                    onChange={(e) => updateDonAmount(year, e.target.value)}
                                     placeholder="—"
                                     className="w-24 bg-slate-50/50 border border-aaj-border rounded px-2 py-1 text-xs font-bold"
                                   />
@@ -8538,136 +7431,6 @@ export const MemberSpacePage = () => {
                 </button>
                 <div className="overflow-y-auto custom-scrollbar">
                   <NewsPostCard item={selectedNews} />
-                </div>
-              </motion.div>
-            </div>
-          )}
-
-          {/* Modal: Job Detail */}
-          {jobDetail && (
-            <div className="fixed inset-0 z-[100] flex items-center justify-center p-4">
-              <motion.div
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                onClick={() => setJobDetail(null)}
-                className="absolute inset-0 bg-aaj-dark/90 backdrop-blur-sm"
-              />
-              <motion.div
-                initial={{ opacity: 0, scale: 0.95 }}
-                animate={{ opacity: 1, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.95 }}
-                className="relative bg-white w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden shadow-2xl rounded"
-              >
-                <div className="p-8 border-b border-aaj-border bg-slate-50 flex justify-between items-start gap-4">
-                  <div>
-                    <div className="flex items-center gap-2 mb-3 flex-wrap">
-                      <span
-                        className={`inline-flex items-center gap-1.5 text-[9px] font-black uppercase tracking-[2px] px-2.5 py-1 rounded border ${
-                          jobDetail.kind === 'offer'
-                            ? 'bg-aaj-soft text-aaj-royal border-aaj-royal/20'
-                            : 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                        }`}
-                      >
-                        {jobDetail.kind === 'offer' ? 'Offre' : 'Demande'}
-                      </span>
-                      <span className="text-[9px] font-black uppercase tracking-widest text-aaj-gray border border-aaj-border px-2.5 py-1 rounded">
-                        {jobDetail.contractType || '—'}
-                      </span>
-                    </div>
-                    <h3 className="text-2xl font-black uppercase tracking-tighter text-aaj-dark">
-                      {jobDetail.title}
-                    </h3>
-                    <p className="text-[10px] font-bold text-aaj-gray uppercase tracking-widest mt-2">
-                      {jobDetail.city}
-                      {jobDetail.createdAt?.toDate?.()
-                        ? ` · Publié le ${jobDetail.createdAt.toDate().toLocaleDateString('fr-FR')}`
-                        : ''}
-                    </p>
-                  </div>
-                  <button
-                    onClick={() => setJobDetail(null)}
-                    className="p-2 hover:bg-white transition-colors"
-                  >
-                    <X size={20} />
-                  </button>
-                </div>
-                <div className="p-8 overflow-y-auto flex-1 custom-scrollbar space-y-6">
-                  <div>
-                    <h4 className="text-[10px] font-black uppercase tracking-[3px] text-aaj-royal mb-3">
-                      Description
-                    </h4>
-                    <p className="text-sm text-aaj-dark font-medium leading-relaxed whitespace-pre-wrap">
-                      {jobDetail.description}
-                    </p>
-                  </div>
-                  <div className="border-t border-aaj-border pt-6">
-                    <h4 className="text-[10px] font-black uppercase tracking-[3px] text-aaj-royal mb-3">
-                      Contact
-                    </h4>
-                    <div className="space-y-2 text-sm">
-                      {jobDetail.company && (
-                        <div className="flex items-center gap-3">
-                          <Building2 size={14} className="text-aaj-royal" />
-                          <span className="font-bold uppercase tracking-tight">
-                            {jobDetail.company}
-                          </span>
-                        </div>
-                      )}
-                      {jobDetail.authorName && (
-                        <div className="flex items-center gap-3">
-                          <UserCircle size={14} className="text-aaj-royal" />
-                          <span className="font-bold uppercase tracking-tight">
-                            {jobDetail.authorName}
-                            {jobDetail.authorRole ? ` · ${jobDetail.authorRole}` : ''}
-                          </span>
-                        </div>
-                      )}
-                      {jobDetail.authorEmail && (
-                        <div className="flex items-center gap-3">
-                          <Mail size={14} className="text-aaj-royal" />
-                          <a
-                            href={`mailto:${jobDetail.authorEmail}`}
-                            className="font-bold text-aaj-royal hover:underline"
-                          >
-                            {jobDetail.authorEmail}
-                          </a>
-                        </div>
-                      )}
-                      {jobDetail.authorPhone && (
-                        <div className="flex items-center gap-3">
-                          <Phone size={14} className="text-aaj-royal" />
-                          <a
-                            href={`tel:${jobDetail.authorPhone}`}
-                            className="font-bold text-aaj-royal hover:underline"
-                          >
-                            {jobDetail.authorPhone}
-                          </a>
-                        </div>
-                      )}
-                      {jobDetail.cvFileId && (
-                        <div className="flex items-center gap-3">
-                          <FileText size={14} className="text-aaj-royal" />
-                          <a
-                            href={`/api/files/${encodeURIComponent(jobDetail.cvFileId)}`}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="font-bold text-aaj-royal hover:underline"
-                          >
-                            {jobDetail.cvFileName || 'CV / Portfolio'}
-                          </a>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                </div>
-                <div className="p-6 border-t border-aaj-border bg-slate-50 flex justify-end">
-                  <button
-                    onClick={() => setJobDetail(null)}
-                    className="px-8 py-3 border border-aaj-border rounded font-black uppercase tracking-widest text-[11px] text-aaj-dark hover:bg-white transition-all shadow-sm"
-                  >
-                    Fermer
-                  </button>
                 </div>
               </motion.div>
             </div>
@@ -9193,252 +7956,6 @@ export const MemberSpacePage = () => {
           )}
         </AnimatePresence>
 
-        {/* Edit Document modal — pre-filled with the existing row, lets the
-            admin tweak any field and optionally swap the underlying file.
-            Mirrors the "Ajouter" form one-to-one to keep both flows visually
-            consistent. */}
-        <AnimatePresence>
-          {editingDoc && (
-            <div className="fixed inset-0 z-[200] flex items-center justify-center p-4">
-              <motion.div
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                onClick={() => setEditingDoc(null)}
-                className="absolute inset-0 bg-aaj-dark/80 backdrop-blur-sm"
-              />
-              <motion.div
-                initial={{ opacity: 0, scale: 0.95, y: 20 }}
-                animate={{ opacity: 1, scale: 1, y: 0 }}
-                exit={{ opacity: 0, scale: 0.95, y: 20 }}
-                className="relative w-full max-w-3xl max-h-[90vh] bg-white rounded shadow-2xl overflow-hidden flex flex-col"
-              >
-                <div className="p-8 border-b border-aaj-border flex justify-between items-center bg-slate-50">
-                  <div>
-                    <h3 className="text-xl font-black uppercase tracking-tight text-aaj-dark">
-                      Modifier le document
-                    </h3>
-                    <p className="text-[10px] text-aaj-gray font-bold uppercase tracking-widest mt-1 truncate max-w-md">
-                      {editingDoc.name || '—'}
-                    </p>
-                  </div>
-                  <button
-                    onClick={() => setEditingDoc(null)}
-                    className="text-aaj-gray hover:text-aaj-dark transition-colors"
-                    aria-label="Fermer"
-                  >
-                    <X size={24} />
-                  </button>
-                </div>
-
-                <form
-                  onSubmit={handleUpdateDocument}
-                  className="flex-1 overflow-y-auto custom-scrollbar p-8 space-y-8"
-                >
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                    <div className="space-y-3">
-                      <label className="text-[10px] uppercase font-black tracking-widest text-aaj-gray ml-1">
-                        Nom du Document
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={editingDoc.name}
-                        onChange={(e) =>
-                          setEditingDoc({ ...editingDoc, name: e.target.value })
-                        }
-                        className="w-full bg-white border border-aaj-border rounded px-5 py-3.5 text-xs font-bold focus:ring-1 focus:ring-aaj-royal focus:border-aaj-royal outline-none transition-all"
-                      />
-                    </div>
-                    <div className="space-y-3">
-                      <label className="text-[10px] uppercase font-black tracking-widest text-aaj-gray ml-1">
-                        Lien Document (Optionnel si fichier chargé)
-                      </label>
-                      <input
-                        type="url"
-                        value={editingDoc.url}
-                        onChange={(e) =>
-                          setEditingDoc({ ...editingDoc, url: e.target.value })
-                        }
-                        placeholder="https://..."
-                        className="w-full bg-white border border-aaj-border rounded px-5 py-3.5 text-xs font-bold focus:ring-1 focus:ring-aaj-royal focus:border-aaj-royal outline-none transition-all"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                    <div className="space-y-3">
-                      <label className="text-[10px] uppercase font-black tracking-widest text-aaj-gray ml-1">
-                        Catégorie Utilité
-                      </label>
-                      <select
-                        value={editingDoc.category}
-                        onChange={(e) =>
-                          setEditingDoc({ ...editingDoc, category: e.target.value })
-                        }
-                        className="w-full bg-white border border-aaj-border rounded px-5 py-3.5 text-xs font-bold focus:ring-1 focus:ring-aaj-royal outline-none appearance-none cursor-pointer"
-                      >
-                        <option value="Plan d'Aménagement">Plan d&apos;Aménagement</option>
-                        <option value="Cadre Contractuel & Légal">
-                          Cadre Contractuel & Légal
-                        </option>
-                      </select>
-                    </div>
-                    <div className="space-y-3">
-                      <label className="text-[10px] uppercase font-black tracking-widest text-aaj-gray ml-1">
-                        Remplacer le fichier (Optionnel)
-                      </label>
-                      <div className="flex gap-4">
-                        <input
-                          type="file"
-                          ref={editLibraryFileInputRef}
-                          onChange={handleEditLibraryFileChange}
-                          className="hidden"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => editLibraryFileInputRef.current?.click()}
-                          className="flex-1 bg-white border border-dashed border-aaj-border hover:border-aaj-royal hover:bg-white px-5 py-3.5 rounded text-left flex items-center justify-between group transition-all"
-                        >
-                          <span className="text-[10px] font-bold uppercase tracking-widest text-aaj-gray group-hover:text-aaj-royal truncate">
-                            {editingDoc.file
-                              ? editingDoc.fileName
-                              : editingDoc.fileName
-                                ? `Conserver : ${editingDoc.fileName}`
-                                : 'Choisir un nouveau fichier...'}
-                          </span>
-                          <Upload
-                            size={14}
-                            className="text-aaj-gray group-hover:text-aaj-royal shrink-0"
-                          />
-                        </button>
-                        {editingDoc.file && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingDoc({
-                                ...editingDoc,
-                                file: null,
-                                fileName: '',
-                              });
-                              if (editLibraryFileInputRef.current) {
-                                editLibraryFileInputRef.current.value = '';
-                              }
-                            }}
-                            className="bg-red-50 text-red-500 px-4 rounded hover:bg-red-100 transition-colors"
-                            aria-label="Annuler le remplacement"
-                          >
-                            <XCircle size={16} />
-                          </button>
-                        )}
-                      </div>
-                      {editingDoc.existingFileId && !editingDoc.file && (
-                        <p className="text-[9px] font-bold uppercase tracking-widest text-aaj-gray ml-1">
-                          Laissez vide pour conserver le fichier actuel.
-                        </p>
-                      )}
-                    </div>
-                  </div>
-
-                  {editingDoc.category === "Plan d'Aménagement" ? (
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-8 pt-4 border-t border-slate-200">
-                      <div className="space-y-3">
-                        <label className="text-[10px] uppercase font-black tracking-widest text-aaj-gray ml-1">
-                          Commune
-                        </label>
-                        <select
-                          value={editingDoc.commune}
-                          onChange={(e) =>
-                            setEditingDoc({ ...editingDoc, commune: e.target.value })
-                          }
-                          className="w-full bg-white border border-aaj-border rounded px-5 py-3.5 text-xs font-bold focus:ring-1 focus:ring-aaj-royal outline-none"
-                        >
-                          <option value="Houmt Souk">Houmt Souk</option>
-                          <option value="Midoun">Midoun</option>
-                          <option value="Ajim">Ajim</option>
-                        </select>
-                      </div>
-                      <div className="space-y-3">
-                        <label className="text-[10px] uppercase font-black tracking-widest text-aaj-gray ml-1">
-                          Arrondissement (Optionnel)
-                        </label>
-                        <input
-                          type="text"
-                          value={editingDoc.arrondissement}
-                          onChange={(e) =>
-                            setEditingDoc({
-                              ...editingDoc,
-                              arrondissement: e.target.value,
-                            })
-                          }
-                          placeholder="Ex: Cedghiane, Erriadh..."
-                          className="w-full bg-white border border-aaj-border rounded px-5 py-3.5 text-xs font-bold focus:ring-1 focus:ring-aaj-royal outline-none"
-                        />
-                      </div>
-                      <div className="space-y-3 md:col-span-2">
-                        <label className="text-[10px] uppercase font-black tracking-widest text-aaj-gray ml-1 flex items-center gap-2">
-                          <Calendar size={11} className="text-aaj-royal" />
-                          Date d&apos;approbation du PAU (Optionnel)
-                        </label>
-                        <input
-                          type="date"
-                          value={editingDoc.approvalDate}
-                          onChange={(e) =>
-                            setEditingDoc({
-                              ...editingDoc,
-                              approvalDate: e.target.value,
-                            })
-                          }
-                          className="w-full bg-white border border-aaj-border rounded px-5 py-3.5 text-xs font-bold focus:ring-1 focus:ring-aaj-royal outline-none"
-                        />
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="pt-4 border-t border-slate-200">
-                      <div className="space-y-3 max-w-md">
-                        <label className="text-[10px] uppercase font-black tracking-widest text-aaj-gray ml-1">
-                          Type de Document
-                        </label>
-                        <select
-                          value={editingDoc.legalType}
-                          onChange={(e) =>
-                            setEditingDoc({ ...editingDoc, legalType: e.target.value })
-                          }
-                          className="w-full bg-white border border-aaj-border rounded px-5 py-3.5 text-xs font-bold focus:ring-1 focus:ring-aaj-royal outline-none appearance-none cursor-pointer"
-                        >
-                          <option value="Contrat">Contrat</option>
-                          <option value="Texte & Loi">Texte & Loi</option>
-                        </select>
-                      </div>
-                    </div>
-                  )}
-
-                  <div className="flex justify-end gap-3 pt-4 border-t border-slate-200">
-                    <button
-                      type="button"
-                      onClick={() => setEditingDoc(null)}
-                      className="px-8 border border-aaj-border rounded font-black uppercase tracking-widest text-[11px] text-aaj-gray hover:bg-slate-50 transition-all"
-                    >
-                      Annuler
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={isSaving}
-                      className="bg-aaj-dark text-white px-12 py-4 rounded font-black uppercase tracking-widest text-[11px] hover:bg-aaj-royal transition-all flex items-center gap-3 shadow-lg shadow-aaj-dark/20 disabled:bg-aaj-gray"
-                    >
-                      {isSaving ? (
-                        <Loader2 size={16} className="animate-spin" />
-                      ) : (
-                        <Save size={16} />
-                      )}
-                      Enregistrer
-                    </button>
-                  </div>
-                </form>
-              </motion.div>
-            </div>
-          )}
-        </AnimatePresence>
 
         {/* Floating chat widget — sole bottom-right FAB. The "Contacter
             l'administration" entry now lives in the sidebar to avoid stacking

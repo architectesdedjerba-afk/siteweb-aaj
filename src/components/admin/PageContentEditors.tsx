@@ -7,9 +7,9 @@
  * and saves back through the existing helpers in `lib/pageContent`.
  */
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
-import { Plus, Trash2, Save } from 'lucide-react';
+import { Plus, Trash2, Save, ArrowUp, ArrowDown } from 'lucide-react';
 import {
   DEFAULT_PAGE_HOME,
   DEFAULT_PAGE_ABOUT,
@@ -24,6 +24,13 @@ import {
   type PageAboutContent,
   type PagePartnersContent,
   type PartnerIconKey,
+  DEFAULT_PAGE_COMITE,
+  COMITE_ROLE_SUGGESTIONS,
+  loadPageComite,
+  savePageComite,
+  type PageComiteContent,
+  type ComiteMember,
+  type ComitePast,
 } from '../../lib/pageContent';
 
 // ----------------------------------------------------------------------
@@ -675,6 +682,452 @@ export const PartnersPageEditor = () => {
           <button
             type="button"
             onClick={() => setContent(DEFAULT_PAGE_PARTNERS)}
+            className="text-[10px] uppercase font-black tracking-widest text-aaj-gray hover:text-aaj-royal"
+          >
+            Réinitialiser aux valeurs par défaut
+          </button>
+          <SaveButton saving={saving} banner={banner} />
+        </div>
+      </form>
+    </motion.div>
+  );
+};
+
+// ----------------------------------------------------------------------
+// ComiteEditor — Comité directeur (rôles, noms, numéros, RIB)
+// ----------------------------------------------------------------------
+
+const EMPTY_MEMBER: ComiteMember = {
+  role: '',
+  name: '',
+  city: '',
+  phone: '',
+  treasurer: false,
+  phonePublic: false,
+};
+
+// Adhérent du site proposé dans la liste de sélection du comité.
+type ComiteCandidate = { uid: string; label: string; name: string; city: string; phone: string };
+
+const toCandidates = (members: any[]): ComiteCandidate[] =>
+  members
+    .filter(
+      (u) =>
+        u &&
+        u.status !== 'archived' &&
+        !['super-admin', 'agent-administration'].includes(u.role) &&
+        (u.displayName || u.firstName || u.lastName)
+    )
+    .map((u) => {
+      const name =
+        String(u.displayName || `${u.firstName ?? ''} ${u.lastName ?? ''}`).trim();
+      const ref = u.licenseNumber || u.email || '';
+      return {
+        uid: String(u.uid ?? u.id),
+        label: ref ? `${name} — ${ref}` : name,
+        name,
+        city: String(u.address ?? ''),
+        phone: String(u.mobile ?? ''),
+      };
+    })
+    .sort((a, b) => a.name.localeCompare(b.name, 'fr'));
+
+// Champ « Nom » avec liste déroulante des adhérents : un clic ouvre la
+// liste, la saisie filtre (sans tenir compte des accents ni de la casse),
+// un clic sur un adhérent remplit la fiche. Saisie libre toujours possible.
+const fold = (v: string) =>
+  v.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+const NameCombobox = ({
+  value,
+  onChange,
+  onPick,
+  candidates,
+  label = 'Nom',
+}: {
+  value: string;
+  onChange: (v: string) => void;
+  onPick: (c: ComiteCandidate) => void;
+  candidates: ComiteCandidate[];
+  label?: string;
+}) => {
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(0);
+  const boxRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const close = (e: MouseEvent) => {
+      if (boxRef.current && !boxRef.current.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener('mousedown', close);
+    return () => document.removeEventListener('mousedown', close);
+  }, [open]);
+
+  const q = fold(value.trim());
+  const exact = candidates.some((c) => c.name === value);
+  // Liste complète au clic (ou quand le nom correspond déjà à un adhérent),
+  // filtrée dès que l'on tape autre chose.
+  const list = (q && !exact
+    ? candidates.filter((c) => fold(c.label).includes(q))
+    : candidates
+  ).slice(0, 50);
+
+  const pick = (c: ComiteCandidate) => {
+    onPick(c);
+    setOpen(false);
+  };
+
+  return (
+    <div ref={boxRef} className="relative">
+      <label className={labelCls}>{label}</label>
+      <input
+        type="text"
+        value={value}
+        autoComplete="off"
+        role="combobox"
+        aria-expanded={open}
+        aria-autocomplete="list"
+        placeholder={candidates.length ? 'Choisir un adhérent ou saisir un nom…' : ''}
+        className={inputCls}
+        data-testid="comite-name"
+        onFocus={() => { setOpen(true); setActive(0); }}
+        onClick={() => setOpen(true)}
+        onChange={(e) => { onChange(e.target.value); setOpen(true); setActive(0); }}
+        onKeyDown={(e) => {
+          if (!open || list.length === 0) return;
+          if (e.key === 'ArrowDown') { e.preventDefault(); setActive((a) => Math.min(a + 1, list.length - 1)); }
+          else if (e.key === 'ArrowUp') { e.preventDefault(); setActive((a) => Math.max(a - 1, 0)); }
+          else if (e.key === 'Enter') { e.preventDefault(); pick(list[active]); }
+          else if (e.key === 'Escape') setOpen(false);
+        }}
+      />
+      {open && candidates.length > 0 && (
+        <ul
+          role="listbox"
+          className="absolute z-30 left-0 right-0 mt-1 max-h-64 overflow-y-auto bg-white border border-aaj-border rounded shadow-xl"
+        >
+          {list.length === 0 ? (
+            <li className="px-4 py-3 text-[11px] font-bold text-aaj-gray">
+              Aucun adhérent trouvé — le nom saisi sera utilisé tel quel.
+            </li>
+          ) : (
+            list.map((c, k) => (
+              <li
+                key={c.uid}
+                role="option"
+                aria-selected={k === active}
+                onMouseDown={(e) => { e.preventDefault(); pick(c); }}
+                onMouseEnter={() => setActive(k)}
+                className={`px-4 py-2.5 cursor-pointer ${k === active ? 'bg-aaj-soft' : ''}`}
+              >
+                <span className="block text-xs font-black text-aaj-dark">{c.name}</span>
+                <span className="block text-[10px] font-bold text-aaj-gray">
+                  {[c.city, c.phone, c.label.split(' — ')[1]].filter(Boolean).join(' · ')}
+                </span>
+              </li>
+            ))
+          )}
+        </ul>
+      )}
+    </div>
+  );
+};
+
+export const ComiteEditor = ({ members = [] }: { members?: any[] }) => {
+  const candidates = toCandidates(members);
+  const [content, setContent] = useState<PageComiteContent | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [banner, setBanner] = useState<Banner>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    loadPageComite().then((c) => {
+      if (!cancelled) setContent(c);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!content) return;
+    const cleaned: PageComiteContent = {
+      ...content,
+      members: content.members.filter((m) => m.name.trim() || m.role.trim()),
+      history: content.history
+        .map((h) => ({ ...h, members: h.members.filter((m) => m.name.trim() || m.role.trim()) }))
+        .filter((h) => h.mandate.trim() || h.members.length > 0),
+    };
+    if (!cleaned.members.some((m) => m.treasurer && m.phone.trim())) {
+      setBanner({
+        type: 'error',
+        text: 'Cochez au moins un trésorier avec un numéro : il est affiché aux membres pour régler leur cotisation.',
+      });
+      return;
+    }
+    try {
+      setSaving(true);
+      await savePageComite(cleaned);
+      setContent(cleaned);
+      setBanner({ type: 'success', text: 'Comité directeur mis à jour.' });
+      setTimeout(() => setBanner(null), 3000);
+    } catch (err: any) {
+      setBanner({ type: 'error', text: err?.message ?? 'Erreur lors de la sauvegarde.' });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (!content) {
+    return (
+      <motion.div key="admin-comite" {...motionWrap} className="space-y-8">
+        <Header eyebrow="Association" title="Comité Directeur" />
+        <Loading />
+      </motion.div>
+    );
+  }
+
+  const setMember = (i: number, patch: Partial<ComiteMember>) =>
+    setContent((c) => {
+      if (!c) return c;
+      const members = [...c.members];
+      members[i] = { ...members[i], ...patch };
+      return { ...c, members };
+    });
+  const move = (i: number, dir: -1 | 1) =>
+    setContent((c) => {
+      if (!c) return c;
+      const j = i + dir;
+      if (j < 0 || j >= c.members.length) return c;
+      const members = [...c.members];
+      [members[i], members[j]] = [members[j], members[i]];
+      return { ...c, members };
+    });
+
+  const setPast = (i: number, patch: Partial<ComitePast>) =>
+    setContent((c) => {
+      if (!c) return c;
+      const history = [...c.history];
+      history[i] = { ...history[i], ...patch };
+      return { ...c, history };
+    });
+  const archiveCurrent = () => {
+    if (!content) return;
+    const members = content.members
+      .filter((m) => m.name.trim())
+      .map((m) => ({ role: m.role, name: m.name }));
+    if (members.length === 0) return;
+    if (
+      !window.confirm(
+        `Copier le comité actuel (${members.length} membres${content.mandate ? `, ${content.mandate}` : ''}) dans l'historique ?\n` +
+          "Vous pourrez ensuite saisir le nouveau comité ci-dessus, puis enregistrer."
+      )
+    )
+      return;
+    setContent({
+      ...content,
+      history: [{ mandate: content.mandate || 'Mandat précédent', members }, ...content.history],
+    });
+  };
+
+  return (
+    <motion.div key="admin-comite" {...motionWrap} className="space-y-8">
+      <Header eyebrow="Association" title="Comité Directeur" />
+      <p className="text-xs text-aaj-gray font-medium leading-relaxed max-w-3xl">
+        À mettre à jour après chaque élection. Ces informations sont reprises
+        automatiquement sur la page « À propos », sur les écrans « Cotisation
+        requise » / « Essai 24h » (trésoriers et RIB) et dans l&apos;email de
+        rappel de cotisation.
+      </p>
+
+      <form onSubmit={submit} className="space-y-6 max-w-3xl">
+        <div className={sectionCls}>
+          <h3 className={sectionTitleCls}>Présentation</h3>
+          <Field label="Surtitre" value={content.eyebrow} onChange={(v) => setContent({ ...content, eyebrow: v })} />
+          <Field label="Titre" value={content.title} onChange={(v) => setContent({ ...content, title: v })} />
+          <Field label="Mandat (ex. 2024 – 2027)" value={content.mandate} onChange={(v) => setContent({ ...content, mandate: v })} />
+        </div>
+
+        <div className={sectionCls}>
+          <div className="flex items-center justify-between">
+            <h3 className={sectionTitleCls}>Membres du comité</h3>
+            <button
+              type="button"
+              onClick={() => setContent({ ...content, members: [...content.members, { ...EMPTY_MEMBER }] })}
+              className="inline-flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-aaj-royal hover:text-aaj-dark"
+            >
+              <Plus size={14} /> Ajouter un membre
+            </button>
+          </div>
+          <datalist id="comite-roles">
+            {COMITE_ROLE_SUGGESTIONS.map((r) => (
+              <option key={r} value={r} />
+            ))}
+          </datalist>
+          {content.members.length === 0 && (
+            <p className="text-[11px] uppercase tracking-widest text-aaj-gray font-bold">Aucun membre.</p>
+          )}
+          {content.members.map((m, i) => (
+            <div key={i} className="border border-aaj-border rounded p-4 space-y-3 bg-slate-50/50" data-testid="comite-member">
+              <div className="flex items-center justify-between">
+                <span className="text-[10px] font-black uppercase tracking-widest text-aaj-royal">
+                  #{i + 1} {m.treasurer ? '· Trésorier (paiement)' : ''}
+                </span>
+                <div className="flex items-center gap-3 text-aaj-gray">
+                  <button type="button" onClick={() => move(i, -1)} aria-label="Monter" className="hover:text-aaj-dark disabled:opacity-30" disabled={i === 0}>
+                    <ArrowUp size={14} />
+                  </button>
+                  <button type="button" onClick={() => move(i, 1)} aria-label="Descendre" className="hover:text-aaj-dark disabled:opacity-30" disabled={i === content.members.length - 1}>
+                    <ArrowDown size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setContent({ ...content, members: content.members.filter((_, j) => j !== i) })}
+                    aria-label="Supprimer"
+                    className="hover:text-red-500"
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div>
+                  <label className={labelCls}>Rôle</label>
+                  <input list="comite-roles" type="text" value={m.role} onChange={(e) => setMember(i, { role: e.target.value })} className={inputCls} placeholder="Président(e)…" />
+                </div>
+                <div>
+                  <NameCombobox
+                    value={m.name}
+                    candidates={candidates}
+                    onChange={(v) => setMember(i, { name: v, uid: undefined })}
+                    onPick={(c) =>
+                      setMember(i, { name: c.name, city: c.city || m.city, phone: c.phone || m.phone, uid: c.uid })
+                    }
+                  />
+                  {m.uid && (
+                    <p className="mt-1 text-[10px] font-bold uppercase tracking-widest text-aaj-gray">
+                      Fiche adhérent — ville et téléphone repris, modifiables
+                    </p>
+                  )}
+                </div>
+                <Field label="Ville" value={m.city} onChange={(v) => setMember(i, { city: v })} />
+                <Field label="Téléphone" value={m.phone} onChange={(v) => setMember(i, { phone: v })} />
+              </div>
+              <div className="flex flex-wrap gap-6 pt-1">
+                <label className="inline-flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-aaj-dark cursor-pointer">
+                  <input type="checkbox" checked={m.treasurer} onChange={(e) => setMember(i, { treasurer: e.target.checked })} />
+                  Contact pour les cotisations
+                </label>
+                <label className="inline-flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-aaj-dark cursor-pointer">
+                  <input type="checkbox" checked={m.phonePublic} onChange={(e) => setMember(i, { phonePublic: e.target.checked })} />
+                  Téléphone visible sur la page publique
+                </label>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <div className={sectionCls} data-testid="comite-history">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h3 className={sectionTitleCls}>Anciens comités (historique public)</h3>
+            <div className="flex flex-wrap gap-4">
+              <button
+                type="button"
+                onClick={archiveCurrent}
+                className="inline-flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-aaj-royal hover:text-aaj-dark"
+              >
+                <ArrowDown size={14} /> Archiver le comité actuel
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setContent({
+                    ...content,
+                    history: [...content.history, { mandate: '', members: [{ role: '', name: '' }] }],
+                  })
+                }
+                className="inline-flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-aaj-royal hover:text-aaj-dark"
+              >
+                <Plus size={14} /> Ajouter un ancien comité
+              </button>
+            </div>
+          </div>
+          <p className="text-[11px] text-aaj-gray font-medium leading-relaxed">
+            Affichés sur la page « À propos » (section « Les anciens comités »), du plus
+            récent au plus ancien. Après une élection : « Archiver le comité actuel »,
+            puis saisissez le nouveau comité plus haut, et enregistrez. Aucun numéro de
+            téléphone n&apos;est conservé dans l&apos;historique.
+          </p>
+          {content.history.length === 0 && (
+            <p className="text-[11px] uppercase tracking-widest text-aaj-gray font-bold">Aucun ancien comité.</p>
+          )}
+          {content.history.map((h, i) => (
+            <details key={i} className="border border-aaj-border rounded bg-slate-50/50" data-testid="comite-past">
+              <summary className="flex items-center justify-between gap-3 p-4 cursor-pointer">
+                <span className="text-xs font-black uppercase tracking-widest text-aaj-dark">
+                  {h.mandate || 'Mandat sans titre'} · {h.members.filter((m) => m.name.trim()).length} membres
+                </span>
+                <span className="flex items-center gap-3 text-aaj-gray">
+                  <button type="button" aria-label="Monter" disabled={i === 0} className="hover:text-aaj-dark disabled:opacity-30"
+                    onClick={(e) => { e.preventDefault(); const hs = [...content.history]; [hs[i - 1], hs[i]] = [hs[i], hs[i - 1]]; setContent({ ...content, history: hs }); }}>
+                    <ArrowUp size={14} />
+                  </button>
+                  <button type="button" aria-label="Descendre" disabled={i === content.history.length - 1} className="hover:text-aaj-dark disabled:opacity-30"
+                    onClick={(e) => { e.preventDefault(); const hs = [...content.history]; [hs[i + 1], hs[i]] = [hs[i], hs[i + 1]]; setContent({ ...content, history: hs }); }}>
+                    <ArrowDown size={14} />
+                  </button>
+                  <button type="button" aria-label="Supprimer ce comité" className="hover:text-red-500"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      if (window.confirm(`Supprimer « ${h.mandate || 'ce comité'} » de l'historique ?`))
+                        setContent({ ...content, history: content.history.filter((_, j) => j !== i) });
+                    }}>
+                    <Trash2 size={14} />
+                  </button>
+                </span>
+              </summary>
+              <div className="p-4 pt-0 space-y-3">
+                <Field label="Mandat (ex. 2021 – 2024)" value={h.mandate} onChange={(v) => setPast(i, { mandate: v })} />
+                {h.members.map((pm, j) => (
+                  <div key={j} className="grid grid-cols-1 md:grid-cols-[1fr_1fr_auto] gap-3 items-end">
+                    <div>
+                      <label className={labelCls}>Rôle</label>
+                      <input list="comite-roles" type="text" value={pm.role} className={inputCls}
+                        onChange={(e) => { const ms = [...h.members]; ms[j] = { ...pm, role: e.target.value }; setPast(i, { members: ms }); }} />
+                    </div>
+                    <NameCombobox
+                      value={pm.name}
+                      candidates={candidates}
+                      onChange={(v) => { const ms = [...h.members]; ms[j] = { ...pm, name: v }; setPast(i, { members: ms }); }}
+                      onPick={(c) => { const ms = [...h.members]; ms[j] = { ...pm, name: c.name }; setPast(i, { members: ms }); }}
+                    />
+                    <button type="button" aria-label="Retirer" className="mb-3 text-aaj-gray hover:text-red-500"
+                      onClick={() => setPast(i, { members: h.members.filter((_, k) => k !== j) })}>
+                      <Trash2 size={14} />
+                    </button>
+                  </div>
+                ))}
+                <button type="button" onClick={() => setPast(i, { members: [...h.members, { role: '', name: '' }] })}
+                  className="inline-flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-aaj-royal hover:text-aaj-dark">
+                  <Plus size={14} /> Ajouter une personne
+                </button>
+              </div>
+            </details>
+          ))}
+        </div>
+
+        <div className={sectionCls}>
+          <h3 className={sectionTitleCls}>Paiement de la cotisation</h3>
+          <Field label="Banque" value={content.bankName} onChange={(v) => setContent({ ...content, bankName: v })} />
+          <Field label="RIB" value={content.rib} onChange={(v) => setContent({ ...content, rib: v })} />
+        </div>
+
+        <div className="flex items-center justify-between pt-2">
+          <button
+            type="button"
+            onClick={() => setContent(DEFAULT_PAGE_COMITE)}
             className="text-[10px] uppercase font-black tracking-widest text-aaj-gray hover:text-aaj-royal"
           >
             Réinitialiser aux valeurs par défaut

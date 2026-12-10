@@ -42,7 +42,7 @@ import java.io.OutputStream;
  */
 public class MainActivity extends Activity {
 
-    private static final String HOST = "architectes-jerba.tn";
+    private static final String HOST = "aaj-web.com";
     private static final String START_URL = "https://" + HOST + "/espace-adherents";
     private static final int REQ_FILE_CHOOSER = 1001;
     private static final int REQ_STORAGE = 1002;

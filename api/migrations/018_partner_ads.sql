@@ -1,9 +1,9 @@
--- Migration 017 — Espace publicitaire partenaires
+-- Migration 018 — Espace publicitaire partenaires
 -- Les partenaires (rôle « partner », accès limité) déposent des visuels
 -- cliquables (offres, nouveaux produits) diffusés dans l'espace adhérents
 -- après validation par un gestionnaire (permission ads_manage).
 -- Idempotent : safe à relancer. Appliqué automatiquement par
--- api/lib/migrations.php (migration_017_partner_ads).
+-- api/lib/migrations.php (migration_018_partner_ads).
 
 CREATE TABLE IF NOT EXISTS partner_ads (
   id             VARCHAR(64)  NOT NULL,
