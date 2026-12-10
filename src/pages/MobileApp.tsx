@@ -67,7 +67,7 @@ export const MobileAppPage = () => {
       </p>
       <ol className="space-y-4">
         <Step n={1}>
-          Ouvrez <strong>architectes-jerba.tn/espace-adherents</strong> dans <strong>Safari</strong>.
+          Ouvrez <strong>aaj-web.com/espace-adherents</strong> dans <strong>Safari</strong>.
         </Step>
         <Step n={2}>
           Appuyez sur le bouton Partager{' '}
