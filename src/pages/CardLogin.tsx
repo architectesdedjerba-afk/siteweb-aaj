@@ -71,6 +71,7 @@ export const CardLoginPage = () => {
   const [stepIndex, setStepIndex] = useState(0);
   const [countdown, setCountdown] = useState(0);
   const [resultMessage, setResultMessage] = useState('');
+  const [hints, setHints] = useState<string[]>([]);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -114,6 +115,7 @@ export const CardLoginPage = () => {
     const t = window.setInterval(async () => {
       try {
         const res = await cardLogin.phoneStatus(requestId, phoneSecret);
+        if (res.hints) setHints(res.hints);
         if (res.status === 'approved' || res.status === 'consumed') {
           setResultMessage(res.message);
           setPhase('done');
@@ -206,6 +208,7 @@ export const CardLoginPage = () => {
     try {
       const res = await cardLogin.verify(requestId, phoneSecret, pairCode, frames);
       setResultMessage(res.message);
+      setHints(res.hints ?? []);
       if (res.status === 'approved' || res.status === 'consumed') setPhase('done');
       else if (res.status === 'review') setPhase('review');
       else {
@@ -241,11 +244,23 @@ export const CardLoginPage = () => {
     );
   }
 
+  const hintsList = hints.length > 0 && (
+    <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-left space-y-2">
+      <p className="text-sm font-bold">Points non validés lors de la vérification :</p>
+      <ul className="list-disc pl-5 space-y-1 text-sm text-aaj-gray">
+        {hints.map((h, i) => (
+          <li key={i}>{h}</li>
+        ))}
+      </ul>
+    </div>
+  );
+
   if (phase === 'failed') {
     return shell(
       <div className="rounded-2xl border border-red-200 bg-aaj-error-soft p-6 space-y-3">
         <ShieldAlert className="text-aaj-error" size={32} />
         <p className="font-bold">{error || 'Connexion refusée.'}</p>
+        {hintsList}
         <p className="text-aaj-gray text-sm">
           Pour réessayer, relancez la connexion par carte depuis votre ordinateur et scannez le nouveau
           QR code.
@@ -368,6 +383,7 @@ export const CardLoginPage = () => {
         <Clock className="text-aaj-royal mx-auto" size={36} />
         <p className="font-bold">{resultMessage}</p>
         <Loader2 className="animate-spin text-aaj-gray-light mx-auto" size={20} />
+        {hintsList}
       </div>
     );
   }
