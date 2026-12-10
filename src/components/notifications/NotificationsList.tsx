@@ -46,6 +46,7 @@ import {
   useNotifications,
   Notification,
   getNotificationTypeMeta,
+  resolveNotificationLink,
 } from '../../lib/NotificationContext';
 import { useNavigate } from 'react-router-dom';
 
@@ -226,12 +227,17 @@ export const NotificationsList = ({
     });
   };
 
-  const handleItemClick = async (n: Notification) => {
-    if (!n.readAt) await markRead(n.id);
-    if (n.link) {
-      onItemNavigate?.();
-      navigate(n.link);
+  const handleItemClick = (n: Notification) => {
+    if (!n.readAt) void markRead(n.id);
+    const target = resolveNotificationLink(n);
+    if (!target) return;
+    onItemNavigate?.();
+    if (/^https?:\/\//i.test(target)) {
+      window.open(target, '_blank', 'noopener,noreferrer');
+      return;
     }
+    navigate(target);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const renderIcon = (iconKey: string | null, type: string) => {
@@ -540,7 +546,7 @@ export const NotificationsList = ({
                         {getNotificationTypeMeta(n.type).label}
                       </span>
                       {n.senderName && <span>par {n.senderName}</span>}
-                      {n.link && (
+                      {resolveNotificationLink(n) && (
                         <button
                           type="button"
                           onClick={() => handleItemClick(n)}

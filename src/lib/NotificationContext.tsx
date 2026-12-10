@@ -541,3 +541,26 @@ export const getNotificationTypeMeta = (type: string): NotificationTypeMeta => {
     }
   );
 };
+
+// -------------------------------------------------------------------
+// Destination d'une notification. Les anciennes notifications pointent
+// toutes vers « /espace-adherents » sans préciser l'onglet : on déduit
+// la section à partir du type.
+// -------------------------------------------------------------------
+const TYPE_TARGET_TAB: Record<string, string> = {
+  membership_application: 'admin-members',
+  partner_application: 'admin-partners',
+  profile_update_request: 'admin-profile-requests',
+  contact_message: 'admin-messages',
+  commission_pv: 'commissions',
+  unesco_permit_submitted: 'admin-unesco-requests',
+  unesco_permit_status: 'unesco',
+};
+
+export const resolveNotificationLink = (n: Pick<Notification, 'type' | 'link'>): string | null => {
+  const tab = TYPE_TARGET_TAB[n.type];
+  const link = (n.link || '').trim();
+  if (!link) return tab ? `/espace-adherents?tab=${tab}` : null;
+  if (tab && /^\/espace-adherents\/?$/.test(link)) return `/espace-adherents?tab=${tab}`;
+  return link;
+};
