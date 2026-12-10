@@ -80,10 +80,11 @@ export const Navbar = () => {
             {isAuthed && <NotificationBell />}
             <Link
               to="/espace-adherents"
+              aria-label={t(isAuthed ? "nav.memberSpace" : "nav.members")}
               className="flex items-center gap-2 bg-aaj-dark text-white px-5 py-2.5 rounded text-[13px] font-bold uppercase tracking-widest hover:bg-aaj-royal transition-all"
             >
               <UserCircle size={16} className="bg-white rounded-full text-aaj-dark p-0.5" aria-hidden="true" />
-              <span>{t("nav.members")}</span>
+              <span>{t(isAuthed ? "nav.memberSpace" : "nav.members")}</span>
             </Link>
           </div>
 
@@ -136,7 +137,7 @@ export const Navbar = () => {
                 className="flex items-center gap-3 bg-aaj-dark text-white px-6 py-4 rounded-xl text-lg font-medium"
               >
                 <UserCircle size={24} aria-hidden="true" />
-                <span>{t("nav.members")}</span>
+                <span>{t(isAuthed ? "nav.memberSpace" : "nav.members")}</span>
               </Link>
             </div>
           </motion.div>
