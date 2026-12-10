@@ -219,10 +219,10 @@ export const CardLoginPage = () => {
   };
 
   const shell = (children: React.ReactNode) => (
-    <div className="pt-24 pb-16 min-h-screen bg-aaj-night text-white px-4 flex justify-center">
+    <div className="pt-24 pb-16 min-h-screen bg-white text-aaj-dark px-4 flex justify-center">
       <div className="w-full max-w-md">
         <div className="flex items-center gap-3 mb-6">
-          <CreditCard className="text-aaj-cyan" size={28} />
+          <CreditCard className="text-aaj-royal" size={28} />
           <h1 className="font-display text-2xl font-bold">Connexion avec ma carte</h1>
         </div>
         {children}
@@ -231,22 +231,22 @@ export const CardLoginPage = () => {
   );
 
   const button =
-    'w-full bg-aaj-cyan text-aaj-night py-4 rounded-full font-black uppercase tracking-[3px] text-[11px] hover:bg-white transition-colors disabled:opacity-50 flex items-center justify-center gap-2';
+    'w-full bg-aaj-dark text-white py-4 rounded font-black uppercase tracking-[3px] text-[11px] hover:bg-aaj-royal transition-colors disabled:opacity-50 flex items-center justify-center gap-2';
 
   if (phase === 'claiming') {
     return shell(
       <div className="flex justify-center py-20">
-        <Loader2 className="animate-spin text-aaj-cyan" size={40} />
+        <Loader2 className="animate-spin text-aaj-royal" size={40} />
       </div>
     );
   }
 
   if (phase === 'failed') {
     return shell(
-      <div className="rounded-2xl border border-aaj-magenta/30 bg-aaj-magenta/10 p-6 space-y-3">
-        <ShieldAlert className="text-aaj-magenta" size={32} />
+      <div className="rounded-2xl border border-red-200 bg-aaj-error-soft p-6 space-y-3">
+        <ShieldAlert className="text-aaj-error" size={32} />
         <p className="font-bold">{error || 'Connexion refusée.'}</p>
-        <p className="text-white/60 text-sm">
+        <p className="text-aaj-gray text-sm">
           Pour réessayer, relancez la connexion par carte depuis votre ordinateur et scannez le nouveau
           QR code.
         </p>
@@ -257,22 +257,22 @@ export const CardLoginPage = () => {
   if (phase === 'pair') {
     return shell(
       <div className="space-y-6">
-        <div className="rounded-2xl border border-white/15 bg-white/5 p-5 flex gap-4">
-          <Monitor className="text-aaj-cyan shrink-0" size={28} />
+        <div className="rounded-2xl border border-aaj-border bg-slate-50 p-5 flex gap-4">
+          <Monitor className="text-aaj-royal shrink-0" size={28} />
           <div className="text-sm">
             <p className="font-bold">Connexion demandée depuis {device}</p>
             {requestedAt && (
-              <p className="text-white/60">
+              <p className="text-aaj-gray">
                 à {new Date(requestedAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}
               </p>
             )}
-            <p className="text-white/60 mt-2">
+            <p className="text-aaj-gray mt-2">
               Si ce n&apos;est pas vous qui êtes devant cet ordinateur, arrêtez-vous ici.
             </p>
           </div>
         </div>
         <div className="space-y-2">
-          <label className="text-[10px] uppercase font-black tracking-[2.5px] text-white/60">
+          <label className="text-[10px] uppercase font-black tracking-[2.5px] text-aaj-gray">
             Code à 2 chiffres affiché sur l&apos;ordinateur
           </label>
           <input
@@ -282,9 +282,9 @@ export const CardLoginPage = () => {
             autoFocus
             value={pairCode}
             onChange={(e) => setPairCode(e.target.value.replace(/\D/g, '').slice(0, 2))}
-            className="w-full bg-aaj-night border border-white/20 rounded-xl px-5 py-4 text-center text-4xl tracking-[0.5em] font-bold focus:outline-none focus:border-aaj-cyan"
+            className="w-full bg-white border border-aaj-border rounded-xl px-5 py-4 text-center text-4xl tracking-[0.5em] font-bold focus:outline-none focus:border-aaj-royal"
           />
-          <p className="text-white/40 text-xs">Attention : un code erroné annule la demande.</p>
+          <p className="text-aaj-gray-light text-xs">Attention : un code erroné annule la demande.</p>
         </div>
         <button
           type="button"
@@ -301,9 +301,9 @@ export const CardLoginPage = () => {
   if (phase === 'intro') {
     return shell(
       <div className="space-y-6">
-        <div className="rounded-2xl border border-white/15 bg-white/5 p-5 space-y-3 text-sm">
+        <div className="rounded-2xl border border-aaj-border bg-slate-50 p-5 space-y-3 text-sm">
           <p className="font-bold">Préparez votre carte adhérent (la vraie carte, pas une photo).</p>
-          <ul className="list-disc pl-5 text-white/70 space-y-1">
+          <ul className="list-disc pl-5 text-aaj-gray space-y-1">
             <li>Placez-vous dans un endroit bien éclairé.</li>
             <li>Tenez la carte dans la main, recto visible, en entier dans le cadre.</li>
             <li>
@@ -312,7 +312,7 @@ export const CardLoginPage = () => {
             </li>
           </ul>
         </div>
-        {error && <p className="text-aaj-magenta text-sm">{error}</p>}
+        {error && <p className="text-aaj-error text-sm">{error}</p>}
         <button type="button" className={button} onClick={run}>
           <Camera size={16} /> Ouvrir la caméra
         </button>
@@ -334,17 +334,17 @@ export const CardLoginPage = () => {
           {/* Card-shaped guide (portrait, ID-1 ratio 54 × 85.6 mm). */}
           <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
             <div
-              className="border-2 border-aaj-cyan/80 rounded-2xl shadow-[0_0_0_9999px_rgba(0,0,0,0.45)]"
+              className="border-2 border-white/90 rounded-2xl shadow-[0_0_0_9999px_rgba(0,0,0,0.45)]"
               style={{ height: '62%', aspectRatio: '54 / 85.6' }}
             />
           </div>
         </div>
-        <div className="bg-aaj-night text-white p-5 space-y-2">
-          <p className="text-[10px] uppercase font-black tracking-[2.5px] text-white/50">
+        <div className="bg-aaj-dark text-white p-5 space-y-2">
+          <p className="text-[10px] uppercase font-black tracking-[2.5px] text-white/60">
             Étape {stepIndex + 1} / {steps.length}
           </p>
           <p className="text-xl font-bold">{step?.instruction}</p>
-          <p className="text-aaj-cyan text-sm h-5">
+          <p className="text-sky-300 text-sm h-5">
             {countdown > 0 ? `Capture dans ${countdown}…` : 'Ne bougez plus…'}
           </p>
         </div>
@@ -355,28 +355,28 @@ export const CardLoginPage = () => {
   if (phase === 'uploading') {
     return shell(
       <div className="flex flex-col items-center gap-4 py-16 text-center">
-        <Loader2 className="animate-spin text-aaj-cyan" size={40} />
+        <Loader2 className="animate-spin text-aaj-royal" size={40} />
         <p className="font-bold">Vérification de votre carte…</p>
-        <p className="text-white/60 text-sm">Cela peut prendre jusqu&apos;à 30 secondes.</p>
+        <p className="text-aaj-gray text-sm">Cela peut prendre jusqu&apos;à 30 secondes.</p>
       </div>
     );
   }
 
   if (phase === 'review') {
     return shell(
-      <div className="rounded-2xl border border-white/15 bg-white/5 p-6 space-y-3 text-center">
-        <Clock className="text-aaj-cyan mx-auto" size={36} />
+      <div className="rounded-2xl border border-aaj-border bg-slate-50 p-6 space-y-3 text-center">
+        <Clock className="text-aaj-royal mx-auto" size={36} />
         <p className="font-bold">{resultMessage}</p>
-        <Loader2 className="animate-spin text-white/40 mx-auto" size={20} />
+        <Loader2 className="animate-spin text-aaj-gray-light mx-auto" size={20} />
       </div>
     );
   }
 
   return shell(
-    <div className="rounded-2xl border border-aaj-cyan/30 bg-aaj-cyan/10 p-6 space-y-3 text-center">
-      <CheckCircle2 className="text-aaj-cyan mx-auto" size={40} />
+    <div className="rounded-2xl border border-aaj-border bg-aaj-soft p-6 space-y-3 text-center">
+      <CheckCircle2 className="text-aaj-royal mx-auto" size={40} />
       <p className="font-bold">{resultMessage || 'Carte vérifiée !'}</p>
-      <p className="text-white/60 text-sm">Vous pouvez fermer cette page.</p>
+      <p className="text-aaj-gray text-sm">Vous pouvez fermer cette page.</p>
     </div>
   );
 };

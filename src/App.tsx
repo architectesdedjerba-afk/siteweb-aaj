@@ -10,7 +10,6 @@ import { Footer } from "./components/Footer";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { ScrollToTop } from "./components/ScrollToTop";
 import { CookieBanner } from "./components/CookieBanner";
-import { ScrollProgress, CustomCursor, LoadingScreen } from "./components/motion";
 import { AuthProvider, useAuth } from "./lib/AuthContext";
 import { NotificationProvider } from "./lib/NotificationContext";
 import { ToastProvider } from "./lib/toast";
@@ -65,7 +64,7 @@ function RouteLoader() {
       role="status"
       aria-live="polite"
     >
-      <Loader2 className="animate-spin text-aaj-cyan" size={32} aria-label="Chargement" />
+      <Loader2 className="animate-spin text-aaj-royal" size={32} aria-label="Chargement" />
     </div>
   );
 }
@@ -146,12 +145,12 @@ function BackToTopButton() {
     <button
       onClick={goToTop}
       style={{ bottom: `${bottomOffset}px` }}
-      className={`fixed right-6 md:right-8 z-[100] w-12 h-12 bg-aaj-cyan text-aaj-night border border-aaj-cyan flex items-center justify-center transition-all hover:bg-white rounded-full shadow-[0_0_30px_rgba(0,229,255,0.4)] ${
+      className={`fixed right-6 md:right-8 z-[100] w-12 h-12 bg-aaj-dark text-white border border-white/10 flex items-center justify-center transition-all hover:bg-aaj-royal ${
         showTopBtn ? "opacity-100 translate-y-0" : "opacity-0 translate-y-10 pointer-events-none"
       }`}
       aria-label="Retour en haut"
     >
-      <ArrowUp size={18} aria-hidden="true" />
+      <ArrowUp size={20} aria-hidden="true" />
     </button>
   );
 }
@@ -166,16 +165,13 @@ export default function App() {
               <NotificationProvider>
                 <BrowserRouter>
                   <ScrollToTop />
-                  <LoadingScreen />
-                  <ScrollProgress />
-                  <CustomCursor />
                   <a
                     href="#main-content"
-                    className="sr-only focus:not-sr-only focus:fixed focus:top-4 focus:left-4 focus:z-[200] focus:bg-aaj-cyan focus:text-aaj-night focus:px-6 focus:py-3 focus:text-[11px] focus:font-black focus:uppercase focus:tracking-[3px] focus:rounded-full"
+                    className="sr-only focus:not-sr-only focus:fixed focus:top-4 focus:left-4 focus:z-[200] focus:bg-aaj-dark focus:text-white focus:px-6 focus:py-3 focus:text-[11px] focus:font-black focus:uppercase focus:tracking-[3px]"
                   >
                     Aller au contenu principal
                   </a>
-                  <div className="flex flex-col min-h-screen selection:bg-aaj-cyan selection:text-aaj-night bg-aaj-night">
+                  <div className="flex flex-col min-h-screen selection:bg-aaj-royal selection:text-white bg-white">
                     <Navbar />
                     <main id="main-content" className="grow" tabIndex={-1}>
                       <AnimatedRoutes />

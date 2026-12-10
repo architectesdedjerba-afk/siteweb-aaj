@@ -109,13 +109,13 @@ export function CardLoginPanel({ onCancel }: { onCancel?: () => void }) {
   }, [start, status]);
 
   const box =
-    'rounded-2xl border border-white/15 bg-aaj-night/60 p-6 text-center flex flex-col items-center gap-5';
+    'rounded border border-aaj-border bg-slate-50 p-6 text-center flex flex-col items-center gap-5';
 
   if (status === 'starting') {
     return (
       <div className={box}>
-        <Loader2 className="animate-spin text-aaj-cyan" size={32} />
-        <p className="text-white/60 text-sm">Préparation du QR code…</p>
+        <Loader2 className="animate-spin text-aaj-royal" size={32} />
+        <p className="text-aaj-gray text-sm">Préparation du QR code…</p>
       </div>
     );
   }
@@ -123,8 +123,8 @@ export function CardLoginPanel({ onCancel }: { onCancel?: () => void }) {
   if (status === 'consumed' || status === 'approved') {
     return (
       <div className={box}>
-        <CheckCircle2 className="text-aaj-cyan" size={40} />
-        <p className="text-white font-bold">Carte vérifiée — connexion…</p>
+        <CheckCircle2 className="text-aaj-royal" size={40} />
+        <p className="text-aaj-dark font-bold">Carte vérifiée — connexion…</p>
       </div>
     );
   }
@@ -132,14 +132,14 @@ export function CardLoginPanel({ onCancel }: { onCancel?: () => void }) {
   if (status === 'rejected' || status === 'expired' || status === 'cancelled' || status === 'error') {
     return (
       <div className={box}>
-        <ShieldAlert className="text-aaj-magenta" size={36} />
-        <p className="text-white font-bold">{message}</p>
-        {reason && <p className="text-white/60 text-sm max-w-sm">{reason}</p>}
+        <ShieldAlert className="text-aaj-error" size={36} />
+        <p className="text-aaj-dark font-bold">{message}</p>
+        {reason && <p className="text-aaj-gray text-sm max-w-sm">{reason}</p>}
         <div className="flex gap-3">
           <button
             type="button"
             onClick={begin}
-            className="bg-aaj-cyan text-aaj-night px-6 py-3 rounded-full font-black uppercase tracking-[2px] text-[11px] hover:bg-white transition-colors flex items-center gap-2"
+            className="bg-aaj-dark text-white px-6 py-3 rounded font-black uppercase tracking-[2px] text-[11px] hover:bg-aaj-royal transition-colors flex items-center gap-2"
           >
             <RefreshCw size={14} /> Recommencer
           </button>
@@ -147,7 +147,7 @@ export function CardLoginPanel({ onCancel }: { onCancel?: () => void }) {
             <button
               type="button"
               onClick={onCancel}
-              className="text-white/60 hover:text-white px-4 py-3 text-[11px] font-black uppercase tracking-[2px]"
+              className="text-aaj-gray hover:text-aaj-royal px-4 py-3 text-[11px] font-black uppercase tracking-[2px]"
             >
               Retour
             </button>
@@ -161,44 +161,44 @@ export function CardLoginPanel({ onCancel }: { onCancel?: () => void }) {
     <div className={box}>
       {status === 'pending' && qr ? (
         <>
-          <div className="bg-white rounded-xl p-2">
+          <div className="bg-white rounded border border-aaj-border p-2">
             <img src={qr} alt="QR code de connexion" width={240} height={240} />
           </div>
           <div>
-            <p className="text-[10px] uppercase font-black tracking-[2.5px] text-white/50 mb-1">
+            <p className="text-[10px] uppercase font-black tracking-[2.5px] text-aaj-gray-light mb-1">
               Code à saisir sur le téléphone
             </p>
-            <p className="font-display text-5xl font-bold tracking-[0.3em] text-aaj-cyan pl-[0.3em]">
+            <p className="font-display text-5xl font-bold tracking-[0.3em] text-aaj-royal pl-[0.3em]">
               {start?.pairCode}
             </p>
           </div>
-          <p className="text-white/70 text-sm max-w-sm">{message}</p>
-          <p className="text-white/40 text-[11px] uppercase tracking-[2px]">
+          <p className="text-aaj-gray text-sm max-w-sm">{message}</p>
+          <p className="text-aaj-gray-light text-[11px] uppercase tracking-[2px]">
             {secondsLeft > 0 ? `QR valable encore ${secondsLeft} s — usage unique` : 'QR expiré'}
           </p>
         </>
       ) : (
         <>
-          <Smartphone className="text-aaj-cyan" size={40} />
+          <Smartphone className="text-aaj-royal" size={40} />
           {start && (
             <div>
-              <p className="text-[10px] uppercase font-black tracking-[2.5px] text-white/50 mb-1">
+              <p className="text-[10px] uppercase font-black tracking-[2.5px] text-aaj-gray-light mb-1">
                 Code à saisir sur le téléphone
               </p>
-              <p className="font-display text-5xl font-bold tracking-[0.3em] text-aaj-cyan pl-[0.3em]">
+              <p className="font-display text-5xl font-bold tracking-[0.3em] text-aaj-royal pl-[0.3em]">
                 {start.pairCode}
               </p>
             </div>
           )}
-          <p className="text-white font-bold max-w-sm">{message}</p>
-          <Loader2 className="animate-spin text-white/40" size={20} />
+          <p className="text-aaj-dark font-bold max-w-sm">{message}</p>
+          <Loader2 className="animate-spin text-aaj-gray-light" size={20} />
         </>
       )}
       {onCancel && (
         <button
           type="button"
           onClick={onCancel}
-          className="text-white/50 hover:text-white text-[10px] font-black uppercase tracking-[2.5px]"
+          className="text-aaj-gray-light hover:text-aaj-royal text-[10px] font-black uppercase tracking-[2.5px]"
         >
           Annuler
         </button>

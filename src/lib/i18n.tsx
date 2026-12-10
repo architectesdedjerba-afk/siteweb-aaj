@@ -20,6 +20,7 @@ export const translations: Translations = {
   'nav.partners': { fr: 'Partenaires', ar: 'الشركاء', en: 'Partners' },
   'nav.jobs': { fr: 'Emplois', ar: 'وظائف', en: 'Jobs' },
   'nav.members': { fr: 'Connexion', ar: 'تسجيل الدخول', en: 'Login' },
+  'nav.memberSpace': { fr: 'Mon espace', ar: 'فضائي', en: 'My space' },
   'nav.legal': { fr: 'Mentions légales', ar: 'الإشعار القانوني', en: 'Legal Notice' },
   'nav.notifications': { fr: 'Notifications', ar: 'الإشعارات', en: 'Notifications' },
   'notifications.unread': { fr: 'non lues', ar: 'غير مقروءة', en: 'unread' },
