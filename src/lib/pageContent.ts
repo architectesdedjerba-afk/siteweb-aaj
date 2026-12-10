@@ -339,6 +339,17 @@ export interface ComiteMember {
   uid?: string;
 }
 
+/** Ancien comité (historique public) — pas de téléphone conservé. */
+export interface ComitePastMember {
+  role: string;
+  name: string;
+}
+export interface ComitePast {
+  /** Ex. « 2021 – 2024 ». */
+  mandate: string;
+  members: ComitePastMember[];
+}
+
 export interface PageComiteContent {
   eyebrow: string;
   title: string;
@@ -347,6 +358,8 @@ export interface PageComiteContent {
   members: ComiteMember[];
   bankName: string;
   rib: string;
+  /** Anciens comités, du plus récent au plus ancien. */
+  history: ComitePast[];
 }
 
 export const COMITE_ROLE_SUGGESTIONS = [
@@ -369,6 +382,7 @@ export const DEFAULT_PAGE_COMITE: PageComiteContent = {
   ],
   bankName: 'BNA',
   rib: '03 902 013 0101 106688 12',
+  history: [],
 };
 
 export const PAGE_COMITE_DOC = { col: 'config', id: 'pageComite' } as const;
@@ -386,6 +400,13 @@ export async function loadPageComite(): Promise<PageComiteContent> {
       treasurer: !!m?.treasurer,
       phonePublic: !!m?.phonePublic,
       ...(m?.uid ? { uid: String(m.uid) } : {}),
+    })),
+    history: (Array.isArray(c.history) ? c.history : []).map((h: any) => ({
+      mandate: String(h?.mandate ?? ''),
+      members: (Array.isArray(h?.members) ? h.members : []).map((m: any) => ({
+        role: String(m?.role ?? ''),
+        name: String(m?.name ?? ''),
+      })),
     })),
   };
 }
