@@ -26,9 +26,9 @@ import {
 import { collection, addDoc, doc, updateDoc, deleteDoc, db, type User } from '../../lib/firebase';
 import { uploadFile } from '../../lib/storage';
 import { useToast } from '../../lib/toast';
+import { useCallCategories } from './callCategories';
 import {
   APPLICATION_STATUS_META,
-  CALL_CATEGORIES,
   CALL_STATUS_META,
   DeadlineBadge,
   StatusPill,
@@ -49,7 +49,7 @@ interface CallsAdminProps {
 
 const EMPTY_FORM = {
   title: '',
-  category: CALL_CATEGORIES[0] as string,
+  category: '',
   organizer: 'AAJ — Association des Architectes de Jerba',
   location: '',
   description: '',
@@ -223,6 +223,10 @@ const CallForm = ({
         }
       : EMPTY_FORM
   );
+  const { categories } = useCallCategories();
+  // Une catégorie supprimée des Paramètres reste affichée pour l'appel qui l'utilise.
+  const categoryOptions =
+    form.category && !categories.includes(form.category) ? [form.category, ...categories] : categories;
   const [file, setFile] = useState<File | null>(null);
   const [removeAttachment, setRemoveAttachment] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -238,6 +242,7 @@ const CallForm = ({
     try {
       const payload: Record<string, unknown> = {
         ...form,
+        category: form.category || categoryOptions[0] || null,
         title: form.title.trim(),
         description: form.description.trim(),
         externalLink: form.externalLink.trim(),
@@ -291,8 +296,8 @@ const CallForm = ({
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         <div className="space-y-2">
           <label className={labelCls}>Catégorie</label>
-          <select value={form.category} onChange={(e) => set('category', e.target.value)} className={inputCls}>
-            {CALL_CATEGORIES.map((c) => (
+          <select value={form.category || categoryOptions[0] || ''} onChange={(e) => set('category', e.target.value)} className={inputCls}>
+            {categoryOptions.map((c) => (
               <option key={c}>{c}</option>
             ))}
           </select>

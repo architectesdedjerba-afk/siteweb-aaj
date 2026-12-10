@@ -138,6 +138,7 @@ import { JobPublishForm } from '../components/jobs/JobPublishForm';
 import { JobsAdmin } from '../components/jobs/JobsAdmin';
 import { CallsView } from '../components/calls/CallsView';
 import { CallsAdmin } from '../components/calls/CallsAdmin';
+import { CallCategoriesSettings } from '../components/calls/CallCategoriesSettings';
 import { useCallsData } from '../components/calls/useCallsData';
 import { isCallAcceptingApplications } from '../components/calls/callsShared';
 import { MemberDirectory } from '../components/directory/MemberDirectory';
@@ -5592,6 +5593,8 @@ export const MemberSpacePage = () => {
                         )}
                       </div>
                     </section>
+
+                    <CallCategoriesSettings />
 
                     {/* Types de commissions */}
                     <section className="border border-aaj-border rounded overflow-hidden">
