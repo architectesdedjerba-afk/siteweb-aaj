@@ -5,6 +5,11 @@ function handle_auth(string $method, array $rest): void
 {
     $sub = $rest[0] ?? '';
 
+    if ($sub === 'card') {
+        require_once __DIR__ . '/card_login.php';
+        handle_card_login($method, array_slice($rest, 1));
+        return;
+    }
     if ($sub === 'login' && $method === 'POST') {
         auth_login(); return;
     }
@@ -49,7 +54,21 @@ function auth_login(): void
         json_error('invalid_credentials', 'Identifiants invalides.', 401);
     }
 
-    $token = jwt_sign(['uid' => $user['uid'], 'email' => $user['email']]);
+    // When card login is mandatory, members can no longer use a password:
+    // only admins keep it (they validate the card logins the AI is unsure of).
+    if (card_login_required_for($user)) {
+        json_error(
+            'card_login_required',
+            'La connexion se fait désormais avec votre carte adhérent.',
+            403
+        );
+    }
+
+    $token = jwt_sign([
+        'uid' => $user['uid'],
+        'email' => $user['email'],
+        'ep' => (int)($user['session_epoch'] ?? 0),
+    ]);
     jwt_cookie_set($token);
 
     json_response([

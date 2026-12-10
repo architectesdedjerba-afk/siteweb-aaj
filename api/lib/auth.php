@@ -28,6 +28,14 @@ function current_user(): ?array
         $cache = false;
         return null;
     }
+    // Session revocation: bumping users.session_epoch (card lost / revoked)
+    // invalidates every token signed before. Tokens without `ep` predate the
+    // feature and count as epoch 0.
+    if (array_key_exists('session_epoch', $user)
+        && (int)$user['session_epoch'] !== (int)($payload['ep'] ?? 0)) {
+        $cache = false;
+        return null;
+    }
     $cache = $user;
     return $user;
 }

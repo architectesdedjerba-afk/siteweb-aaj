@@ -391,7 +391,7 @@ function create_notification(string $recipientUid, array $payload): ?string
             'link'          => isset($payload['link']) ? mb_substr((string)$payload['link'], 0, 500) : null,
             'icon'          => isset($payload['icon']) ? mb_substr((string)$payload['icon'], 0, 50) : null,
             'priority'      => in_array(($payload['priority'] ?? 'normal'), ['low','normal','high'], true)
-                                  ? (string)$payload['priority'] : 'normal',
+                                  ? (string)($payload['priority'] ?? 'normal') : 'normal',
             'data'          => isset($payload['data']) && is_array($payload['data'])
                                   ? json_encode($payload['data'], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)
                                   : null,

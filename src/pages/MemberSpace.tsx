@@ -6,6 +6,9 @@
 import { useState, useEffect, FormEvent, useRef, Fragment, lazy, Suspense } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useSearchParams } from 'react-router-dom';
+import { CardLoginPanel } from '../components/cardLogin/CardLoginPanel';
+import { CardLoginSettings } from '../components/cardLogin/CardLoginSettings';
+import { cardLogin } from '../lib/cardLogin';
 import {
   UserCircle,
   LogOut,
@@ -57,6 +60,8 @@ import {
   ArrowUp,
   ArrowDown,
   ArrowUpDown,
+  Smartphone,
+  CreditCard,
 } from 'lucide-react';
 import {
   // auth API
@@ -120,7 +125,6 @@ import {
 // fallback={<TabLoader />}> au point d'utilisation.
 const CommissionCalendar = lazy(() => import('../components/CommissionCalendar'));
 import FilePreview, { type PreviewFile } from '../components/FilePreview';
-import { imagesToPdfBlob } from '../lib/imagesToPdf';
 import { NewsPostCard } from '../components/NewsPostCard';
 import { PasswordInput } from '../components/PasswordInput';
 import { NotificationSettingsPanel } from '../components/NotificationSettingsPanel';
@@ -146,6 +150,9 @@ const UnescoAdminRequests = lazy(() =>
     default: m.UnescoAdminRequests,
   }))
 );
+const CardLoginAdmin = lazy(() =>
+  import('../components/cardLogin/CardLoginAdmin').then((m) => ({ default: m.CardLoginAdmin }))
+);
 // Page-content editors (admin only) — tab-gated, also lazy.
 const HomePageEditor = lazy(() =>
   import('../components/admin/PageContentEditors').then((m) => ({ default: m.HomePageEditor }))
@@ -157,6 +164,7 @@ const PartnersPageEditor = lazy(() =>
   import('../components/admin/PageContentEditors').then((m) => ({ default: m.PartnersPageEditor }))
 );
 import { api as apiClient } from '../lib/api';
+import { isMobileApp } from '../lib/appMode';
 import { useNotifications } from '../lib/NotificationContext';
 
 /**
@@ -250,6 +258,12 @@ export const MemberSpacePage = () => {
   const [newRoleForm, setNewRoleForm] = useState({ name: '', description: '' });
   const [resetSent, setResetSent] = useState(false);
   const [isResetMode, setIsResetMode] = useState(false);
+  // Connexion par carte adhérent (QR + vérification de la carte au téléphone).
+  const [cardLoginEnabled, setCardLoginEnabled] = useState(false);
+  const [cardLoginRequired, setCardLoginRequired] = useState(false);
+  const [cardMode, setCardMode] = useState(false);
+  const [showPasswordLogin, setShowPasswordLogin] = useState(false);
+  const [cardReviewCount, setCardReviewCount] = useState(0);
   const [libraryDocs, setLibraryDocs] = useState<any[]>([]);
   const [allUsers, setAllUsers] = useState<any[]>([]);
   const [showArchivedMembers, setShowArchivedMembers] = useState(false);
@@ -570,6 +584,30 @@ export const MemberSpacePage = () => {
       clearInterval(iv);
     };
   }, [user, canReviewUnesco]);
+
+  // Badge "Connexions carte" : connexions en attente de validation admin.
+  const canReviewCards = !!user && can('members_manage');
+  useEffect(() => {
+    if (!canReviewCards || !cardLoginEnabled) {
+      setCardReviewCount(0);
+      return;
+    }
+    let cancelled = false;
+    const fetchCount = () => {
+      cardLogin
+        .adminRequests('review')
+        .then((r) => {
+          if (!cancelled) setCardReviewCount(r.items.length);
+        })
+        .catch(() => {});
+    };
+    fetchCount();
+    const iv = setInterval(fetchCount, 30_000);
+    return () => {
+      cancelled = true;
+      clearInterval(iv);
+    };
+  }, [canReviewCards, cardLoginEnabled]);
 
   const profileFileInputRef = useRef<HTMLInputElement>(null);
   const libraryFileInputRef = useRef<HTMLInputElement>(null);
@@ -1135,6 +1173,16 @@ export const MemberSpacePage = () => {
     }
   };
 
+  useEffect(() => {
+    cardLogin
+      .config()
+      .then((c) => {
+        setCardLoginEnabled(c.enabled);
+        setCardLoginRequired(c.requiredForMembers);
+      })
+      .catch(() => undefined);
+  }, []);
+
   const handleLogin = async (e: FormEvent) => {
     e.preventDefault();
     setAuthLoading(true);
@@ -1143,7 +1191,10 @@ export const MemberSpacePage = () => {
       await signInWithEmailAndPassword(auth, email, password);
     } catch (err: any) {
       console.error('Login Error:', err);
-      if (err.status === 401 || err.code === 'invalid_credentials') {
+      if (err.code === 'card_login_required') {
+        setError('La connexion se fait avec votre carte adhérent.');
+        setCardMode(true);
+      } else if (err.status === 401 || err.code === 'invalid_credentials') {
         setError('Email ou mot de passe incorrect.');
       } else if (err.status === 503 || err.code === 'server_misconfigured') {
         setError(
@@ -1683,6 +1734,7 @@ export const MemberSpacePage = () => {
 
       if (allImages) {
         try {
+          const { imagesToPdfBlob } = await import('../lib/imagesToPdf');
           const blob = await imagesToPdfBlob(
             newPV.files.map((f) => ({ src: f.url, name: f.name, type: f.type }))
           );
@@ -3015,6 +3067,13 @@ export const MemberSpacePage = () => {
               label: 'Demandes UNESCO',
               perm: 'unesco_requests_manage',
               badge: unescoPendingReview,
+            },
+            {
+              id: 'admin-card-logins',
+              icon: <CreditCard size={18} />,
+              label: 'Connexions carte',
+              perm: 'members_manage',
+              badge: cardReviewCount,
             },
           ].filter((item) =>
             // Special-case: the merged Demandes UNESCO tab is also accessible
@@ -5800,6 +5859,8 @@ export const MemberSpacePage = () => {
                       </div>
                     )}
 
+                    {isSuperAdmin && <CardLoginSettings />}
+
                     {/* SMTP diagnostic */}
                     <section className="border border-aaj-border rounded overflow-hidden">
                       <div className="p-5 bg-slate-50 border-b border-aaj-border">
@@ -7732,6 +7793,18 @@ export const MemberSpacePage = () => {
                       </Suspense>
                     </motion.div>
                   )}
+                {activeTab === 'admin-card-logins' && can('members_manage') && (
+                  <motion.div
+                    key="admin-card-logins"
+                    initial={{ opacity: 0, x: 10 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: -10 }}
+                  >
+                    <Suspense fallback={<TabLoader />}>
+                      <CardLoginAdmin />
+                    </Suspense>
+                  </motion.div>
+                )}
               </AnimatePresence>
             </main>
           </div>
@@ -9317,6 +9390,43 @@ export const MemberSpacePage = () => {
           </div>
         )}
 
+        {cardLoginEnabled && !isResetMode && (cardMode || cardLoginRequired) && (
+          <div className="mb-8">
+            <CardLoginPanel onCancel={cardLoginRequired ? undefined : () => setCardMode(false)} />
+          </div>
+        )}
+
+        {cardLoginEnabled && !isResetMode && !cardMode && !cardLoginRequired && (
+          <div className="mb-8 space-y-4">
+            <button
+              type="button"
+              onClick={() => {
+                setError(null);
+                setCardMode(true);
+              }}
+              className="w-full border-2 border-aaj-royal text-aaj-royal py-4 rounded font-black uppercase tracking-[3px] text-xs hover:bg-aaj-royal hover:text-white transition-all flex items-center justify-center gap-3"
+            >
+              <CreditCard size={18} /> Se connecter avec ma carte adhérent
+            </button>
+            <p className="text-center text-aaj-gray text-[10px] font-black uppercase tracking-[2.5px]">
+              ou avec email et mot de passe
+            </p>
+          </div>
+        )}
+
+        {cardLoginEnabled && cardLoginRequired && !isResetMode && !showPasswordLogin && (
+          <div className="text-center">
+            <button
+              type="button"
+              onClick={() => setShowPasswordLogin(true)}
+              className="text-[10px] text-aaj-gray hover:text-aaj-royal font-black uppercase tracking-[2.5px] transition-colors"
+            >
+              Accès administrateurs
+            </button>
+          </div>
+        )}
+
+        {(!cardLoginEnabled || isResetMode || (!cardMode && !cardLoginRequired) || showPasswordLogin) && (
         <form
           className="space-y-6"
           onSubmit={
@@ -9388,6 +9498,7 @@ export const MemberSpacePage = () => {
             )}
           </button>
         </form>
+        )}
 
         <div className="mt-12 pt-8 border-t border-aaj-border text-center">
           <p className="text-aaj-gray text-[11px] font-medium leading-relaxed uppercase tracking-wider">
@@ -9396,6 +9507,15 @@ export const MemberSpacePage = () => {
               Demander une adhésion
             </Link>
           </p>
+          {!isMobileApp() && (
+            <Link
+              to="/application"
+              className="mt-6 inline-flex items-center gap-2 border border-aaj-border px-4 py-3 text-[11px] font-black uppercase tracking-[2px] text-aaj-dark hover:border-aaj-royal hover:text-aaj-royal transition-colors"
+            >
+              <Smartphone size={16} aria-hidden="true" />
+              Installer l&apos;application mobile
+            </Link>
+          )}
         </div>
       </motion.div>
     </div>

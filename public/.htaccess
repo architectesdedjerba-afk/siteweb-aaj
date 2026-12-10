@@ -18,6 +18,18 @@
   RewriteRule . /index.html [L]
 </IfModule>
 
+# 2b. Types MIME : manifeste d'application et APK Android
+<IfModule mod_mime.c>
+  AddType application/manifest+json .webmanifest
+  AddType application/vnd.android.package-archive .apk
+</IfModule>
+<FilesMatch "\.apk$">
+  <IfModule mod_headers.c>
+    Header set Content-Disposition "attachment; filename=aaj-adherents.apk"
+    Header set Cache-Control "no-cache"
+  </IfModule>
+</FilesMatch>
+
 # 3. Cache longue durée pour les assets fingerprintés (Vite ajoute un hash)
 <IfModule mod_expires.c>
   ExpiresActive On
