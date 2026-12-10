@@ -337,12 +337,19 @@ export interface ComiteMember {
   phonePublic: boolean;
   /** Adhérent du site dont la fiche a servi à remplir ce membre (facultatif). */
   uid?: string;
+  /**
+   * Années du mandat effectivement siégées (ex. ["2025"] si la personne n'a
+   * siégé que la 1re année). Absent = toutes les années du mandat.
+   */
+  years?: string[];
 }
 
 /** Ancien comité (historique public) — pas de téléphone conservé. */
 export interface ComitePastMember {
   role: string;
   name: string;
+  /** Années siégées ; absent = tout le mandat. */
+  years?: string[];
 }
 export interface ComitePast {
   /** Ex. « 2021 – 2024 ». */
@@ -385,6 +392,50 @@ export const DEFAULT_PAGE_COMITE: PageComiteContent = {
   history: [],
 };
 
+/**
+ * Années couvertes par un mandat saisi en texte libre :
+ * « 2025 – 2026 » → ["2025", "2026"], « 2024-2027 » → 2024…2027,
+ * « 2025 » → ["2025"]. Vide si aucune année n'est reconnue.
+ */
+export function mandateYears(mandate: string): string[] {
+  const found = (mandate.match(/\b(19|20)\d{2}\b/g) ?? []).map(Number);
+  if (found.length === 0) return [];
+  const from = Math.min(...found);
+  const to = Math.max(...found);
+  if (to - from > 10) return [String(from), String(to)];
+  const out: string[] = [];
+  for (let y = from; y <= to; y++) out.push(String(y));
+  return out;
+}
+
+/** Années siégées par un membre (toutes celles du mandat si non précisé). */
+export function memberYears(member: { years?: string[] }, mandate: string): string[] {
+  const all = mandateYears(mandate);
+  return member.years ? all.filter((y) => member.years!.includes(y)) : all;
+}
+
+/**
+ * Libellé à afficher sous le nom quand la personne n'a pas siégé tout le
+ * mandat (ex. « 2025 ») ; vide sinon.
+ */
+export function partialYearsLabel(member: { years?: string[] }, mandate: string): string {
+  const all = mandateYears(mandate);
+  if (!member.years || all.length === 0) return '';
+  const mine = all.filter((y) => member.years!.includes(y));
+  return mine.length === all.length ? '' : mine.join(', ') || '—';
+}
+
+/**
+ * Le membre siège-t-il l'année en cours ? (vrai si le mandat n'indique pas
+ * d'années ou ne couvre pas l'année en cours : on ne masque rien par erreur).
+ */
+export function sitsThisYear(member: { years?: string[] }, mandate: string, now: Date = new Date()): boolean {
+  const all = mandateYears(mandate);
+  const y = String(now.getFullYear());
+  if (!member.years || !all.includes(y)) return true;
+  return member.years.includes(y);
+}
+
 export const PAGE_COMITE_DOC = { col: 'config', id: 'pageComite' } as const;
 
 export async function loadPageComite(): Promise<PageComiteContent> {
@@ -400,12 +451,14 @@ export async function loadPageComite(): Promise<PageComiteContent> {
       treasurer: !!m?.treasurer,
       phonePublic: !!m?.phonePublic,
       ...(m?.uid ? { uid: String(m.uid) } : {}),
+      ...(Array.isArray(m?.years) ? { years: m.years.map(String) } : {}),
     })),
     history: (Array.isArray(c.history) ? c.history : []).map((h: any) => ({
       mandate: String(h?.mandate ?? ''),
       members: (Array.isArray(h?.members) ? h.members : []).map((m: any) => ({
         role: String(m?.role ?? ''),
         name: String(m?.name ?? ''),
+        ...(Array.isArray(m?.years) ? { years: m.years.map(String) } : {}),
       })),
     })),
   };

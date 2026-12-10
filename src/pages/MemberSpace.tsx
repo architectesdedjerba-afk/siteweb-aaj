@@ -184,6 +184,7 @@ import { useLiveAds } from '../lib/partnerAds';
 import {
   DEFAULT_PAGE_COMITE,
   loadPageComite,
+  sitsThisYear,
   type PageComiteContent,
 } from '../lib/pageContent';
 import { isCotisationUpToDate, isCotisationInGrace } from '../lib/cotisation';
@@ -268,7 +269,9 @@ const dateFieldToMs = (v: any): number => {
 // Contacts de paiement (trésoriers + RIB) — lus depuis la section
 // « Comité directeur » (config/pageComite), mise à jour après chaque élection.
 const PaymentContacts = ({ comite }: { comite: PageComiteContent }) => {
-  const treasurers = comite.members.filter((m) => m.treasurer && (m.name || m.phone));
+  const treasurers = comite.members.filter(
+    (m) => m.treasurer && (m.name || m.phone) && sitsThisYear(m, comite.mandate)
+  );
   return (
     <>
       {treasurers.length > 0 && (
@@ -3138,10 +3141,10 @@ export const MemberSpacePage = () => {
                 Cotisation {new Date().getFullYear()} à régler avant le 31 mars — passé
                 ce délai, l&apos;accès à l&apos;espace adhérents sera suspendu.
               </p>
-              {comite.members.some((m) => m.treasurer && m.phone) && (
+              {comite.members.some((m) => m.treasurer && m.phone && sitsThisYear(m, comite.mandate)) && (
                 <p className="sm:ml-auto text-[11px] font-bold">
                   {comite.members
-                    .filter((m) => m.treasurer && m.phone)
+                    .filter((m) => m.treasurer && m.phone && sitsThisYear(m, comite.mandate))
                     .map((m) => `${m.name} : ${m.phone}`)
                     .join(' · ')}
                 </p>
