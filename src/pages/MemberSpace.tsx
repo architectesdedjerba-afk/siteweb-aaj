@@ -1978,6 +1978,21 @@ export const MemberSpacePage = () => {
     });
   };
 
+  // Dons (donations) are stored alongside the cotisation of the same year,
+  // in `cotisations[year].don` (TND). A don never marks the year as paid.
+  const updateDonAmount = (year: string, amount: string) => {
+    setEditingMember((prev: any) => {
+      if (!prev) return prev;
+      const current = prev.cotisations || {};
+      const entry = current[year] || { paid: false };
+      const n = amount === '' ? undefined : Number(amount);
+      return {
+        ...prev,
+        cotisations: { ...current, [year]: { ...entry, don: n } },
+      };
+    });
+  };
+
   const toggleYearSelection = (year: string) => {
     setEditSelectedYears((prev) =>
       prev.includes(year) ? prev.filter((y) => y !== year) : [...prev, year]
@@ -1993,6 +2008,7 @@ export const MemberSpacePage = () => {
       const nowIso = new Date().toISOString();
       editSelectedYears.forEach((year) => {
         current[year] = {
+          ...(current[year] || {}),
           paid: true,
           paidAt: nowIso,
           ...(amountNum !== undefined ? { amount: amountNum } : {}),
@@ -4982,6 +4998,65 @@ export const MemberSpacePage = () => {
                             {userProfile?.address || '-'}
                           </p>
                         </div>
+
+                        {(() => {
+                          const entries = Object.entries(userProfile?.cotisations || {})
+                            .filter(([, e]: [string, any]) => e?.paid || Number(e?.don) > 0)
+                            .sort(([a], [b]) => b.localeCompare(a));
+                          const totalDons = entries.reduce(
+                            (sum, [, e]: [string, any]) => sum + (Number(e?.don) || 0),
+                            0
+                          );
+                          return (
+                            <div>
+                              <label className="text-[10px] uppercase font-black tracking-widest text-aaj-gray ml-1">
+                                Cotisations &amp; dons
+                              </label>
+                              {entries.length === 0 ? (
+                                <p className="mt-2 text-sm font-bold border-b border-slate-100 pb-2">-</p>
+                              ) : (
+                                <table className="mt-2 w-full text-left text-xs">
+                                  <thead>
+                                    <tr className="text-[9px] font-black uppercase tracking-widest text-aaj-gray">
+                                      <th className="py-1">Année</th>
+                                      <th className="py-1">Cotisation</th>
+                                      <th className="py-1 text-right">Don (TND)</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-slate-100">
+                                    {entries.map(([year, e]: [string, any]) => (
+                                      <tr key={year}>
+                                        <td className="py-2 font-black">{year}</td>
+                                        <td className="py-2 font-bold">
+                                          {e?.paid ? (
+                                            <span className="text-green-700">
+                                              Payée{e?.amount ? ` (${e.amount} TND)` : ''}
+                                            </span>
+                                          ) : (
+                                            <span className="text-amber-700">Non payée</span>
+                                          )}
+                                        </td>
+                                        <td className="py-2 font-bold text-right">
+                                          {Number(e?.don) > 0 ? e.don : '-'}
+                                        </td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                  {totalDons > 0 && (
+                                    <tfoot>
+                                      <tr>
+                                        <td colSpan={2} className="pt-2 text-[10px] font-black uppercase tracking-widest text-aaj-gray">
+                                          Total des dons
+                                        </td>
+                                        <td className="pt-2 font-black text-right">{totalDons} TND</td>
+                                      </tr>
+                                    </tfoot>
+                                  )}
+                                </table>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </div>
                     </div>
                   </motion.div>
@@ -8198,6 +8273,9 @@ export const MemberSpacePage = () => {
                               Montant (TND)
                             </th>
                             <th className="p-3 text-[9px] font-black uppercase tracking-widest text-aaj-gray">
+                              Don (TND)
+                            </th>
+                            <th className="p-3 text-[9px] font-black uppercase tracking-widest text-aaj-gray">
                               Date de paiement
                             </th>
                             <th className="p-3 text-[9px] font-black uppercase tracking-widest text-aaj-gray text-right">
@@ -8251,6 +8329,17 @@ export const MemberSpacePage = () => {
                                     step="1"
                                     value={entry?.amount ?? ''}
                                     onChange={(e) => updateCotisationAmount(year, e.target.value)}
+                                    placeholder="—"
+                                    className="w-24 bg-slate-50/50 border border-aaj-border rounded px-2 py-1 text-xs font-bold"
+                                  />
+                                </td>
+                                <td className="p-3">
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    step="1"
+                                    value={entry?.don ?? ''}
+                                    onChange={(e) => updateDonAmount(year, e.target.value)}
                                     placeholder="—"
                                     className="w-24 bg-slate-50/50 border border-aaj-border rounded px-2 py-1 text-xs font-bold"
                                   />

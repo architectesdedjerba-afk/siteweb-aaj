@@ -23,6 +23,8 @@ export interface Cotisation {
   paid: boolean;
   paidAt?: Timestamp | string;
   amount?: number;
+  /** Don (TND) versé pour cette année, distinct de la cotisation. */
+  don?: number;
 }
 
 export interface UserProfile {
