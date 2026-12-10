@@ -106,7 +106,11 @@ function run_cotisation_reminders(int $batch = COTISATION_REMINDER_BATCH, ?DateT
     return $done;
 }
 
-function send_cotisation_reminder(array $u, int $year): bool
+/**
+ * $overdue = true : relance manuelle d'une cotisation déjà échue (année en
+ * cours ou passée), envoyée depuis « Gérer adhésions ».
+ */
+function send_cotisation_reminder(array $u, int $year, bool $overdue = false): bool
 {
     global $CONFIG;
     $email = (string)($u['email'] ?? '');
@@ -118,9 +122,13 @@ function send_cotisation_reminder(array $u, int $year): bool
     $h = fn(string $s) => htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
 
     $subject = "AAJ — Rappel : cotisation $year";
+    $intro = $overdue
+        ? "<p>Sauf erreur de notre part, votre cotisation à l'Association des Architectes de Jerba "
+            . "pour l'année <strong>$year</strong> n'est pas encore réglée.</p>"
+        : "<p>Votre cotisation à l'Association des Architectes de Jerba pour l'année <strong>$year</strong> "
+            . "arrive à échéance le <strong>1er janvier $year</strong>.</p>";
     $html = '<p>Bonjour ' . $h($name) . ',</p>'
-        . "<p>Votre cotisation à l'Association des Architectes de Jerba pour l'année <strong>$year</strong> "
-        . "arrive à échéance le <strong>1er janvier $year</strong>.</p>"
+        . $intro
         . "<p>Pour conserver votre accès à l'espace adhérents et votre place dans l'annuaire, "
         . "merci de la régler auprès du trésorier de l'association.</p>"
         . cotisation_payment_contacts_html()
