@@ -59,6 +59,12 @@ try {
     // both are idempotent and cheap.
     seed_default_roles_if_missing();
     run_auto_migrations();
+    // Rappels de cotisation (fenêtre 24–31 décembre uniquement, idempotent).
+    try {
+        run_cotisation_reminders();
+    } catch (Throwable $e) {
+        error_log('[cotisation_reminders] ' . $e->getMessage());
+    }
 
     $root = $segments[0] ?? '';
 
