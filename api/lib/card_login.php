@@ -196,11 +196,26 @@ function card_login_gesture_pool(): array
             'a finger covers the QR code at the bottom of the card'],
         'cover_name' => ['touch', 'Cachez votre nom avec un doigt',
             'a finger covers the member name printed at the top of the card'],
+        'thumb_qr'   => ['touch', 'Posez le pouce sur le QR code',
+            'a thumb is placed on the QR code at the bottom of the card, covering it (fully or mostly); the rest of the card stays visible'],
     ];
 }
 
-/** Random challenge: initial flat view + one tilt + two other gestures. */
+/**
+ * Challenge: the card face (name, matricule, QR), then the thumb on the QR.
+ * Kept short on purpose (members found the longer random sequence hard);
+ * each step is captured when the member presses the button.
+ */
 function card_login_new_challenge(): array
+{
+    return [
+        ['id' => 'flat', 'instruction' => 'Montrez la face de la carte avec votre nom et le QR code, en entier dans le cadre'],
+        ['id' => 'thumb_qr', 'instruction' => 'Posez le pouce sur le QR code'],
+    ];
+}
+
+/** Former random challenge (flat view + one tilt + two other gestures), unused. */
+function card_login_random_challenge(): array
 {
     $pool = card_login_gesture_pool();
     $tilts = array_keys(array_filter($pool, fn($g) => $g[0] === 'tilt'));
@@ -358,7 +373,7 @@ function card_login_ai_prompt(array $frameSteps): string
     $framesList = implode("\n", $lines);
 
     return <<<PROMPT
-You are the security checker of a login system. A member of the "Association des Architectes de Jerba" (AAJ) proves they physically hold their membership card by filming it with their phone camera while following random instructions. You receive the captured frames in order.
+You are the security checker of a login system. A member of the "Association des Architectes de Jerba" (AAJ) proves they physically hold their membership card by filming it with their phone camera while following instructions. You receive the captured frames in order.
 
 The genuine AAJ membership card is a portrait-oriented plastic (PVC) card, dark navy blue, with text printed in a light metallic/silvery ink that reflects light:
 - top: the member's FULL NAME in capital letters;

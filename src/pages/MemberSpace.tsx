@@ -4740,6 +4740,15 @@ export const MemberSpacePage = () => {
                                                 {member.email}
                                               </p>
                                               {member.trialStartedAt &&
+                                                // Mêmes exemptions que le serveur (api/lib/auth.php
+                                                // → trial_applies) : l'essai ne s'applique pas aux
+                                                // admins, représentants et rôles « tous accès ».
+                                                !['admin', 'super-admin', 'representative'].includes(
+                                                  member.role
+                                                ) &&
+                                                !rolesList.some(
+                                                  (r) => r.id === member.role && r.isAllAccess
+                                                ) &&
                                                 !Object.values(member.cotisations ?? {}).some(
                                                   (c: any) => !!c?.paid
                                                 ) &&

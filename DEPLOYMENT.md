@@ -132,8 +132,11 @@ Parcours :
    (« Chrome sur Windows ») et **tape le code à 2 chiffres** vu sur
    l'ordinateur. Un code erroné annule la demande (protection contre
    l'envoi d'un QR piégé).
-3. Le téléphone filme la carte pendant que le membre fait 3 gestes tirés au
-   hasard (une inclinaison + deux gestes du doigt). 8 images sont envoyées.
+3. Le téléphone photographie la carte en 2 étapes, chacune déclenchée par
+   le membre (bouton « Capturer ») : la face avec le nom et le QR code, puis
+   le pouce posé sur le QR code. 3 images par étape, 6 au total. Si la
+   carte part en validation admin, le membre voit les points non validés et
+   peut « Refaire un essai » (3 essais par demande).
 4. Le serveur demande à **Gemini** si c'est une vraie carte AAJ tenue en main
    (pas un écran, pas une photocopie), lit le nom, le matricule et la validité,
    puis vérifie en base : matricule connu (`users.license_number`), compte
@@ -170,7 +173,7 @@ Onglet admin **Connexions carte** :
   carte en cours, pour refuser les anciennes cartes après réémission).
 
 Limite connue : une carte imprimée ne contient aucun secret. L'analyse vidéo
-avec gestes aléatoires rend la fraude difficile (il faut une reproduction
+avec geste demandé rend la fraude difficile (il faut une reproduction
 physique convaincante de la carte), mais ne la rend pas impossible.
 
 Images : supprimées immédiatement après une validation automatique ; gardées

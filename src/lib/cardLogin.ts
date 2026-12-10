@@ -146,13 +146,18 @@ export const cardLogin = {
     fd.append('pairCode', pairCode);
     fd.append('steps', JSON.stringify(frames.map((f) => f.step)));
     frames.forEach((f, i) => fd.append('frames[]', f.blob, `frame-${i}.jpg`));
-    return http<{ status: CardLoginStatus; message: string; reason: string | null; hints?: string[] }>(
+    return http<{ status: CardLoginStatus; message: string; reason: string | null; hints?: string[]; canRetry?: boolean }>(
       '/auth/card/verify',
       { method: 'POST', body: fd, headers: phoneHeaders(phoneSecret) }
     );
   },
+  retry: (id: string, phoneSecret: string) =>
+    http<{ steps: CardLoginStep[]; attemptsLeft: number }>(
+      '/auth/card/retry',
+      json({ id }, { 'X-Card-Phone': phoneSecret })
+    ),
   phoneStatus: (id: string, phoneSecret: string) =>
-    http<{ status: CardLoginStatus; message: string; reason: string | null; hints?: string[] }>(
+    http<{ status: CardLoginStatus; message: string; reason: string | null; hints?: string[]; canRetry?: boolean }>(
       `/auth/card/phone-status?id=${encodeURIComponent(id)}`,
       { headers: phoneHeaders(phoneSecret) }
     ),
