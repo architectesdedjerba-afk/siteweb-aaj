@@ -123,6 +123,12 @@ function build_specs(): array
             if ($u['uid'] === $r['uid']) {
                 if (isset($patch['role']) && $patch['role'] !== $r['role']) return false;
                 if (isset($patch['status']) && $patch['status'] !== $r['status']) return false;
+                // Un membre ne peut ni se marquer "cotisation payée", ni
+                // relancer / prolonger son essai 24h (le compteur est démarré
+                // par le serveur, cf. current_user()), ni changer son matricule.
+                foreach (['cotisations', 'trialStartedAt', 'trialFirstUsedAt', 'archivedAt', 'licenseNumber', 'memberTypeLetter', 'email'] as $locked) {
+                    if (array_key_exists($locked, $patch)) return false;
+                }
                 return true;
             }
             return false;
