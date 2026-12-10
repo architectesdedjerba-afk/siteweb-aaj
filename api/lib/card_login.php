@@ -585,11 +585,39 @@ function card_login_ai_analyze(array $framePaths, array $frameSteps): array
         ],
     ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
 
-    [$status, $raw] = card_login_gemini_post($cfg, $body);
+    [$status, $raw, $transport] = card_login_gemini_post($cfg, $body);
+
+    // Model retired by Google (it happens): switch to an available one and retry.
+    if ($status === 404) {
+        $models = card_login_gemini_list_models($cfg);
+        $next = $models[0] ?? '';
+        if ($next !== '' && $next !== $cfg['model']) {
+            error_log('[card-login] model ' . $cfg['model'] . ' not found, switching to ' . $next);
+            try {
+                $db = card_login_db_settings();
+                $db['gemini_model'] = $next;
+                card_login_save_db_settings($db, 'system');
+            } catch (Throwable $e) {
+                error_log('[card-login] cannot save model: ' . $e->getMessage());
+            }
+            $cfg['model'] = $next;
+            [$status, $raw, $transport] = card_login_gemini_post($cfg, $body);
+        }
+    }
 
     if ($raw === false || $status !== 200) {
         error_log('[card-login] gemini HTTP ' . $status . ': ' . substr((string)$raw, 0, 500));
-        return ['error' => $status === 429 ? 'gemini_quota' : 'gemini_unavailable'];
+        $err = json_decode((string)$raw, true);
+        $detail = is_array($err) ? trim((string)($err['error']['message'] ?? '')) : '';
+        if ($detail === '') {
+            $detail = $raw === false || $status === 0
+                ? card_login_explain_transport_error((string)$transport)
+                : 'HTTP ' . $status;
+        }
+        return [
+            'error'  => $status === 429 ? 'gemini_quota' : 'gemini_unavailable',
+            'detail' => 'modèle ' . $cfg['model'] . ' — ' . mb_substr($detail, 0, 400),
+        ];
     }
 
     $resp = json_decode((string)$raw, true);
@@ -615,7 +643,8 @@ function card_login_decide(array $ai, int $stepCount): array
     $out = ['decision' => 'review', 'uid' => null, 'reason' => '', 'matricule' => ''];
 
     if (isset($ai['error'])) {
-        $out['reason'] = 'Analyse automatique indisponible (' . $ai['error'] . ') : validation par un administrateur.';
+        $out['reason'] = 'Analyse automatique indisponible (' . $ai['error']
+            . (!empty($ai['detail']) ? ' : ' . $ai['detail'] : '') . ') : validation par un administrateur.';
         return $out;
     }
 
