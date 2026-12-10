@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { doc, updateDoc, db } from '../../lib/firebase';
 import { api } from '../../lib/api';
+import { isCotisationInGrace } from '../../lib/cotisation';
 import type { Role } from '../../types';
 
 export const NON_MEMBER_ROLES = ['super-admin', 'agent-administration'];
@@ -194,6 +195,12 @@ export function MembersAdminList({
     return left > 0 ? { state: 'in-trial', leftMs: left } : { state: 'expired' };
   };
 
+  // Délai de grâce (1er janvier – 31 mars) : à jour de l'année précédente,
+  // l'adhérent garde l'accès et n'est pas relancé pour l'année en cours.
+  const inGrace = (m: any) =>
+    year === String(currentYear) && isCotisationInGrace(m.cotisations);
+  const canRemind = (m: any) => m.status === 'active' && !isPaid(m, year) && !inGrace(m);
+
   // Adhérents (hors comptes techniques), vue actifs ou archivés.
   const members = useMemo(
     () =>
@@ -343,9 +350,11 @@ export function MembersAdminList({
   };
 
   const sendReminder = async (targets: any[]) => {
-    const todo = targets.filter((m) => !isPaid(m, year) && m.status === 'active');
+    const todo = targets.filter(canRemind);
     if (todo.length === 0) {
-      alert(`Aucun adhérent actif avec une cotisation ${year} non payée dans la sélection.`);
+      alert(
+        `Aucun adhérent à relancer dans la sélection (cotisation ${year} payée, compte inactif ou délai de grâce jusqu'au 31 mars).`
+      );
       return;
     }
     const who = todo.length === 1 ? todo[0].displayName : `${todo.length} adhérents`;
@@ -527,6 +536,14 @@ export function MembersAdminList({
         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 text-[9px] font-black uppercase tracking-widest border border-amber-100">
           <XCircle size={9} /> Non payée {year}
         </span>
+        {inGrace(m) && (
+          <span
+            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-blue-50 text-aaj-royal text-[9px] font-black uppercase tracking-widest border border-blue-100"
+            title={`À jour ${Number(year) - 1} : accès conservé et pas de relance jusqu'au 31 mars`}
+          >
+            <Clock size={9} /> Délai de grâce
+          </span>
+        )}
         {m.status !== 'archived' && (
           <button
             type="button"
@@ -562,7 +579,7 @@ export function MembersAdminList({
         </>
       ) : (
         <>
-          {!isPaid(m, year) && m.status === 'active' && (
+          {canRemind(m) && (
             <button
               onClick={() => sendReminder([m])}
               disabled={!!busy}
@@ -634,7 +651,7 @@ export function MembersAdminList({
   );
 
   const pct = stats.total ? Math.round((stats.paid / stats.total) * 100) : 0;
-  const unpaidVisible = filtered.filter((m) => !isPaid(m, year) && m.status === 'active');
+  const unpaidVisible = filtered.filter(canRemind);
 
   return (
     <div className="space-y-6">
