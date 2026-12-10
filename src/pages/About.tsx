@@ -5,20 +5,31 @@
 
 import { useEffect, useState } from "react";
 import { motion } from "motion/react";
-import { Users, Award, Landmark, Calendar } from "lucide-react";
+import { Users, Award, Landmark, Calendar, Phone } from "lucide-react";
 import bureauImg from "../img/bureau2527.jpg";
 import localImg from "../img/AAJ Local.jpg";
-import { DEFAULT_PAGE_ABOUT, loadPageAbout, type PageAboutContent } from "../lib/pageContent";
+import {
+  DEFAULT_PAGE_ABOUT,
+  DEFAULT_PAGE_COMITE,
+  loadPageAbout,
+  loadPageComite,
+  type PageAboutContent,
+  type PageComiteContent,
+} from "../lib/pageContent";
 
 const STAT_ICONS = [Users, Award, Landmark, Calendar];
 
 export const AboutPage = () => {
   const [content, setContent] = useState<PageAboutContent>(DEFAULT_PAGE_ABOUT);
+  const [comite, setComite] = useState<PageComiteContent>(DEFAULT_PAGE_COMITE);
 
   useEffect(() => {
     let cancelled = false;
     loadPageAbout().then((c) => {
       if (!cancelled) setContent(c);
+    });
+    loadPageComite().then((c) => {
+      if (!cancelled) setComite(c);
     });
     return () => {
       cancelled = true;
@@ -131,6 +142,42 @@ export const AboutPage = () => {
           />
         </motion.div>
       </section>
+
+      {/* Comité directeur — géré dans l'espace adhérents (onglet « Comité Directeur ») */}
+      {comite.members.some((m) => m.name.trim()) && (
+        <section className="py-24 border-t border-aaj-border" id="comite-directeur">
+          <div className="max-w-7xl mx-auto px-6">
+            <div className="mb-12">
+              <span className="text-[10px] uppercase tracking-[3px] text-aaj-royal font-black mb-4 block">{comite.eyebrow}</span>
+              <h2 className="text-3xl md:text-5xl font-black uppercase tracking-tighter leading-none">{comite.title}</h2>
+              {comite.mandate && (
+                <p className="mt-4 text-[11px] font-black uppercase tracking-[3px] text-aaj-gray">{comite.mandate}</p>
+              )}
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 border-l border-t border-aaj-border">
+              {comite.members
+                .filter((m) => m.name.trim())
+                .map((m, i) => (
+                  <div key={i} className="p-8 border-r border-b border-aaj-border">
+                    <span className="text-[10px] uppercase tracking-[3px] text-aaj-royal font-black block mb-3">{m.role}</span>
+                    <p className="text-lg font-black uppercase tracking-tight text-aaj-dark">{m.name}</p>
+                    {m.city && (
+                      <p className="text-[10px] uppercase tracking-widest text-aaj-gray font-bold mt-1">{m.city}</p>
+                    )}
+                    {m.phonePublic && m.phone && (
+                      <a
+                        href={`tel:${m.phone.replace(/[^0-9+]/g, "")}`}
+                        className="mt-3 inline-flex items-center gap-1.5 text-sm font-bold text-aaj-royal"
+                      >
+                        <Phone size={12} /> {m.phone}
+                      </a>
+                    )}
+                  </div>
+                ))}
+            </div>
+          </div>
+        </section>
+      )}
 
       {/* History Timeline Section */}
       <section className="py-24 border-t border-aaj-border bg-slate-50/50">

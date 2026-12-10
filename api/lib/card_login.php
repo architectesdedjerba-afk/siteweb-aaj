@@ -100,6 +100,7 @@ function card_login_config(): array
     return [
         'enabled'                     => (bool)($db['enabled'] ?? $c['enabled'] ?? true),
         'require_for_members'         => (bool)($db['require_for_members'] ?? $c['require_for_members'] ?? false),
+        'require_for_admins'          => (bool)($db['require_for_admins'] ?? $c['require_for_admins'] ?? false),
         'session_days'                => max(1, (int)($c['session_days'] ?? 7)),
         'scan_ttl_seconds'            => max(30, (int)($c['scan_ttl_seconds'] ?? 90)),
         'request_ttl_seconds'         => max(120, (int)($c['request_ttl_seconds'] ?? 900)),
@@ -110,19 +111,30 @@ function card_login_config(): array
         'gemini' => [
             'api_key'    => $apiKey,
             'key_source' => $keySource,
-            'model'      => (string)(($db['gemini_model'] ?? '') !== '' ? $db['gemini_model'] : ($g['model'] ?? 'gemini-2.5-flash')),
+            'model'      => (string)(($db['gemini_model'] ?? '') !== '' ? $db['gemini_model'] : ($g['model'] ?? CARD_LOGIN_DEFAULT_MODEL)),
             'base_url'   => rtrim((string)($g['base_url'] ?? 'https://generativelanguage.googleapis.com/v1beta'), '/'),
             'timeout'    => max(5, (int)($g['timeout'] ?? 40)),
         ],
     ];
 }
 
+/**
+ * Default model. Google retires models regularly (gemini-2.5-flash was closed
+ * to new accounts in 2026); the super-admin can change it in the settings,
+ * and « Tester la clé » lists the models available to the key.
+ */
+const CARD_LOGIN_DEFAULT_MODEL = 'gemini-3.5-flash-lite';
+
 /** True when this user must use the card (password login refused). */
 function card_login_required_for(array $user): bool
 {
     $cfg = card_login_config();
-    if (!$cfg['enabled'] || !$cfg['require_for_members']) return false;
-    return !is_admin($user);
+    if (!$cfg['enabled']) return false;
+    // The super-admin always keeps a password: emergency access, and the
+    // person who can switch the card login off if Gemini or the host fails.
+    if (is_super_admin($user)) return false;
+    if (is_admin($user)) return $cfg['require_for_admins'];
+    return $cfg['require_for_members'];
 }
 
 function card_login_hash(string $secret): string
@@ -359,7 +371,7 @@ Expected content of each frame:
 
 Decide whether these frames show a REAL physical card held live in front of the camera, versus a reproduction: a photo or video displayed on a screen (look for pixel grid, moiré, screen bezel, screen glare, uniform backlight, refresh banding, a phone/monitor frame), a printed photo or photocopy (flat paper texture, no card thickness, no plastic edge, ink that does not reflect, paper curling), or a manipulated/edited image. Strong evidence of a real card: rounded plastic corners and edge thickness when tilted, metallic text highlights that change between frames as the card moves, consistent hand/fingers interacting with the card, natural perspective change during tilts.
 
-Also check that each instruction was actually performed in the corresponding frames, and that all frames show the same card.
+Also check that each instruction was actually performed in the corresponding frames, and that all frames show the same card. "steps_followed" has exactly one boolean per frame, in frame order (true = that frame shows its expected content).
 
 Read the printed text exactly as printed (do not guess characters you cannot see; use an empty string if unreadable). The current year is {$year}.
 
@@ -465,6 +477,45 @@ function card_login_explain_transport_error(string $err): string
 }
 
 /**
+ * Models usable with this key for image analysis (Flash family first: fast,
+ * cheap, free tier). Empty list on any error.
+ * @return string[]
+ */
+function card_login_gemini_list_models(array $cfg): array
+{
+    $url = $cfg['base_url'] . '/models?pageSize=200';
+    $raw = false;
+    if (function_exists('curl_init')) {
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_HTTPHEADER     => ['x-goog-api-key: ' . $cfg['api_key']],
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_TIMEOUT        => 15,
+            CURLOPT_IPRESOLVE      => CURL_IPRESOLVE_V4,
+        ]);
+        $raw = curl_exec($ch);
+        curl_close($ch);
+    }
+    $data = is_string($raw) ? json_decode($raw, true) : null;
+    $names = [];
+    foreach (($data['models'] ?? []) as $m) {
+        $name = preg_replace('#^models/#', '', (string)($m['name'] ?? ''));
+        $methods = $m['supportedGenerationMethods'] ?? [];
+        if (!in_array('generateContent', $methods, true)) continue;
+        if (!str_starts_with($name, 'gemini')) continue;
+        if (preg_match('/tts|image|audio|live|embedding|thinking-exp|robotics|computer-use/i', $name)) continue;
+        $names[] = $name;
+    }
+    // Flash first, then the rest; newest versions first.
+    usort($names, function ($a, $b) {
+        $fa = str_contains($a, 'flash') ? 0 : 1;
+        $fb = str_contains($b, 'flash') ? 0 : 1;
+        return $fa <=> $fb ?: strnatcmp($b, $a);
+    });
+    return array_slice(array_values(array_unique($names)), 0, 12);
+}
+
+/**
  * Quick key check from the settings screen: tiny text-only request.
  * @return array{ok: bool, message: string}
  */
@@ -481,14 +532,25 @@ function card_login_gemini_test(): array
     if ($status === 0) {
         return ['ok' => false, 'message' => card_login_explain_transport_error($transportError)];
     }
-    $msg = json_decode((string)$raw, true)['error']['message'] ?? '';
+    $msg = (string)(json_decode((string)$raw, true)['error']['message'] ?? '');
     $hint = match (true) {
         $status === 400 || $status === 403 => 'clé refusée',
         $status === 404                 => 'modèle « ' . $cfg['model'] . ' » introuvable',
         $status === 429                 => 'quota atteint',
         default                         => 'erreur HTTP ' . $status,
     };
-    return ['ok' => false, 'message' => 'Échec : ' . $hint . ($msg !== '' ? ' (' . mb_substr((string)$msg, 0, 200) . ')' : '') . '.'];
+    $out = [
+        'ok' => false,
+        'message' => 'Échec : ' . $hint . ($msg !== '' ? ' (' . mb_substr($msg, 0, 600) . ')' : '') . '.',
+    ];
+    if ($status === 404) {
+        $models = card_login_gemini_list_models($cfg);
+        if ($models) {
+            $out['models'] = $models;
+            $out['message'] .= ' Choisissez un des modèles disponibles ci-dessous.';
+        }
+    }
+    return $out;
 }
 
 /**
@@ -523,11 +585,39 @@ function card_login_ai_analyze(array $framePaths, array $frameSteps): array
         ],
     ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
 
-    [$status, $raw] = card_login_gemini_post($cfg, $body);
+    [$status, $raw, $transport] = card_login_gemini_post($cfg, $body);
+
+    // Model retired by Google (it happens): switch to an available one and retry.
+    if ($status === 404) {
+        $models = card_login_gemini_list_models($cfg);
+        $next = $models[0] ?? '';
+        if ($next !== '' && $next !== $cfg['model']) {
+            error_log('[card-login] model ' . $cfg['model'] . ' not found, switching to ' . $next);
+            try {
+                $db = card_login_db_settings();
+                $db['gemini_model'] = $next;
+                card_login_save_db_settings($db, 'system');
+            } catch (Throwable $e) {
+                error_log('[card-login] cannot save model: ' . $e->getMessage());
+            }
+            $cfg['model'] = $next;
+            [$status, $raw, $transport] = card_login_gemini_post($cfg, $body);
+        }
+    }
 
     if ($raw === false || $status !== 200) {
         error_log('[card-login] gemini HTTP ' . $status . ': ' . substr((string)$raw, 0, 500));
-        return ['error' => $status === 429 ? 'gemini_quota' : 'gemini_unavailable'];
+        $err = json_decode((string)$raw, true);
+        $detail = is_array($err) ? trim((string)($err['error']['message'] ?? '')) : '';
+        if ($detail === '') {
+            $detail = $raw === false || $status === 0
+                ? card_login_explain_transport_error((string)$transport)
+                : 'HTTP ' . $status;
+        }
+        return [
+            'error'  => $status === 429 ? 'gemini_quota' : 'gemini_unavailable',
+            'detail' => 'modèle ' . $cfg['model'] . ' — ' . mb_substr($detail, 0, 400),
+        ];
     }
 
     $resp = json_decode((string)$raw, true);
@@ -553,7 +643,8 @@ function card_login_decide(array $ai, int $stepCount): array
     $out = ['decision' => 'review', 'uid' => null, 'reason' => '', 'matricule' => ''];
 
     if (isset($ai['error'])) {
-        $out['reason'] = 'Analyse automatique indisponible (' . $ai['error'] . ') : validation par un administrateur.';
+        $out['reason'] = 'Analyse automatique indisponible (' . $ai['error']
+            . (!empty($ai['detail']) ? ' : ' . $ai['detail'] : '') . ') : validation par un administrateur.';
         return $out;
     }
 
@@ -646,6 +737,82 @@ function card_login_decide(array $ai, int $stepCount): array
     }
     $out['reason'] = 'À vérifier : ' . implode(' ; ', $problems) . '. ' . $explanation;
     return $out;
+}
+
+/**
+ * Plain-language list, for the member, of the checks that did not pass —
+ * so they know what to do better next time. Built from the stored AI
+ * result; never contains anything the member could not see themselves.
+ * @return string[]
+ */
+function card_login_member_hints(array $row): array
+{
+    $ai = json_decode((string)($row['ai_result'] ?? ''), true);
+    if (!is_array($ai)) return [];
+    if (isset($ai['error'])) {
+        return ['L\'analyse automatique n\'a pas fonctionné (problème technique du site, pas de votre fait). Un administrateur va vérifier les images.'];
+    }
+    $hints = [];
+    $reason = (string)($row['decision_reason'] ?? '');
+    if (str_starts_with($reason, 'Plusieurs refus récents')) {
+        $hints[] = 'Plusieurs tentatives refusées ces dernières 24 h : une validation par un administrateur est obligatoire.';
+    }
+    if (empty($ai['card_detected'])) {
+        $hints[] = 'La carte n\'a pas été bien vue : placez-la en entier dans le cadre, à 15-20 cm du téléphone.';
+    } elseif (empty($ai['matches_aaj_template'])) {
+        $hints[] = 'Le modèle de carte AAJ n\'a pas été reconnu : montrez bien le recto (nom, matricule, validité, QR code).';
+    }
+    if (!empty($ai['screen_detected']) || !empty($ai['paper_copy_detected']) || empty($ai['physical_card'])) {
+        $hints[] = 'La carte n\'a pas été reconnue comme une carte plastique réelle : filmez la carte elle-même (pas une photo ou une copie), dans une pièce bien éclairée.';
+    }
+    if (empty($ai['same_card_all_frames'])) {
+        $hints[] = 'La carte doit rester visible du début à la fin de la capture.';
+    }
+
+    $matricule = card_login_normalize_matricule((string)($ai['matricule'] ?? ''));
+    if ($matricule === '' || !preg_match('/^AAJ\d{6}[A-Z]$/', $matricule)) {
+        $hints[] = 'Le matricule n\'a pas pu être lu : évitez les reflets et le flou, tenez la carte immobile.';
+    } elseif (empty($row['uid'])) {
+        $hints[] = 'Le matricule lu (' . $matricule . ') ne correspond à aucun compte : vérifiez qu\'il est bien lisible ; sinon contactez l\'administration.';
+    }
+    if (!card_login_parse_validity((string)($ai['validity'] ?? ''))) {
+        $hints[] = 'Les années de validité n\'ont pas pu être lues.';
+    }
+    if (str_contains($reason, 'nom lu')) {
+        $hints[] = 'Le nom lu sur la carte ne correspond pas exactement à votre compte.';
+    }
+
+    // Gestures: steps_followed has one entry per frame (or per step).
+    $challenge = json_decode((string)($row['challenge'] ?? ''), true) ?: [];
+    $followed = is_array($ai['steps_followed'] ?? null) ? array_values($ai['steps_followed']) : [];
+    $c = count($challenge);
+    $n = count($followed);
+    if ($c > 0) {
+        $missed = [];
+        if ($n === 0) {
+            $missed = array_keys($challenge);
+        } else {
+            foreach ($followed as $i => $ok) {
+                if ($ok === false) $missed[(int)floor($i * $c / $n)] = true;
+            }
+            $missed = array_keys($missed);
+            if ($n < $c) $missed = array_merge($missed, range($n, $c - 1));
+        }
+        sort($missed);
+        foreach (array_unique($missed) as $k) {
+            if (isset($challenge[$k]['instruction'])) {
+                $hints[] = 'Consigne non reconnue : « ' . $challenge[$k]['instruction'] . ' ». Faites le geste franchement et gardez-le jusqu\'au signal.';
+            }
+        }
+    }
+
+    $confidence = (float)($ai['confidence'] ?? 0);
+    if (!$hints && ($ai['verdict'] ?? '') !== 'genuine') {
+        $hints[] = 'Images jugées pas assez nettes pour conclure : meilleure lumière, sans contre-jour, carte immobile.';
+    } elseif (!$hints && $confidence < card_login_config()['auto_approve_min_confidence']) {
+        $hints[] = sprintf('L\'analyse n\'était pas assez sûre (%.0f %%) : meilleure lumière, sans contre-jour, carte immobile.', $confidence * 100);
+    }
+    return $hints;
 }
 
 /** Session for a card login: JWT + cookie valid `session_days`. */

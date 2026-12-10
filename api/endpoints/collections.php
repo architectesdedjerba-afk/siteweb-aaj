@@ -123,6 +123,12 @@ function build_specs(): array
             if ($u['uid'] === $r['uid']) {
                 if (isset($patch['role']) && $patch['role'] !== $r['role']) return false;
                 if (isset($patch['status']) && $patch['status'] !== $r['status']) return false;
+                // Un membre ne peut ni se marquer "cotisation payée", ni
+                // relancer / prolonger son essai 24h (le compteur est démarré
+                // par le serveur, cf. current_user()), ni changer son matricule.
+                foreach (['cotisations', 'trialStartedAt', 'trialFirstUsedAt', 'archivedAt', 'licenseNumber', 'memberTypeLetter', 'email'] as $locked) {
+                    if (array_key_exists($locked, $patch)) return false;
+                }
                 return true;
             }
             return false;
@@ -737,6 +743,17 @@ function build_specs(): array
         'orderBy' => ['id', 'ASC'],
         'toView' => function (array $r) {
             $value = is_string($r['value']) ? (json_decode($r['value'], true) ?: []) : (array)$r['value'];
+            // Comité directeur : pour un visiteur non connecté, on ne livre que
+            // les numéros des trésoriers (contacts de paiement) et ceux
+            // explicitement marqués « téléphone public ».
+            if (($r['id'] ?? '') === 'pageComite' && !current_user()
+                && isset($value['content']['members']) && is_array($value['content']['members'])) {
+                foreach ($value['content']['members'] as &$m) {
+                    if (!is_array($m)) continue;
+                    if (empty($m['treasurer']) && empty($m['phonePublic'])) $m['phone'] = '';
+                }
+                unset($m);
+            }
             return array_merge(
                 ['id' => $r['id'], 'updatedAt' => iso_datetime($r['updated_at'] ?? null)],
                 $value

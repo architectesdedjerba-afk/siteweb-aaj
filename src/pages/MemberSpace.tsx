@@ -162,6 +162,9 @@ const HomePageEditor = lazy(() =>
 const AboutPageEditor = lazy(() =>
   import('../components/admin/PageContentEditors').then((m) => ({ default: m.AboutPageEditor }))
 );
+const ComiteEditor = lazy(() =>
+  import('../components/admin/PageContentEditors').then((m) => ({ default: m.ComiteEditor }))
+);
 const PartnersPageEditor = lazy(() =>
   import('../components/admin/PageContentEditors').then((m) => ({ default: m.PartnersPageEditor }))
 );
@@ -169,6 +172,12 @@ import { api as apiClient } from '../lib/api';
 import { isMobileApp } from '../lib/appMode';
 import { useNotifications } from '../lib/NotificationContext';
 import { useToast } from '../lib/toast';
+import {
+  DEFAULT_PAGE_COMITE,
+  loadPageComite,
+  type PageComiteContent,
+} from '../lib/pageContent';
+import { PartnerApplicationsPanel } from '../components/PartnerApplicationsPanel';
 
 /**
  * Petit fallback affiché pendant le chargement async d'un onglet/composant
@@ -233,6 +242,57 @@ const formatReplyTimestamp = (raw: any): string => {
       hour: '2-digit',
       minute: '2-digit',
     })
+  );
+};
+
+// Les champs `…At` arrivent soit en chaîne ISO, soit en objet Timestamp
+// (cf. src/lib/firebase.ts) : `new Date(timestamp)` donnerait NaN.
+const dateFieldToMs = (v: any): number => {
+  if (!v) return NaN;
+  if (typeof v === 'number') return v;
+  if (typeof v.toMillis === 'function') return v.toMillis();
+  if (v instanceof Date) return v.getTime();
+  return new Date(v).getTime();
+};
+
+// Contacts de paiement (trésoriers + RIB) — lus depuis la section
+// « Comité directeur » (config/pageComite), mise à jour après chaque élection.
+const PaymentContacts = ({ comite }: { comite: PageComiteContent }) => {
+  const treasurers = comite.members.filter((m) => m.treasurer && (m.name || m.phone));
+  return (
+    <>
+      {treasurers.length > 0 && (
+        <div>
+          <p className="text-[10px] font-black uppercase tracking-[2px] text-aaj-royal mb-2">
+            {treasurers.length > 1 ? 'Trésoriers AAJ' : 'Trésorier AAJ'}
+          </p>
+          <ul className="space-y-1.5 text-sm">
+            {treasurers.map((t, i) => (
+              <li key={i} className="flex items-center gap-2 flex-wrap">
+                <span className="font-bold">{t.name}</span>
+                {t.city && <span className="text-aaj-gray">({t.city})</span>}
+                {t.phone && (
+                  <a
+                    href={`tel:${t.phone.replace(/[^0-9+]/g, '')}`}
+                    className="ml-auto inline-flex items-center gap-1 text-aaj-royal font-bold"
+                  >
+                    <Phone size={12} /> {t.phone}
+                  </a>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {comite.rib && (
+        <div className="border border-aaj-border rounded p-4 bg-slate-50/50">
+          <p className="text-[10px] font-black uppercase tracking-[2px] text-aaj-royal mb-2">
+            Virement bancaire{comite.bankName ? ` — ${comite.bankName}` : ''}
+          </p>
+          <p className="font-mono text-sm tracking-wide">RIB : {comite.rib}</p>
+        </div>
+      )}
+    </>
   );
 };
 
@@ -408,47 +468,59 @@ export const MemberSpacePage = () => {
     if (isAdmin || isRepresentative) return 'none' as const;
     const startedAtRaw = userProfile.trialStartedAt;
     if (!startedAtRaw) return 'none' as const;
-    const yearLabel = String(new Date().getFullYear());
-    const currentYearPaid = !!userProfile.cotisations?.[yearLabel]?.paid;
-    if (currentYearPaid) return 'none' as const;
+    // Dès qu'une cotisation a été réglée (quelle que soit l'année), l'essai
+    // est terminé : sinon, au 1er janvier, un ancien membre "essai" qui a
+    // payé l'année précédente serait bloqué alors que les autres non.
+    const anyPaid = Object.values(userProfile.cotisations ?? {}).some(
+      (c: any) => !!c?.paid
+    );
+    if (anyPaid) return 'none' as const;
     const firstUsedRaw = userProfile.trialFirstUsedAt;
     if (!firstUsedRaw) return 'pre-use' as const;
-    const firstUsedMs = new Date(firstUsedRaw).getTime();
+    const firstUsedMs = dateFieldToMs(firstUsedRaw);
     if (!Number.isFinite(firstUsedMs)) return 'pre-use' as const;
     const expiresMs = firstUsedMs + 24 * 60 * 60 * 1000;
     return Date.now() < expiresMs ? ('in-trial' as const) : ('expired' as const);
   })();
-  const trialExpiresAtMs =
-    userProfile?.trialFirstUsedAt
-      ? new Date(userProfile.trialFirstUsedAt).getTime() + 24 * 60 * 60 * 1000
-      : null;
+  // Accès réservé aux adhérents à jour : un membre dont la cotisation de
+  // l'année en cours n'est pas payée est bloqué (même écran que la fin
+  // d'essai). Exemptés : admins / représentants / super-admin, comptes
+  // d'administration externes (INP) et membres en période d'essai de 24h.
+  const cotisationBlocked = (() => {
+    if (!userProfile || mustChangePassword) return false;
+    if (isAdmin || isRepresentative) return false;
+    if (userProfile.role === 'agent-administration') return false;
+    if (trialState === 'pre-use' || trialState === 'in-trial' || trialState === 'expired') return false;
+    const yearLabel = String(new Date().getFullYear());
+    return !userProfile.cotisations?.[yearLabel]?.paid;
+  })();
+  const trialFirstUsedMs = dateFieldToMs(userProfile?.trialFirstUsedAt);
+  const trialExpiresAtMs = Number.isFinite(trialFirstUsedMs)
+    ? trialFirstUsedMs + 24 * 60 * 60 * 1000
+    : null;
 
-  // Stamp trial_first_used_at the first time the dashboard renders for a
-  // user whose admin granted them the 24h trial. Done after the forced
-  // password change so the first-login modal doesn't burn part of the 24h.
-  useEffect(() => {
-    if (trialState !== 'pre-use') return;
-    const uid = userProfile?.uid;
-    if (!uid) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        await updateDoc(doc(db, 'users', uid), {
-          trialFirstUsedAt: new Date().toISOString(),
-        });
-      } catch (err) {
-        if (!cancelled) console.error('Could not stamp trial first-use:', err);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [trialState, userProfile?.uid]);
+  // Le compteur de 24h (trial_first_used_at) est démarré côté serveur à la
+  // première requête authentifiée après le changement du mot de passe
+  // temporaire ; le serveur refuse ensuite toute requête une fois l'essai
+  // expiré (voir api/lib/auth.php).
 
   // Welcome / cotisation reminder banner — visible while a trial is active
   // (pre-use, in-trial). The user can dismiss it for the current session;
   // it reappears on every fresh login until the cotisation is paid.
   const [welcomeBannerDismissed, setWelcomeBannerDismissed] = useState(false);
+
+  // Comité directeur (trésoriers, RIB) — chargé une fois ; valeurs par défaut
+  // en attendant ou si la lecture échoue.
+  const [comite, setComite] = useState<PageComiteContent>(DEFAULT_PAGE_COMITE);
+  useEffect(() => {
+    let cancelled = false;
+    loadPageComite().then((c) => {
+      if (!cancelled) setComite(c);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const showWelcomeBanner =
     (trialState === 'pre-use' || trialState === 'in-trial') && !welcomeBannerDismissed;
 
@@ -1747,6 +1819,17 @@ export const MemberSpacePage = () => {
 
   const currentYearLabel = String(new Date().getFullYear());
 
+  // Annuaire : uniquement les adhérents actifs à jour de leur cotisation de
+  // l'année en cours. Les comptes techniques (super-admin, agents
+  // d'administration externes type INP) ne sont pas des adhérents.
+  const NON_MEMBER_ROLES = ['super-admin', 'agent-administration'];
+  const annuaireMembers = allUsers.filter(
+    (m) =>
+      m.status === 'active' &&
+      !NON_MEMBER_ROLES.includes(m.role) &&
+      !!m.cotisations?.[currentYearLabel]?.paid
+  );
+
   const openMemberEditor = (member: any) => {
     setEditingMember({
       ...member,
@@ -1781,6 +1864,21 @@ export const MemberSpacePage = () => {
     });
   };
 
+  // Dons (donations) are stored alongside the cotisation of the same year,
+  // in `cotisations[year].don` (TND). A don never marks the year as paid.
+  const updateDonAmount = (year: string, amount: string) => {
+    setEditingMember((prev: any) => {
+      if (!prev) return prev;
+      const current = prev.cotisations || {};
+      const entry = current[year] || { paid: false };
+      const n = amount === '' ? undefined : Number(amount);
+      return {
+        ...prev,
+        cotisations: { ...current, [year]: { ...entry, don: n } },
+      };
+    });
+  };
+
   const toggleYearSelection = (year: string) => {
     setEditSelectedYears((prev) =>
       prev.includes(year) ? prev.filter((y) => y !== year) : [...prev, year]
@@ -1796,6 +1894,7 @@ export const MemberSpacePage = () => {
       const nowIso = new Date().toISOString();
       editSelectedYears.forEach((year) => {
         current[year] = {
+          ...(current[year] || {}),
           paid: true,
           paidAt: nowIso,
           ...(amountNum !== undefined ? { amount: amountNum } : {}),
@@ -2801,6 +2900,7 @@ export const MemberSpacePage = () => {
             },
             { id: 'admin-news', icon: <FileText size={18} />, label: 'Actions & Infos', perm: 'news_manage' },
             { id: 'admin-page-home', icon: <LayoutDashboard size={18} />, label: "Page d'Accueil", perm: 'config_manage' },
+            { id: 'admin-comite', icon: <Users size={18} />, label: 'Comité Directeur', perm: 'config_manage' },
             { id: 'admin-page-about', icon: <BookOpen size={18} />, label: 'Page À Propos', perm: 'config_manage' },
             { id: 'admin-page-partners', icon: <Shield size={18} />, label: 'Page Partenaires', perm: 'config_manage' },
             {
@@ -2978,7 +3078,7 @@ export const MemberSpacePage = () => {
                     <h3 className="text-xl font-black uppercase tracking-tight text-aaj-dark mt-1">
                       Bienvenue sur la plateforme AAJ
                     </h3>
-                    {trialExpiresAtMs && trialState === 'in-trial' && (() => {
+                    {trialExpiresAtMs !== null && trialState === 'in-trial' && (() => {
                       const remainingMs = trialExpiresAtMs - Date.now();
                       const hours = Math.max(0, Math.floor(remainingMs / 3_600_000));
                       const minutes = Math.max(
@@ -2999,35 +3099,7 @@ export const MemberSpacePage = () => {
                   Pour continuer après cette période, merci de régler votre cotisation
                   annuelle :
                 </p>
-                <div>
-                  <p className="text-[10px] font-black uppercase tracking-[2px] text-aaj-royal mb-2">
-                    Trésoriers AAJ
-                  </p>
-                  <ul className="space-y-1.5 text-sm">
-                    <li className="flex items-center gap-2">
-                      <span className="font-bold">M. Salah Najaa</span>
-                      <span className="text-aaj-gray">(Houmt Souk)</span>
-                      <span className="ml-auto inline-flex items-center gap-1 text-aaj-royal font-bold">
-                        <Phone size={12} /> 52 655 382
-                      </span>
-                    </li>
-                    <li className="flex items-center gap-2">
-                      <span className="font-bold">Mme Oumayma Engadi</span>
-                      <span className="text-aaj-gray">(Midoun)</span>
-                      <span className="ml-auto inline-flex items-center gap-1 text-aaj-royal font-bold">
-                        <Phone size={12} /> 94 053 286
-                      </span>
-                    </li>
-                  </ul>
-                </div>
-                <div className="border border-aaj-border rounded p-4 bg-slate-50/50">
-                  <p className="text-[10px] font-black uppercase tracking-[2px] text-aaj-royal mb-2">
-                    Virement bancaire — BNA
-                  </p>
-                  <p className="font-mono text-sm tracking-wide">
-                    RIB : 03 902 013 0101 106688 12
-                  </p>
-                </div>
+                <PaymentContacts comite={comite} />
                 <button
                   type="button"
                   onClick={() => setWelcomeBannerDismissed(true)}
@@ -3039,7 +3111,7 @@ export const MemberSpacePage = () => {
             </motion.div>
           </div>
         )}
-        {trialState === 'expired' && (
+        {(trialState === 'expired' || cotisationBlocked) && (
           <div className="fixed inset-0 z-[180] flex items-center justify-center p-4">
             <div className="absolute inset-0 bg-aaj-dark/95 backdrop-blur-sm" />
             <motion.div
@@ -3054,48 +3126,32 @@ export const MemberSpacePage = () => {
                   </div>
                   <div>
                     <span className="text-[10px] uppercase tracking-[3px] text-red-600 font-black block">
-                      Période d&apos;essai expirée
+                      {cotisationBlocked
+                        ? `Cotisation ${new Date().getFullYear()} non réglée`
+                        : <>Période d&apos;essai expirée</>}
                     </span>
                     <h3 className="text-xl font-black uppercase tracking-tight text-aaj-dark mt-1">
                       Cotisation requise pour continuer
                     </h3>
                     <p className="text-[11px] text-aaj-gray font-bold uppercase tracking-widest mt-2 leading-relaxed">
-                      Vos 24h d&apos;accès d&apos;essai sont écoulées. Réglez votre
-                      cotisation annuelle pour réactiver votre compte.
+                      {cotisationBlocked ? (
+                        <>
+                          L&apos;espace adhérents est réservé aux membres à jour de leur
+                          cotisation. Réglez votre cotisation {new Date().getFullYear()} pour
+                          réactiver votre accès.
+                        </>
+                      ) : (
+                        <>
+                          Vos 24h d&apos;accès d&apos;essai sont écoulées. Réglez votre
+                          cotisation annuelle pour réactiver votre compte.
+                        </>
+                      )}
                     </p>
                   </div>
                 </div>
               </div>
               <div className="p-8 space-y-5 text-sm text-aaj-dark">
-                <div>
-                  <p className="text-[10px] font-black uppercase tracking-[2px] text-aaj-royal mb-2">
-                    Trésoriers AAJ
-                  </p>
-                  <ul className="space-y-1.5 text-sm">
-                    <li className="flex items-center gap-2">
-                      <span className="font-bold">M. Salah Najaa</span>
-                      <span className="text-aaj-gray">(Houmt Souk)</span>
-                      <span className="ml-auto inline-flex items-center gap-1 text-aaj-royal font-bold">
-                        <Phone size={12} /> 52 655 382
-                      </span>
-                    </li>
-                    <li className="flex items-center gap-2">
-                      <span className="font-bold">Mme Oumayma Engadi</span>
-                      <span className="text-aaj-gray">(Midoun)</span>
-                      <span className="ml-auto inline-flex items-center gap-1 text-aaj-royal font-bold">
-                        <Phone size={12} /> 94 053 286
-                      </span>
-                    </li>
-                  </ul>
-                </div>
-                <div className="border border-aaj-border rounded p-4 bg-slate-50/50">
-                  <p className="text-[10px] font-black uppercase tracking-[2px] text-aaj-royal mb-2">
-                    Virement bancaire — BNA
-                  </p>
-                  <p className="font-mono text-sm tracking-wide">
-                    RIB : 03 902 013 0101 106688 12
-                  </p>
-                </div>
+                <PaymentContacts comite={comite} />
                 <button
                   type="button"
                   onClick={handleLogout}
@@ -3388,15 +3444,14 @@ export const MemberSpacePage = () => {
                           </button>
                         </div>
                         <div className="text-[10px] font-black uppercase tracking-widest text-aaj-gray">
-                          {allUsers.filter((m) => m.status !== 'archived').length} Architectes
+                          {annuaireMembers.length} Architectes
                         </div>
                       </div>
                     </div>
 
                     {annuaireViewMode === 'grid' ? (
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                        {allUsers
-                          .filter((m) => m.status !== 'suspended' && m.status !== 'archived')
+                        {annuaireMembers
                           .map((member) => (
                             <div
                               key={member.uid}
@@ -3458,8 +3513,7 @@ export const MemberSpacePage = () => {
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-aaj-border">
-                            {allUsers
-                              .filter((m) => m.status !== 'suspended' && m.status !== 'archived')
+                            {annuaireMembers
                               .map((member) => (
                                 <tr
                                   key={member.uid}
@@ -4259,6 +4313,65 @@ export const MemberSpacePage = () => {
                             {userProfile?.address || '-'}
                           </p>
                         </div>
+
+                        {(() => {
+                          const entries = Object.entries(userProfile?.cotisations || {})
+                            .filter(([, e]: [string, any]) => e?.paid || Number(e?.don) > 0)
+                            .sort(([a], [b]) => b.localeCompare(a));
+                          const totalDons = entries.reduce(
+                            (sum, [, e]: [string, any]) => sum + (Number(e?.don) || 0),
+                            0
+                          );
+                          return (
+                            <div>
+                              <label className="text-[10px] uppercase font-black tracking-widest text-aaj-gray ml-1">
+                                Cotisations &amp; dons
+                              </label>
+                              {entries.length === 0 ? (
+                                <p className="mt-2 text-sm font-bold border-b border-slate-100 pb-2">-</p>
+                              ) : (
+                                <table className="mt-2 w-full text-left text-xs">
+                                  <thead>
+                                    <tr className="text-[9px] font-black uppercase tracking-widest text-aaj-gray">
+                                      <th className="py-1">Année</th>
+                                      <th className="py-1">Cotisation</th>
+                                      <th className="py-1 text-right">Don (TND)</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-slate-100">
+                                    {entries.map(([year, e]: [string, any]) => (
+                                      <tr key={year}>
+                                        <td className="py-2 font-black">{year}</td>
+                                        <td className="py-2 font-bold">
+                                          {e?.paid ? (
+                                            <span className="text-green-700">
+                                              Payée{e?.amount ? ` (${e.amount} TND)` : ''}
+                                            </span>
+                                          ) : (
+                                            <span className="text-amber-700">Non payée</span>
+                                          )}
+                                        </td>
+                                        <td className="py-2 font-bold text-right">
+                                          {Number(e?.don) > 0 ? e.don : '-'}
+                                        </td>
+                                      </tr>
+                                    ))}
+                                  </tbody>
+                                  {totalDons > 0 && (
+                                    <tfoot>
+                                      <tr>
+                                        <td colSpan={2} className="pt-2 text-[10px] font-black uppercase tracking-widest text-aaj-gray">
+                                          Total des dons
+                                        </td>
+                                        <td className="pt-2 font-black text-right">{totalDons} TND</td>
+                                      </tr>
+                                    </tfoot>
+                                  )}
+                                </table>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </div>
                     </div>
                   </motion.div>
@@ -4522,7 +4635,14 @@ export const MemberSpacePage = () => {
 
                     {(() => {
                       const searchQuery = adminMembersSearch.trim().toLowerCase();
+                      // Comptes techniques (super-admin, agents d'administration
+                      // type INP) : pas des adhérents, donc pas de cotisation —
+                      // ils sont listés à part, sous le tableau.
+                      const technicalAccounts = allUsers.filter(
+                        (m) => NON_MEMBER_ROLES.includes(m.role) && m.status !== 'archived'
+                      );
                       const filteredMembers = allUsers.filter((m) => {
+                        if (NON_MEMBER_ROLES.includes(m.role)) return false;
                         // Archivés vs actifs (toggle existant)
                         if (showArchivedMembers) {
                           if (m.status !== 'archived') return false;
@@ -4602,10 +4722,12 @@ export const MemberSpacePage = () => {
                         return adminMembersSort.dir === 'asc' ? cmp : -cmp;
                       });
 
-                      const totalForView = allUsers.filter((m) =>
-                        showArchivedMembers
-                          ? m.status === 'archived'
-                          : m.status !== 'archived'
+                      const totalForView = allUsers.filter(
+                        (m) =>
+                          !NON_MEMBER_ROLES.includes(m.role) &&
+                          (showArchivedMembers
+                            ? m.status === 'archived'
+                            : m.status !== 'archived')
                       ).length;
 
                       return (
@@ -4712,6 +4834,33 @@ export const MemberSpacePage = () => {
                                               <p className="text-[10px] text-aaj-gray font-bold uppercase tracking-widest">
                                                 {member.email}
                                               </p>
+                                              {member.trialStartedAt &&
+                                                !Object.values(member.cotisations ?? {}).some(
+                                                  (c: any) => !!c?.paid
+                                                ) &&
+                                                (() => {
+                                                  const firstUsed = dateFieldToMs(member.trialFirstUsedAt);
+                                                  let label = 'Essai 24h · pas encore connecté';
+                                                  let cls = 'bg-blue-50 text-aaj-royal border-blue-100';
+                                                  if (Number.isFinite(firstUsed)) {
+                                                    const left = firstUsed + 86_400_000 - Date.now();
+                                                    if (left > 0) {
+                                                      const h = Math.floor(left / 3_600_000);
+                                                      const m = Math.floor((left % 3_600_000) / 60_000);
+                                                      label = `Essai 24h · reste ${h}h${String(m).padStart(2, '0')}`;
+                                                    } else {
+                                                      label = 'Essai 24h expiré';
+                                                      cls = 'bg-red-50 text-red-600 border-red-100';
+                                                    }
+                                                  }
+                                                  return (
+                                                    <span
+                                                      className={`mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[9px] font-black uppercase tracking-widest ${cls}`}
+                                                    >
+                                                      <Clock size={10} /> {label}
+                                                    </span>
+                                                  );
+                                                })()}
                                             </div>
                                           </div>
                                         </td>
@@ -4799,6 +4948,40 @@ export const MemberSpacePage = () => {
                               </tbody>
                             </table>
                           </div>
+                          {!showArchivedMembers && technicalAccounts.length > 0 && (
+                            <div className="border border-aaj-border rounded p-4 bg-slate-50/50 space-y-3">
+                              <p className="text-[10px] font-black uppercase tracking-widest text-aaj-gray">
+                                Comptes techniques — non adhérents, sans cotisation (
+                                {technicalAccounts.length})
+                              </p>
+                              <ul className="divide-y divide-aaj-border">
+                                {technicalAccounts.map((acc) => (
+                                  <li
+                                    key={acc.uid}
+                                    className="flex items-center justify-between gap-3 py-2"
+                                  >
+                                    <div className="min-w-0">
+                                      <p className="text-sm font-black uppercase tracking-tight truncate">
+                                        {acc.displayName}
+                                      </p>
+                                      <p className="text-[10px] text-aaj-gray font-bold uppercase tracking-widest truncate">
+                                        {acc.email} ·{' '}
+                                        {acc.role === 'super-admin'
+                                          ? 'Super admin'
+                                          : "Agent d'administration"}
+                                      </p>
+                                    </div>
+                                    <button
+                                      onClick={() => openMemberEditor(acc)}
+                                      className="text-[10px] font-black text-aaj-royal uppercase tracking-widest hover:underline px-3 flex-shrink-0"
+                                    >
+                                      Éditer
+                                    </button>
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          )}
                         </>
                       );
                     })()}
@@ -5667,6 +5850,9 @@ export const MemberSpacePage = () => {
                         <Plus size={14} /> Nouveau Partenaire
                       </button>
                     </div>
+
+                    {/* Demandes reçues via le formulaire « Devenir partenaire » */}
+                    <PartnerApplicationsPanel focusId={notifOpenId} />
 
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                       {partnersList.map((partner) => (
@@ -6899,6 +7085,11 @@ export const MemberSpacePage = () => {
                     <HomePageEditor />
                   </Suspense>
                 )}
+                {activeTab === 'admin-comite' && can('config_manage') && (
+                  <Suspense fallback={<TabLoader />}>
+                    <ComiteEditor />
+                  </Suspense>
+                )}
                 {activeTab === 'admin-page-about' && can('config_manage') && (
                   <Suspense fallback={<TabLoader />}>
                     <AboutPageEditor />
@@ -7492,6 +7683,9 @@ export const MemberSpacePage = () => {
                               Montant (TND)
                             </th>
                             <th className="p-3 text-[9px] font-black uppercase tracking-widest text-aaj-gray">
+                              Don (TND)
+                            </th>
+                            <th className="p-3 text-[9px] font-black uppercase tracking-widest text-aaj-gray">
                               Date de paiement
                             </th>
                             <th className="p-3 text-[9px] font-black uppercase tracking-widest text-aaj-gray text-right">
@@ -7545,6 +7739,17 @@ export const MemberSpacePage = () => {
                                     step="1"
                                     value={entry?.amount ?? ''}
                                     onChange={(e) => updateCotisationAmount(year, e.target.value)}
+                                    placeholder="—"
+                                    className="w-24 bg-slate-50/50 border border-aaj-border rounded px-2 py-1 text-xs font-bold"
+                                  />
+                                </td>
+                                <td className="p-3">
+                                  <input
+                                    type="number"
+                                    min="0"
+                                    step="1"
+                                    value={entry?.don ?? ''}
+                                    onChange={(e) => updateDonAmount(year, e.target.value)}
                                     placeholder="—"
                                     className="w-24 bg-slate-50/50 border border-aaj-border rounded px-2 py-1 text-xs font-bold"
                                   />
