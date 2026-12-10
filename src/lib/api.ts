@@ -165,6 +165,13 @@ export const api = {
       },
     ),
 
+  // ---- partner_ads sub-actions ----
+  /** Compteur de clics d'une publicité partenaire (statistique partenaire). */
+  trackAdClick: (id: string) =>
+    http<{ ok: true }>(`/collections/partner_ads/${encodeURIComponent(id)}/click`, {
+      method: 'POST',
+    }),
+
   // ---- files ----
   uploadFile: async (file: File, folder: string, access?: 'public' | 'members' | 'private') => {
     const fd = new FormData();

@@ -20,7 +20,7 @@ declare(strict_types=1);
  */
 
 const COTISATION_REMINDER_BATCH = 10;
-const COTISATION_REMINDER_NON_MEMBER_ROLES = ['super-admin', 'agent-administration'];
+const COTISATION_REMINDER_NON_MEMBER_ROLES = ['super-admin', 'agent-administration', 'partner'];
 
 /** Année à rappeler si l'on est dans la fenêtre du 24 au 31 décembre, sinon null. */
 function cotisation_reminder_target_year(?DateTimeImmutable $now = null): ?int

@@ -746,6 +746,216 @@ function migration_017_card_login_attempts(): void
     db()->exec('ALTER TABLE card_login_requests ADD COLUMN attempts TINYINT UNSIGNED NOT NULL DEFAULT 0');
 }
 
+/**
+ * Migration 018 — Espace publicitaire partenaires.
+ *
+ * Table `partner_ads` (visuels cliquables déposés par les partenaires) +
+ * colonne `partners.account_uid` qui relie une fiche partenaire au compte
+ * (rôle « partner ») autorisé à publier pour elle. Idempotent.
+ */
+function migration_018_partner_ads(): void
+{
+    $pdo = db();
+    if (!table_exists('partner_ads')) {
+        $pdo->exec(<<<'SQL'
+CREATE TABLE IF NOT EXISTS partner_ads (
+  id             VARCHAR(64)  NOT NULL,
+  partner_id     VARCHAR(64)  NULL,
+  partner_name   VARCHAR(200) NULL,
+  partner_logo   TEXT         NULL,
+  partner_tier   VARCHAR(32)  NULL,
+  owner_uid      VARCHAR(64)  NULL,
+  kind           VARCHAR(16)  NOT NULL DEFAULT 'offer',
+  title          VARCHAR(120) NOT NULL,
+  description    VARCHAR(300) NULL,
+  image_url      TEXT         NOT NULL,
+  image_file_id  VARCHAR(64)  NULL,
+  link_url       VARCHAR(500) NULL,
+  cta_label      VARCHAR(40)  NULL,
+  promo_code     VARCHAR(40)  NULL,
+  starts_at      VARCHAR(10)  NULL,
+  ends_at        VARCHAR(10)  NULL,
+  status         VARCHAR(16)  NOT NULL DEFAULT 'pending',
+  review_note    VARCHAR(500) NULL,
+  reviewed_by    VARCHAR(64)  NULL,
+  reviewed_at    DATETIME     NULL,
+  clicks         INT          NOT NULL DEFAULT 0,
+  updated_at     DATETIME     NULL,
+  created_at     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_partner_ads_status (status),
+  KEY idx_partner_ads_owner (owner_uid),
+  KEY idx_partner_ads_partner (partner_id),
+  KEY idx_partner_ads_created_at (created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+SQL);
+    }
+    if (table_exists('partners') && !column_exists('partners', 'account_uid')) {
+        $pdo->exec("ALTER TABLE `partners` ADD COLUMN `account_uid` VARCHAR(64) NULL AFTER `website`");
+    }
+}
+
+/**
+ * Migration 019 — backfill `ads_manage` sur le rôle admin existant (le rôle
+ * « partner » est créé par seed_default_roles_if_missing). On n'ajoute que
+ * les clés absentes pour préserver les réglages du super-admin.
+ */
+function migration_019_ads_default_perms(): void
+{
+    $pdo = db();
+    $matrix = [
+        'admin' => ['ads_manage' => true],
+    ];
+    $stmt   = $pdo->prepare('SELECT id, permissions FROM roles WHERE id = ? LIMIT 1');
+    $update = $pdo->prepare('UPDATE roles SET permissions = :perms WHERE id = :id');
+    foreach ($matrix as $roleId => $defaults) {
+        $stmt->execute([$roleId]);
+        $row = $stmt->fetch();
+        if (!$row) continue;
+        $perms = is_string($row['permissions'])
+            ? (json_decode((string)$row['permissions'], true) ?: [])
+            : (array)$row['permissions'];
+        $changed = false;
+        foreach ($defaults as $k => $v) {
+            if (!array_key_exists($k, $perms)) {
+                $perms[$k] = $v;
+                $changed = true;
+            }
+        }
+        if ($changed) {
+            $update->execute([
+                ':perms' => json_encode($perms, JSON_UNESCAPED_UNICODE),
+                ':id'    => $roleId,
+            ]);
+        }
+    }
+}
+
+/**
+ * Migration 020 — Appels à candidatures : tables `calls` et
+ * `call_applications`. Voir api/migrations/020_calls.sql.
+ */
+function migration_020_calls_tables(): void
+{
+    $pdo = db();
+    if (!table_exists('calls')) {
+        $pdo->exec(<<<SQL
+CREATE TABLE IF NOT EXISTS calls (
+  id                 VARCHAR(64)  NOT NULL,
+  title              VARCHAR(300) NOT NULL,
+  category           VARCHAR(50)  NULL,
+  organizer          VARCHAR(200) NULL,
+  location           VARCHAR(200) NULL,
+  description        TEXT         NOT NULL,
+  eligibility        TEXT         NULL,
+  required_documents TEXT         NULL,
+  deadline           DATE         NULL,
+  external_link      VARCHAR(500) NULL,
+  attachment_file_id   VARCHAR(64)  NULL,
+  attachment_file_name VARCHAR(255) NULL,
+  status             VARCHAR(16)  NOT NULL DEFAULT 'open',
+  created_by         VARCHAR(64)  NULL,
+  created_by_name    VARCHAR(200) NULL,
+  created_at         DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_calls_status (status),
+  KEY idx_calls_deadline (deadline),
+  KEY idx_calls_created_at (created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+SQL);
+    }
+    if (!table_exists('call_applications')) {
+        $pdo->exec(<<<SQL
+CREATE TABLE IF NOT EXISTS call_applications (
+  id              VARCHAR(64)  NOT NULL,
+  call_id         VARCHAR(64)  NOT NULL,
+  call_title      VARCHAR(300) NULL,
+  applicant_uid   VARCHAR(64)  NOT NULL,
+  applicant_name  VARCHAR(200) NULL,
+  applicant_email VARCHAR(255) NULL,
+  applicant_phone VARCHAR(50)  NULL,
+  motivation      TEXT         NOT NULL,
+  file_id         VARCHAR(64)  NULL,
+  file_name       VARCHAR(255) NULL,
+  status          VARCHAR(16)  NOT NULL DEFAULT 'submitted',
+  admin_note      TEXT         NULL,
+  reviewed_by     VARCHAR(64)  NULL,
+  reviewed_at     DATETIME     NULL,
+  created_at      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_call_applicant (call_id, applicant_uid),
+  KEY idx_callapps_status (status),
+  KEY idx_callapps_applicant (applicant_uid),
+  KEY idx_callapps_created_at (created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+SQL);
+    }
+}
+
+/**
+ * Migration 021 — permissions des appels à candidatures sur les rôles
+ * système existants. calls_view + calls_apply pour admin/representative/
+ * member ; calls_manage pour admin. Seules les clés absentes sont ajoutées
+ * pour préserver les réglages du super-admin.
+ */
+function migration_021_calls_default_perms(): void
+{
+    $pdo = db();
+    $matrix = [
+        'admin'          => ['calls_view' => true, 'calls_apply' => true, 'calls_manage' => true],
+        'representative' => ['calls_view' => true, 'calls_apply' => true],
+        'member'         => ['calls_view' => true, 'calls_apply' => true],
+    ];
+    $stmt   = $pdo->prepare('SELECT id, permissions FROM roles WHERE id = ? LIMIT 1');
+    $update = $pdo->prepare('UPDATE roles SET permissions = :perms WHERE id = :id');
+    foreach ($matrix as $roleId => $defaults) {
+        $stmt->execute([$roleId]);
+        $row = $stmt->fetch();
+        if (!$row) continue;
+        $perms = is_string($row['permissions'])
+            ? (json_decode((string)$row['permissions'], true) ?: [])
+            : (array)$row['permissions'];
+        $changed = false;
+        foreach ($defaults as $k => $v) {
+            if (!array_key_exists($k, $perms)) {
+                $perms[$k] = $v;
+                $changed = true;
+            }
+        }
+        if ($changed) {
+            $update->execute([
+                ':perms' => json_encode($perms, JSON_UNESCAPED_UNICODE),
+                ':id'    => $roleId,
+            ]);
+        }
+    }
+}
+
+/**
+ * Migration 022 — file d'attente des emails (voir api/lib/email_queue.php).
+ */
+function migration_022_email_queue(): void
+{
+    if (table_exists('email_queue')) return;
+    db()->exec(<<<SQL
+CREATE TABLE IF NOT EXISTS email_queue (
+  id          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  to_email    VARCHAR(255) NOT NULL,
+  to_name     VARCHAR(200) NULL,
+  subject     VARCHAR(500) NOT NULL,
+  html        MEDIUMTEXT   NOT NULL,
+  event       VARCHAR(64)  NULL,
+  status      VARCHAR(16)  NOT NULL DEFAULT 'pending',
+  attempts    TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  last_error  VARCHAR(255) NULL,
+  created_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  sent_at     DATETIME NULL,
+  PRIMARY KEY (id),
+  KEY idx_email_queue_status (status, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+SQL);
+}
+
 function run_auto_migrations(): void
 {
     try {
@@ -832,6 +1042,31 @@ function run_auto_migrations(): void
     }
     try {
         migration_017_card_login_attempts();
+    } catch (Throwable $e) {
+        error_log('[migrations] ' . $e->getMessage());
+    }
+    try {
+        migration_018_partner_ads();
+    } catch (Throwable $e) {
+        error_log('[migrations] ' . $e->getMessage());
+    }
+    try {
+        migration_019_ads_default_perms();
+    } catch (Throwable $e) {
+        error_log('[migrations] ' . $e->getMessage());
+    }
+    try {
+        migration_020_calls_tables();
+    } catch (Throwable $e) {
+        error_log('[migrations] ' . $e->getMessage());
+    }
+    try {
+        migration_021_calls_default_perms();
+    } catch (Throwable $e) {
+        error_log('[migrations] ' . $e->getMessage());
+    }
+    try {
+        migration_022_email_queue();
     } catch (Throwable $e) {
         error_log('[migrations] ' . $e->getMessage());
     }

@@ -92,6 +92,7 @@ CREATE TABLE IF NOT EXISTS partners (
   joined     VARCHAR(32) NULL,
   is_visible TINYINT(1) NOT NULL DEFAULT 1,
   website    VARCHAR(300) NULL,
+  account_uid VARCHAR(64) NULL,
   created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (id),
   KEY idx_partners_name (name)
@@ -255,6 +256,78 @@ CREATE TABLE IF NOT EXISTS jobs (
   KEY idx_jobs_status (status),
   KEY idx_jobs_kind (kind),
   KEY idx_jobs_created_at (created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- -------------------------------------------------------------
+-- calls / call_applications — appels à candidatures publiés par
+-- l'administration et candidatures déposées par les adhérents.
+-- calls.status : draft | open | closed
+-- call_applications.status : submitted | shortlisted | accepted | rejected | withdrawn
+-- -------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS calls (
+  id                 VARCHAR(64)  NOT NULL,
+  title              VARCHAR(300) NOT NULL,
+  category           VARCHAR(50)  NULL,
+  organizer          VARCHAR(200) NULL,
+  location           VARCHAR(200) NULL,
+  description        TEXT         NOT NULL,
+  eligibility        TEXT         NULL,
+  required_documents TEXT         NULL,
+  deadline           DATE         NULL,
+  external_link      VARCHAR(500) NULL,
+  attachment_file_id   VARCHAR(64)  NULL,
+  attachment_file_name VARCHAR(255) NULL,
+  status             VARCHAR(16)  NOT NULL DEFAULT 'open',
+  created_by         VARCHAR(64)  NULL,
+  created_by_name    VARCHAR(200) NULL,
+  created_at         DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_calls_status (status),
+  KEY idx_calls_deadline (deadline),
+  KEY idx_calls_created_at (created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS call_applications (
+  id              VARCHAR(64)  NOT NULL,
+  call_id         VARCHAR(64)  NOT NULL,
+  call_title      VARCHAR(300) NULL,
+  applicant_uid   VARCHAR(64)  NOT NULL,
+  applicant_name  VARCHAR(200) NULL,
+  applicant_email VARCHAR(255) NULL,
+  applicant_phone VARCHAR(50)  NULL,
+  motivation      TEXT         NOT NULL,
+  file_id         VARCHAR(64)  NULL,
+  file_name       VARCHAR(255) NULL,
+  status          VARCHAR(16)  NOT NULL DEFAULT 'submitted',
+  admin_note      TEXT         NULL,
+  reviewed_by     VARCHAR(64)  NULL,
+  reviewed_at     DATETIME     NULL,
+  created_at      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  UNIQUE KEY uq_call_applicant (call_id, applicant_uid),
+  KEY idx_callapps_status (status),
+  KEY idx_callapps_applicant (applicant_uid),
+  KEY idx_callapps_created_at (created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- -------------------------------------------------------------
+-- email_queue — emails en attente d'expédition (envois en nombre)
+-- status : pending | sent | failed
+-- -------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS email_queue (
+  id          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  to_email    VARCHAR(255) NOT NULL,
+  to_name     VARCHAR(200) NULL,
+  subject     VARCHAR(500) NOT NULL,
+  html        MEDIUMTEXT   NOT NULL,
+  event       VARCHAR(64)  NULL,
+  status      VARCHAR(16)  NOT NULL DEFAULT 'pending',
+  attempts    TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  last_error  VARCHAR(255) NULL,
+  created_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  sent_at     DATETIME NULL,
+  PRIMARY KEY (id),
+  KEY idx_email_queue_status (status, id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- -------------------------------------------------------------
@@ -584,6 +657,41 @@ CREATE TABLE IF NOT EXISTS notification_preferences (
   PRIMARY KEY (id),
   UNIQUE KEY uq_notif_prefs_uid_type (uid, type),
   KEY idx_notif_prefs_uid (uid)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+
+-- -------------------------------------------------------------
+-- partner_ads — espace publicitaire partenaires (voir migration 018)
+-- -------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS partner_ads (
+  id             VARCHAR(64)  NOT NULL,
+  partner_id     VARCHAR(64)  NULL,
+  partner_name   VARCHAR(200) NULL,
+  partner_logo   TEXT         NULL,
+  partner_tier   VARCHAR(32)  NULL,
+  owner_uid      VARCHAR(64)  NULL,
+  kind           VARCHAR(16)  NOT NULL DEFAULT 'offer',
+  title          VARCHAR(120) NOT NULL,
+  description    VARCHAR(300) NULL,
+  image_url      TEXT         NOT NULL,
+  image_file_id  VARCHAR(64)  NULL,
+  link_url       VARCHAR(500) NULL,
+  cta_label      VARCHAR(40)  NULL,
+  promo_code     VARCHAR(40)  NULL,
+  starts_at      VARCHAR(10)  NULL,
+  ends_at        VARCHAR(10)  NULL,
+  status         VARCHAR(16)  NOT NULL DEFAULT 'pending',
+  review_note    VARCHAR(500) NULL,
+  reviewed_by    VARCHAR(64)  NULL,
+  reviewed_at    DATETIME     NULL,
+  clicks         INT          NOT NULL DEFAULT 0,
+  updated_at     DATETIME     NULL,
+  created_at     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id),
+  KEY idx_partner_ads_status (status),
+  KEY idx_partner_ads_owner (owner_uid),
+  KEY idx_partner_ads_partner (partner_id),
+  KEY idx_partner_ads_created_at (created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- =============================================================

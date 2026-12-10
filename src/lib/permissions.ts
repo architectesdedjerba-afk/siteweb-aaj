@@ -30,6 +30,17 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
       { key: 'unesco_permits_submit', label: 'Déposer une demande de permis UNESCO' },
       { key: 'jobs_view', label: 'Consulter les offres et demandes d\u2019emploi' },
       { key: 'jobs_create', label: 'Publier une offre d\u2019emploi ou de stage' },
+      { key: 'calls_view', label: 'Consulter les appels à candidatures' },
+      { key: 'calls_apply', label: 'Candidater aux appels à candidatures' },
+    ],
+  },
+  {
+    label: 'Partenaire',
+    permissions: [
+      {
+        key: 'ads_submit',
+        label: 'Déposer des publicités (offres, nouveaux produits) dans l\u2019espace adhérents',
+      },
     ],
   },
   {
@@ -51,6 +62,8 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
       { key: 'unesco_requests_manage', label: 'Gérer les demandes Djerba UNESCO (vue agent)' },
       { key: 'notifications_send', label: 'Diffuser des notifications aux adhérents' },
       { key: 'jobs_manage', label: 'Modérer les offres et demandes d\u2019emploi' },
+      { key: 'calls_manage', label: 'Publier les appels à candidatures et traiter les candidatures' },
+      { key: 'ads_manage', label: 'Valider et gérer les publicités partenaires' },
     ],
   },
   {
@@ -126,6 +139,10 @@ export const DEFAULT_ROLES: DefaultRole[] = [
       'jobs_view',
       'jobs_create',
       'jobs_manage',
+      'calls_view',
+      'calls_apply',
+      'calls_manage',
+      'ads_manage',
     ]),
   },
   {
@@ -142,6 +159,16 @@ export const DEFAULT_ROLES: DefaultRole[] = [
       'unesco_view',
       'unesco_requests_manage',
     ]),
+  },
+  {
+    // Accès limité : le partenaire ne voit que son espace publicitaire.
+    id: 'partner',
+    name: 'Partenaire',
+    description:
+      'Accès limité : dépôt de publicités (offres, nouveaux produits) dans l\u2019espace adhérents.',
+    isSystem: true,
+    isAllAccess: false,
+    permissions: keysFor(['ads_submit']),
   },
   {
     id: 'representative',
@@ -164,6 +191,8 @@ export const DEFAULT_ROLES: DefaultRole[] = [
       'unesco_permits_submit',
       'jobs_view',
       'jobs_create',
+      'calls_view',
+      'calls_apply',
     ]),
   },
   {
@@ -184,6 +213,8 @@ export const DEFAULT_ROLES: DefaultRole[] = [
       'chat_create_channel',
       'jobs_view',
       'jobs_create',
+      'calls_view',
+      'calls_apply',
     ]),
   },
 ];

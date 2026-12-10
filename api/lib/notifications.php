@@ -129,6 +129,61 @@ const NOTIFICATION_DEFAULTS = [
             "<p><strong>Commentaire :</strong><br>{{nl2br:message}}</p>" .
             "<p>Connectez-vous à l'espace adhérents pour consulter le détail.</p>",
     ],
+
+    'call_published' => [
+        'enabled' => true,
+        'extraRecipients' => [],
+        'subject' => '[AAJ] Appel à candidatures : {{title}}',
+        'html' =>
+            "<p>Bonjour {{name}},</p>" .
+            "<p>Un nouvel appel à candidatures vient d'être publié dans votre espace adhérent.</p>" .
+            "<p style='font-size:17px'><strong>{{title}}</strong></p>" .
+            "<ul>" .
+            "<li><strong>Catégorie :</strong> {{category}}</li>" .
+            "<li><strong>Organisateur :</strong> {{organizer}}</li>" .
+            "<li><strong>Date limite :</strong> {{deadline}}</li>" .
+            "</ul>" .
+            "<p>{{nl2br:summary}}</p>" .
+            "<p><a href=\"{{callUrl}}\">Consulter l'appel et candidater</a></p>" .
+            "<p style='color:#888;font-size:12px'>Vous pouvez désactiver ces emails dans votre espace " .
+            "adhérent (cloche → Préférences).</p>" .
+            "<p>— L'équipe AAJ</p>",
+    ],
+
+    'call_application_received' => [
+        'enabled' => true,
+        'extraRecipients' => [],
+        'applicantSubject' => 'Candidature reçue : {{title}}',
+        'applicantHtml' =>
+            "<p>Bonjour {{name}},</p>" .
+            "<p>Nous avons bien reçu votre candidature à l'appel « <strong>{{title}}</strong> ».</p>" .
+            "<p>Elle sera examinée après la date limite ({{deadline}}). Vous serez informé(e) " .
+            "par email et dans votre espace adhérent de la suite qui lui sera donnée.</p>" .
+            "<p><a href=\"{{callUrl}}\">Suivre ma candidature</a></p>" .
+            "<p>— L'équipe AAJ</p>",
+        'adminSubject' => 'Nouvelle candidature — {{title}} : {{name}}',
+        'adminHtml' =>
+            "<p>Nouvelle candidature à l'appel « <strong>{{title}}</strong> » :</p>" .
+            "<ul>" .
+            "<li><strong>Candidat :</strong> {{name}}</li>" .
+            "<li><strong>Email :</strong> {{email}}</li>" .
+            "<li><strong>Téléphone :</strong> {{phone}}</li>" .
+            "</ul>" .
+            "<p><strong>Motivation :</strong><br>{{nl2br:motivation}}</p>" .
+            "<p><a href=\"{{adminUrl}}\">Traiter la candidature</a></p>",
+    ],
+
+    'call_application_status_changed' => [
+        'enabled' => true,
+        'extraRecipients' => [],
+        'subject' => '[AAJ] Votre candidature — {{title}}',
+        'html' =>
+            "<p>Bonjour {{name}},</p>" .
+            "<p>Votre candidature à l'appel « <strong>{{title}}</strong> » a été " .
+            "<strong>{{statusLabel}}</strong>.</p>" .
+            "<p><a href=\"{{callUrl}}\">Voir le détail dans mon espace adhérent</a></p>" .
+            "<p>— L'équipe AAJ</p>",
+    ],
 ];
 
 /** Documented variable list for the frontend help tooltip. */
@@ -175,10 +230,36 @@ const NOTIFICATION_VARS = [
         ['key' => 'statusLabel', 'desc' => 'Statut libellé (FR)'],
         ['key' => 'nl2br:message', 'desc' => 'Commentaire (avec sauts de ligne)'],
     ],
+    'call_published' => [
+        ['key' => 'name', 'desc' => "Nom de l'adhérent"],
+        ['key' => 'title', 'desc' => "Intitulé de l'appel"],
+        ['key' => 'category', 'desc' => 'Catégorie'],
+        ['key' => 'organizer', 'desc' => 'Organisateur'],
+        ['key' => 'deadline', 'desc' => 'Date limite (jj/mm/aaaa)'],
+        ['key' => 'nl2br:summary', 'desc' => 'Début de la présentation'],
+        ['key' => 'callUrl', 'desc' => "Lien vers l'appel"],
+    ],
+    'call_application_received' => [
+        ['key' => 'name', 'desc' => 'Nom du candidat'],
+        ['key' => 'email', 'desc' => 'Email du candidat'],
+        ['key' => 'phone', 'desc' => 'Téléphone du candidat'],
+        ['key' => 'title', 'desc' => "Intitulé de l'appel"],
+        ['key' => 'deadline', 'desc' => 'Date limite (jj/mm/aaaa)'],
+        ['key' => 'nl2br:motivation', 'desc' => 'Lettre de motivation'],
+        ['key' => 'callUrl', 'desc' => "Lien adhérent vers l'appel"],
+        ['key' => 'adminUrl', 'desc' => 'Lien gestionnaire (admin uniquement)'],
+    ],
+    'call_application_status_changed' => [
+        ['key' => 'name', 'desc' => 'Nom du candidat'],
+        ['key' => 'title', 'desc' => "Intitulé de l'appel"],
+        ['key' => 'status', 'desc' => 'Code statut brut'],
+        ['key' => 'statusLabel', 'desc' => 'Décision (présélectionnée, retenue, non retenue)'],
+        ['key' => 'callUrl', 'desc' => "Lien vers l'appel"],
+    ],
 ];
 
 /** Events that have an applicant template AND an admin template. */
-const NOTIFICATION_DUAL_EVENTS = ['membership_application', 'partner_application'];
+const NOTIFICATION_DUAL_EVENTS = ['membership_application', 'partner_application', 'call_application_received'];
 
 /**
  * Read the merged settings: defaults overridden by whatever is stored in the
@@ -361,6 +442,25 @@ function notification_sample_vars(string $event, string $siteUrl = ''): array
                 'statusLabel' => 'Avis favorable',
                 'message' => "Le dossier est complet.\nFélicitations.",
             ];
+        case 'call_published':
+        case 'call_application_received':
+        case 'call_application_status_changed':
+            $base = rtrim($siteUrl, '/');
+            return [
+                'name' => 'Amel Ben Salem',
+                'email' => 'amel.bensalem@example.com',
+                'phone' => '+216 22 123 456',
+                'title' => "Concours d'idées — réhabilitation du souk de Houmt Souk",
+                'category' => 'Concours',
+                'organizer' => 'AAJ — Association des Architectes de Jerba',
+                'deadline' => '31/01/2027',
+                'summary' => "L'association lance un concours d'idées ouvert à ses adhérents.\nRemise des propositions avant la date limite.",
+                'motivation' => "Architecte installée à Midoun depuis 8 ans, je souhaite proposer…",
+                'status' => 'accepted',
+                'statusLabel' => 'retenue',
+                'callUrl' => $base . '/espace-adherents?tab=calls',
+                'adminUrl' => $base . '/espace-adherents?tab=admin-calls',
+            ];
         default:
             return [];
     }
@@ -444,10 +544,12 @@ function resolve_notification_scope(string $scope): array
     $sql = null;
     switch ($scope) {
         case 'all':
-            $sql = "SELECT uid FROM users WHERE archived_at IS NULL";
+            // Les comptes partenaires (accès publicitaire limité) ne reçoivent
+            // pas les diffusions destinées aux adhérents.
+            $sql = "SELECT uid FROM users WHERE role <> 'partner' AND archived_at IS NULL";
             break;
         case 'active':
-            $sql = "SELECT uid FROM users WHERE status = 'active' AND archived_at IS NULL";
+            $sql = "SELECT uid FROM users WHERE status = 'active' AND role <> 'partner' AND archived_at IS NULL";
             break;
         case 'admins':
             $sql = "SELECT uid FROM users WHERE role IN ('admin','super-admin') AND (archived_at IS NULL)";
@@ -523,6 +625,33 @@ function notification_pref_allows(string $uid, string $type, string $channel = '
         error_log('notification_pref_allows: ' . $e->getMessage());
         return $channel === 'in_app';
     }
+}
+
+/**
+ * Préférence email pour les notifications qui partent par email par défaut
+ * (appels à candidatures…). Contrairement à notification_pref_allows(),
+ * l'email est envoyé sauf refus explicite : ligne du type avec email = 0,
+ * ou kill-switch « tout désactiver » (ligne 'all' avec in_app = 0 et
+ * email = 0).
+ */
+function notification_email_opted_in(string $uid, string $type): bool
+{
+    try {
+        $stmt = db()->prepare(
+            "SELECT type, in_app, email FROM notification_preferences WHERE uid = ? AND type IN ('all', ?)"
+        );
+        $stmt->execute([$uid, $type]);
+        foreach ($stmt->fetchAll() as $r) {
+            if (($r['type'] ?? '') === 'all') {
+                if ((int)($r['in_app'] ?? 1) === 0 && (int)($r['email'] ?? 0) === 0) return false;
+            } elseif ((int)($r['email'] ?? 1) === 0) {
+                return false;
+            }
+        }
+    } catch (Throwable $e) {
+        error_log('notification_email_opted_in: ' . $e->getMessage());
+    }
+    return true;
 }
 
 /**

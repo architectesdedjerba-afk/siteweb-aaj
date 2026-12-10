@@ -35,7 +35,7 @@ function files_upload(): void
         json_error('no_file', 'Aucun fichier envoyé.', 400);
     }
     $folder = preg_replace('/[^a-z0-9_\-]/', '', strtolower((string)($_POST['folder'] ?? 'misc'))) ?: 'misc';
-    if (!in_array($folder, ['news', 'partners', 'users', 'documents', 'commission_pvs', 'contact_messages', 'chat', 'unesco', 'unesco_permits', 'jobs_cv', 'misc'], true)) {
+    if (!in_array($folder, ['news', 'partners', 'users', 'documents', 'commission_pvs', 'contact_messages', 'chat', 'unesco', 'unesco_permits', 'jobs_cv', 'partner_ads', 'calls', 'call_applications', 'misc'], true)) {
         json_error('invalid_folder', 'Dossier inconnu.', 400);
     }
 
@@ -75,6 +75,21 @@ function files_upload(): void
             }
             if ($user['status'] !== 'active' && !is_admin($user)) json_error('forbidden', 'Compte inactif.', 403);
             break;
+        case 'calls':
+            if (!(is_admin($user) || user_has_permission($user, 'calls_manage'))) json_error('forbidden', 'Upload réservé aux gestionnaires des appels.', 403);
+            break;
+        case 'call_applications':
+            if (!(is_admin($user) || user_has_permission($user, 'calls_apply'))) json_error('forbidden', 'Upload réservé aux adhérents autorisés.', 403);
+            if ($user['status'] !== 'active' && !is_admin($user)) json_error('forbidden', 'Compte inactif.', 403);
+            break;
+        case 'partner_ads':
+            // Visuels publicitaires déposés par les partenaires (rôle « partner »)
+            // ou par un gestionnaire des publicités.
+            if (!(is_admin($user) || user_has_permission($user, 'ads_submit') || user_has_permission($user, 'ads_manage'))) {
+                json_error('forbidden', 'Upload réservé aux partenaires autorisés.', 403);
+            }
+            if ($user['status'] !== 'active' && !is_admin($user)) json_error('forbidden', 'Compte inactif.', 403);
+            break;
         case 'jobs_cv':
             // Anonymous CV/portfolio upload from the public job request form.
             // No auth required; mime + size restrictions enforced below; the
@@ -109,6 +124,12 @@ function files_upload(): void
     $isImageOrPdf = (strpos($mime, 'image/') === 0) || $mime === 'application/pdf';
     if ($folder === 'commission_pvs' || $folder === 'jobs_cv') {
         if (!$isImageOrPdf) json_error('invalid_mime', 'Seules les images et les PDF sont acceptés.', 415);
+    } elseif ($folder === 'partner_ads') {
+        // Visuels publicitaires : images bitmap uniquement (pas de SVG, qui
+        // peut embarquer du script).
+        if (!in_array($mime, ['image/jpeg', 'image/png', 'image/webp', 'image/gif'], true)) {
+            json_error('invalid_mime', 'Formats acceptés : JPG, PNG, WebP ou GIF.', 415);
+        }
     } elseif (!in_array($mime, $allowed, true)) {
         json_error('invalid_mime', 'Type de fichier non autorisé.', 415);
     }
@@ -136,6 +157,12 @@ function files_upload(): void
     // Anonymous CVs are always gated to logged-in members regardless of the
     // posted `access` field — the upload route is public, the download is not.
     if ($folder === 'jobs_cv') $access = 'members';
+    // Dossiers de candidature : visibles du seul candidat et des gestionnaires
+    // (voir files_download). Pièces jointes des appels : tous les adhérents.
+    if ($folder === 'call_applications') $access = 'private';
+    if ($folder === 'calls') $access = 'members';
+    // Les visuels publicitaires ne sont diffusés que dans l'espace adhérents.
+    if ($folder === 'partner_ads') $access = 'members';
 
     db()->prepare(
         'INSERT INTO files (id, folder, owner_uid, original_name, stored_path, mime_type, size_bytes, access)
@@ -171,9 +198,17 @@ function files_download(string $id): void
         if (!$user || ($user['status'] !== 'active' && !is_admin($user))) {
             http_response_code(403); exit;
         }
+        // Un compte partenaire n'accède qu'à ses propres fichiers et aux
+        // visuels publicitaires — pas aux documents réservés aux adhérents.
+        if (is_partner_account($user)
+            && ($row['folder'] ?? '') !== 'partner_ads'
+            && ($row['owner_uid'] ?? null) !== $user['uid']) {
+            http_response_code(403); exit;
+        }
     } elseif ($access === 'private') {
         if (!$user) { http_response_code(403); exit; }
-        if (!is_admin($user) && $row['owner_uid'] !== $user['uid']) { http_response_code(403); exit; }
+        $isCallReviewer = ($row['folder'] ?? '') === 'call_applications' && user_has_permission($user, 'calls_manage');
+        if (!is_admin($user) && $row['owner_uid'] !== $user['uid'] && !$isCallReviewer) { http_response_code(403); exit; }
     }
 
     $full = rtrim((string)$CONFIG['uploads']['storage_dir'], '/\\') . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, (string)$row['stored_path']);

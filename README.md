@@ -72,7 +72,7 @@ Site officiel de l'Association des Architectes de Jerba (AAJ) : présentation de
 
 ## Collections MySQL
 
-`users`, `roles`, `news`, `partners`, `commission_pvs`, `contact_messages`, `documents`, `profile_updates`, `event_registrations`, `membership_applications`, `partner_applications`, `chat_channels`, `chat_messages`.
+`users`, `roles`, `news`, `partners`, `commission_pvs`, `contact_messages`, `documents`, `profile_updates`, `event_registrations`, `membership_applications`, `partner_applications`, `chat_channels`, `chat_messages`, `partner_ads`.
 
 Schéma complet dans [`api/schema.sql`](api/schema.sql). Les migrations incrémentales vivent dans `api/migrations/*.sql` et sont auto-appliquées au premier appel API après déploiement (runner idempotent dans `api/lib/migrations.php`).
 
@@ -82,6 +82,15 @@ Schéma complet dans [`api/schema.sql`](api/schema.sql). Les migrations incréme
 - `admin` — gestion membres/news/partenaires/bibliothèque/messages/demandes
 - `representative` — peut déposer des PV de commission
 - `member` — accès standard (dashboard, annuaire, biblio, messagerie, profil)
+- `partner` — **accès limité** : dépôt de publicités (offres, nouveaux produits) dans l'espace adhérents, rien d'autre
+
+## Espace publicitaire partenaires
+
+- Un admin (ou un rôle avec `ads_manage`) crée un **accès partenaire** depuis *Publicités Partenaires → Accès partenaires* : compte au rôle `partner` relié à la fiche partenaire (`partners.account_uid`).
+- Le partenaire se connecte sur `/espace-adherents` et ne voit que *Mes publicités* + *Mon profil*. Il dépose un visuel (recadré en 16:10, 1200 × 750), un titre, un lien cliquable, un code promo et une période de diffusion.
+- Chaque dépôt ou modification passe en `pending` et doit être validé (notifications aux gestionnaires, puis au partenaire).
+- Diffusion aux adhérents actifs : bannière carrousel (Vue d'ensemble), encart « Partenaires » sous le menu, vitrine dans *Nos Partenaires*. Ordre Platine → Or → Argent. Clics comptés (`POST /api/collections/partner_ads/{id}/click`).
+- Côté API, les comptes `partner` n'ont accès ni aux avis, ni à la bibliothèque, ni aux canaux de discussion, ni aux fichiers réservés aux membres.
 
 Les 4 rôles système sont seedés automatiquement au premier boot de l'API. Matrice complète dans [`src/lib/permissions.ts`](src/lib/permissions.ts).
 

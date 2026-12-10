@@ -23,6 +23,10 @@ function handle_collections(string $method, array $rest): void
             contact_messages_reply($id);
             return;
         }
+        if ($name === 'partner_ads' && $action === 'click' && $method === 'POST') {
+            partner_ads_track_click($id);
+            return;
+        }
         json_error('not_found', 'Action inconnue.', 404);
     }
 
@@ -231,10 +235,16 @@ function build_specs(): array
             'joined' => $r['joined'],
             'isVisible' => (bool)$r['is_visible'],
             'website' => $r['website'],
+            // Compte autorisé à publier pour ce partenaire — exposé
+            // uniquement aux gestionnaires et au partenaire lui-même.
+            'accountUid' => partner_account_uid_visible($r) ? ($r['account_uid'] ?? null) : null,
             'createdAt' => iso_datetime($r['created_at']),
         ],
         'toRow' => function (array $p) {
             $row = [];
+            if (array_key_exists('accountUid', $p)) {
+                $row['account_uid'] = ($p['accountUid'] === null || $p['accountUid'] === '') ? null : (string)$p['accountUid'];
+            }
             if (array_key_exists('name', $p))      $row['name'] = $p['name'];
             if (array_key_exists('logoUrl', $p))   $row['logo_url'] = $p['logoUrl'];
             if (array_key_exists('category', $p))  $row['category'] = $p['category'];
@@ -247,8 +257,216 @@ function build_specs(): array
         'canList' => fn(?array $u) => true,
         'canGet'  => fn(?array $u, array $r) => true,
         'canCreate' => fn(?array $u, array $p) => $u && (is_admin($u) || user_has_permission($u, 'partners_manage')),
-        'canUpdate' => fn(array $u, array $r, array $patch) => is_admin($u) || user_has_permission($u, 'partners_manage'),
+        'canUpdate' => function (array $u, array $r, array $patch): bool {
+            if (is_admin($u) || user_has_permission($u, 'partners_manage')) return true;
+            // Un gestionnaire des publicités peut (dé)lier un compte partenaire.
+            if (user_has_permission($u, 'ads_manage')) {
+                return array_keys($patch) === ['accountUid'];
+            }
+            return false;
+        },
         'canDelete' => fn(array $u, array $r) => is_admin($u) || user_has_permission($u, 'partners_manage'),
+    ];
+
+    // ---------------- partner_ads ----------------
+    // Espace publicitaire : les partenaires (rôle « partner ») déposent des
+    // visuels cliquables (offres / nouveaux produits). Chaque dépôt ou
+    // modification repasse en « pending » jusqu'à validation par un
+    // gestionnaire (ads_manage). Les adhérents actifs ne voient que les
+    // publicités approuvées dont la période de diffusion est en cours.
+    $specs['partner_ads'] = [
+        'table' => 'partner_ads',
+        'idColumn' => 'id',
+        'orderBy' => ['created_at', 'DESC'],
+        'toView' => function (array $r): array {
+            $u = current_user();
+            $privileged = $u && (partner_ads_is_manager($u) || ($r['owner_uid'] ?? null) === $u['uid']);
+            return [
+                'id' => $r['id'],
+                'partnerId' => $r['partner_id'],
+                'partnerName' => $r['partner_name'],
+                'partnerLogo' => $r['partner_logo'],
+                'partnerTier' => $r['partner_tier'],
+                'kind' => $r['kind'],
+                'title' => $r['title'],
+                'description' => $r['description'],
+                'imageUrl' => $r['image_url'],
+                'imageFileId' => $r['image_file_id'],
+                'linkUrl' => $r['link_url'],
+                'ctaLabel' => $r['cta_label'],
+                'promoCode' => $r['promo_code'],
+                'startsAt' => $r['starts_at'],
+                'endsAt' => $r['ends_at'],
+                'status' => $r['status'],
+                // Données internes : réservées au partenaire et aux gestionnaires.
+                'ownerUid' => $privileged ? $r['owner_uid'] : null,
+                'reviewNote' => $privileged ? $r['review_note'] : null,
+                'reviewedAt' => $privileged ? iso_datetime($r['reviewed_at']) : null,
+                'clicks' => $privileged ? (int)$r['clicks'] : null,
+                'updatedAt' => iso_datetime($r['updated_at']),
+                'createdAt' => iso_datetime($r['created_at']),
+            ];
+        },
+        'toRow' => function (array $p): array {
+            $row = [];
+            $map = [
+                'partnerId' => 'partner_id', 'partnerName' => 'partner_name',
+                'partnerLogo' => 'partner_logo', 'partnerTier' => 'partner_tier',
+                'ownerUid' => 'owner_uid', 'kind' => 'kind', 'title' => 'title',
+                'description' => 'description', 'imageUrl' => 'image_url',
+                'imageFileId' => 'image_file_id', 'linkUrl' => 'link_url',
+                'ctaLabel' => 'cta_label', 'promoCode' => 'promo_code',
+                'startsAt' => 'starts_at', 'endsAt' => 'ends_at', 'status' => 'status',
+                'reviewNote' => 'review_note', 'reviewedBy' => 'reviewed_by',
+                'reviewedAt' => 'reviewed_at', 'updatedAt' => 'updated_at',
+            ];
+            foreach ($map as $k => $col) {
+                if (array_key_exists($k, $p)) $row[$col] = $p[$k] === '' ? null : $p[$k];
+            }
+            return $row;
+        },
+        'validateCreate' => function (array $p): void {
+            partner_ads_validate($p, true);
+        },
+        'beforeInsert' => function (array $p): array {
+            $u = current_user();
+            $p = partner_ads_whitelist($p, partner_ads_is_manager($u) ? ['partnerId'] : []);
+            $p['ownerUid'] = $u['uid'] ?? null;
+            $p['status'] = 'pending';
+            // Le dépôt d'un gestionnaire est publié directement.
+            if ($u && partner_ads_is_manager($u)) {
+                $p['status'] = 'approved';
+                $p['reviewedBy'] = $u['uid'];
+                $p['reviewedAt'] = gmdate('Y-m-d H:i:s');
+            }
+            // Identité du partenaire : déduite du compte (jamais du client).
+            $partner = null;
+            if (!empty($p['partnerId']) && $u && partner_ads_is_manager($u)) {
+                $partner = partner_ads_load_partner_by_id((string)$p['partnerId']);
+            } elseif ($u) {
+                $partner = partner_ads_load_partner_for_account($u['uid']);
+            }
+            $p['partnerId'] = $partner['id'] ?? null;
+            $p['partnerName'] = $partner['name'] ?? ($u['display_name'] ?? null);
+            $p['partnerLogo'] = $partner['logo_url'] ?? null;
+            $p['partnerTier'] = $partner['level'] ?? ($partner['category'] ?? null);
+            $p['updatedAt'] = gmdate('Y-m-d H:i:s');
+            return $p;
+        },
+        'afterInsert' => function (array $row, array $view, array $payload): void {
+            if (($row['status'] ?? '') !== 'pending') return;
+            push_notifications_to_users(partner_ads_manager_uids(), [
+                'type'     => 'partner_ad_submitted',
+                'title'    => 'Nouvelle publicité à valider',
+                'body'     => trim((string)($row['partner_name'] ?? '') . ' — ' . (string)($row['title'] ?? ''), ' —'),
+                'link'     => '/espace-adherents?tab=admin-ads',
+                'icon'     => 'megaphone',
+                'priority' => 'normal',
+                'data'     => ['adId' => $row['id']],
+            ]);
+        },
+        'beforeUpdate' => function (array $u, array $r, array $patch): array {
+            if (partner_ads_is_manager($u)) {
+                $patch = partner_ads_whitelist($patch, ['status', 'reviewNote', 'partnerId']);
+                if (isset($patch['status'])) {
+                    if (!in_array($patch['status'], ['pending', 'approved', 'rejected', 'paused'], true)) {
+                        json_error('invalid_input', 'Statut invalide.', 400);
+                    }
+                    if ($patch['status'] !== $r['status'] && in_array($patch['status'], ['approved', 'rejected'], true)) {
+                        $patch['reviewedBy'] = $u['uid'];
+                        $patch['reviewedAt'] = gmdate('Y-m-d H:i:s');
+                    }
+                }
+                if (array_key_exists('partnerId', $patch)) {
+                    $partner = $patch['partnerId'] ? partner_ads_load_partner_by_id((string)$patch['partnerId']) : null;
+                    $patch['partnerId'] = $partner['id'] ?? null;
+                    if ($partner) {
+                        $patch['partnerName'] = $partner['name'];
+                        $patch['partnerLogo'] = $partner['logo_url'];
+                        $patch['partnerTier'] = $partner['level'] ?? $partner['category'];
+                    }
+                }
+            } else {
+                // Partenaire propriétaire : contenu + pause / remise en ligne.
+                $patch = partner_ads_whitelist($patch, ['status']);
+                $statusReq = $patch['status'] ?? null;
+                unset($patch['status']);
+                $contentChanged = count($patch) > 0;
+                if ($contentChanged) {
+                    partner_ads_validate(array_merge(partner_ads_row_to_payload($r), $patch), false);
+                    // Toute modification repasse en validation.
+                    $patch['status'] = 'pending';
+                    $patch['reviewNote'] = null;
+                } elseif ($statusReq === 'paused') {
+                    $patch['status'] = 'paused';
+                } elseif ($statusReq === 'pending') {
+                    // Reprise après pause / nouvelle soumission après refus.
+                    $patch['status'] = 'pending';
+                } elseif ($statusReq !== null && $statusReq !== $r['status']) {
+                    json_error('forbidden', 'Changement de statut non autorisé.', 403);
+                }
+            }
+            if (partner_ads_is_manager($u)
+                && array_intersect_key($patch, array_flip(['kind', 'title', 'description', 'imageUrl', 'linkUrl', 'ctaLabel', 'promoCode', 'startsAt', 'endsAt']))) {
+                partner_ads_validate(array_merge(partner_ads_row_to_payload($r), $patch), false);
+            }
+            $patch['updatedAt'] = gmdate('Y-m-d H:i:s');
+            return $patch;
+        },
+        'afterUpdate' => function (array $u, array $before, array $after): void {
+            // Re-soumission par le partenaire (modification ou relance) :
+            // on prévient les gestionnaires.
+            if ($after['status'] === 'pending' && ($after['owner_uid'] ?? null) === $u['uid']
+                && ($before['status'] !== 'pending' || $before['updated_at'] !== $after['updated_at'])) {
+                push_notifications_to_users(partner_ads_manager_uids(), [
+                    'type'     => 'partner_ad_submitted',
+                    'title'    => 'Publicité modifiée à valider',
+                    'body'     => trim((string)($after['partner_name'] ?? '') . ' — ' . (string)($after['title'] ?? ''), ' —'),
+                    'link'     => '/espace-adherents?tab=admin-ads',
+                    'icon'     => 'megaphone',
+                    'priority' => 'normal',
+                    'data'     => ['adId' => $after['id']],
+                ]);
+                return;
+            }
+            // Informe le partenaire de la décision de modération.
+            if ($before['status'] === $after['status']) return;
+            if (!in_array($after['status'], ['approved', 'rejected'], true)) return;
+            if (empty($after['owner_uid']) || $after['owner_uid'] === $u['uid']) return;
+            $ok = $after['status'] === 'approved';
+            push_notifications_to_users([(string)$after['owner_uid']], [
+                'type'     => 'partner_ad_reviewed',
+                'title'    => $ok ? 'Votre publicité est en ligne' : 'Votre publicité a été refusée',
+                'body'     => (string)$after['title'] . (!$ok && !empty($after['review_note']) ? ' — ' . (string)$after['review_note'] : ''),
+                'link'     => '/espace-adherents?tab=partner-ads',
+                'icon'     => 'megaphone',
+                'priority' => 'normal',
+                'data'     => ['adId' => $after['id']],
+            ]);
+        },
+        // Gestionnaires : tout. Partenaires : leurs propres dépôts.
+        // Adhérents : publicités approuvées (période filtrée par canGet).
+        'listFilter' => function (array $u, array $qs): array {
+            if (partner_ads_is_manager($u)) return [];
+            if (is_partner_account($u) || user_has_permission($u, 'ads_submit')) {
+                return [['owner_uid', '=', $u['uid']]];
+            }
+            return [['status', '=', 'approved']];
+        },
+        'canList' => fn(?array $u) => $u !== null && ($u['status'] === 'active' || is_admin($u)),
+        'canGet' => function (?array $u, array $r): bool {
+            if (!$u) return false;
+            if (partner_ads_is_manager($u)) return true;
+            if (($r['owner_uid'] ?? null) === $u['uid']) return true;
+            return is_active_member($u) && partner_ads_is_live($r);
+        },
+        'canCreate' => fn(?array $u, array $p) => $u
+            && ($u['status'] === 'active' || is_admin($u))
+            && (partner_ads_is_manager($u) || user_has_permission($u, 'ads_submit')),
+        'canUpdate' => fn(array $u, array $r, array $patch) => partner_ads_is_manager($u)
+            || (($r['owner_uid'] ?? null) === $u['uid'] && $u['status'] === 'active' && user_has_permission($u, 'ads_submit')),
+        'canDelete' => fn(array $u, array $r) => partner_ads_is_manager($u)
+            || (($r['owner_uid'] ?? null) === $u['uid'] && user_has_permission($u, 'ads_submit')),
     ];
 
     // ---------------- commission_pvs ----------------
@@ -321,8 +539,8 @@ function build_specs(): array
                 'data'     => ['pvId' => $view['id'] ?? null],
             ]);
         },
-        'canList' => fn(?array $u) => $u && (is_admin($u) || ($u['status'] === 'active')),
-        'canGet'  => fn(?array $u, array $r) => $u && (is_admin($u) || ($u['status'] === 'active')),
+        'canList' => fn(?array $u) => is_active_member($u),
+        'canGet'  => fn(?array $u, array $r) => is_active_member($u),
         'canCreate' => fn(?array $u, array $p) => $u && (is_admin($u) || user_has_permission($u, 'commissions_create') || (is_representative($u) && $u['status'] === 'active')),
         'canUpdate' => fn(array $u, array $r, array $patch) => is_admin($u) || user_has_permission($u, 'commissions_create'),
         'canDelete' => fn(array $u, array $r) => is_admin($u) || user_has_permission($u, 'commissions_create'),
@@ -423,6 +641,254 @@ function build_specs(): array
         },
         'canUpdate' => fn(array $u, array $r, array $patch) => is_admin($u) || user_has_permission($u, 'jobs_manage'),
         'canDelete' => fn(array $u, array $r) => is_admin($u) || user_has_permission($u, 'jobs_manage'),
+    ];
+
+    // ---------------- calls (appels à candidatures) ----------------
+    // Publiés par l'administration (perm calls_manage). Les adhérents
+    // (calls_view) voient les appels ouverts/clos ; les brouillons restent
+    // réservés aux gestionnaires.
+    $specs['calls'] = [
+        'table' => 'calls',
+        'idColumn' => 'id',
+        'orderBy' => ['created_at', 'DESC'],
+        'toView' => fn(array $r) => [
+            'id' => $r['id'],
+            'title' => $r['title'],
+            'category' => $r['category'],
+            'organizer' => $r['organizer'],
+            'location' => $r['location'],
+            'description' => $r['description'],
+            'eligibility' => $r['eligibility'],
+            'requiredDocuments' => $r['required_documents'],
+            'deadline' => $r['deadline'],
+            'externalLink' => $r['external_link'],
+            'attachmentFileId' => $r['attachment_file_id'],
+            'attachmentFileName' => $r['attachment_file_name'],
+            'status' => $r['status'],
+            'createdBy' => $r['created_by'],
+            'createdByName' => $r['created_by_name'],
+            'createdAt' => iso_datetime($r['created_at']),
+        ],
+        'toRow' => function (array $p) {
+            $row = [];
+            $map = [
+                'title' => 'title', 'category' => 'category', 'organizer' => 'organizer',
+                'location' => 'location', 'description' => 'description',
+                'eligibility' => 'eligibility', 'requiredDocuments' => 'required_documents',
+                'externalLink' => 'external_link', 'attachmentFileId' => 'attachment_file_id',
+                'attachmentFileName' => 'attachment_file_name', 'status' => 'status',
+                'createdBy' => 'created_by', 'createdByName' => 'created_by_name',
+            ];
+            foreach ($map as $k => $col) {
+                if (!array_key_exists($k, $p)) continue;
+                $v = $p[$k];
+                $row[$col] = ($v === '' || $v === null) && !in_array($k, ['title', 'description', 'status'], true) ? null : $v;
+            }
+            if (array_key_exists('deadline', $p)) {
+                $d = (string)($p['deadline'] ?? '');
+                $row['deadline'] = preg_match('/^\d{4}-\d{2}-\d{2}$/', $d) ? $d : null;
+            }
+            if (isset($row['status']) && !in_array($row['status'], ['draft', 'open', 'closed'], true)) {
+                json_error('invalid_input', 'Statut invalide.', 400);
+            }
+            if (!empty($row['external_link']) && !preg_match('#^https?://#i', (string)$row['external_link'])) {
+                json_error('invalid_input', 'Le lien externe doit commencer par http:// ou https://', 400);
+            }
+            return $row;
+        },
+        'validateCreate' => function (array $p): void {
+            foreach (['title', 'description'] as $k) {
+                if (empty($p[$k]) || !is_string($p[$k]) || trim($p[$k]) === '') {
+                    json_error('invalid_input', "Champ requis : $k", 400);
+                }
+            }
+        },
+        'beforeInsert' => function (array $p): array {
+            $user = current_user();
+            $p['status'] = $p['status'] ?? 'open';
+            if ($user) {
+                $p['createdBy'] = $user['uid'];
+                $p['createdByName'] = $p['createdByName'] ?? ($user['display_name'] ?? null);
+            }
+            return $p;
+        },
+        'afterInsert' => function (array $row, array $view, array $payload): void {
+            if (($view['status'] ?? '') !== 'open') return;
+            calls_notify_published($view);
+        },
+        'afterUpdate' => function (array $user, array $old, array $new): void {
+            // Brouillon → ouvert : on prévient les adhérents à ce moment-là.
+            if (($old['status'] ?? '') === 'draft' && ($new['status'] ?? '') === 'open') {
+                $spec = collection_spec('calls');
+                calls_notify_published(($spec['toView'])($new));
+            }
+        },
+        'listFilter' => function (array $u, array $qs): array {
+            if (calls_can_manage($u)) return [];
+            return [['status', '!=', 'draft']];
+        },
+        'canList' => fn(?array $u) => $u && (calls_can_manage($u) || (user_has_permission($u, 'calls_view') && $u['status'] === 'active')),
+        'canGet'  => function (?array $u, array $r): bool {
+            if (!$u) return false;
+            if (calls_can_manage($u)) return true;
+            return $r['status'] !== 'draft' && user_has_permission($u, 'calls_view') && $u['status'] === 'active';
+        },
+        'canCreate' => fn(?array $u, array $p) => $u && calls_can_manage($u),
+        'canUpdate' => fn(array $u, array $r, array $patch) => calls_can_manage($u),
+        'canDelete' => fn(array $u, array $r) => calls_can_manage($u),
+    ];
+
+    // ---------------- call_applications ----------------
+    // Candidatures des adhérents. Un adhérent ne voit que les siennes et ne
+    // peut que les retirer ; les gestionnaires (calls_manage) voient tout et
+    // changent le statut (présélection, retenue, non retenue).
+    $specs['call_applications'] = [
+        'table' => 'call_applications',
+        'idColumn' => 'id',
+        'orderBy' => ['created_at', 'DESC'],
+        'toView' => fn(array $r) => [
+            'id' => $r['id'],
+            'callId' => $r['call_id'],
+            'callTitle' => $r['call_title'],
+            'applicantUid' => $r['applicant_uid'],
+            'applicantName' => $r['applicant_name'],
+            'applicantEmail' => $r['applicant_email'],
+            'applicantPhone' => $r['applicant_phone'],
+            'motivation' => $r['motivation'],
+            'fileId' => $r['file_id'],
+            'fileName' => $r['file_name'],
+            'status' => $r['status'],
+            'adminNote' => $r['admin_note'],
+            'reviewedBy' => $r['reviewed_by'],
+            'reviewedAt' => iso_datetime($r['reviewed_at']),
+            'createdAt' => iso_datetime($r['created_at']),
+        ],
+        'toRow' => function (array $p) {
+            $row = [];
+            $map = [
+                'callId' => 'call_id', 'callTitle' => 'call_title',
+                'applicantUid' => 'applicant_uid', 'applicantName' => 'applicant_name',
+                'applicantEmail' => 'applicant_email', 'applicantPhone' => 'applicant_phone',
+                'motivation' => 'motivation', 'fileId' => 'file_id', 'fileName' => 'file_name',
+                'status' => 'status', 'adminNote' => 'admin_note', 'reviewedBy' => 'reviewed_by',
+            ];
+            foreach ($map as $k => $col) {
+                if (array_key_exists($k, $p)) $row[$col] = $p[$k];
+            }
+            if (array_key_exists('reviewedAt', $p)) {
+                $ts = $p['reviewedAt'] ? strtotime((string)$p['reviewedAt']) : false;
+                $row['reviewed_at'] = $ts ? gmdate('Y-m-d H:i:s', $ts) : null;
+            }
+            if (isset($row['status']) && !in_array($row['status'], CALL_APPLICATION_STATUSES, true)) {
+                json_error('invalid_input', 'Statut invalide.', 400);
+            }
+            return $row;
+        },
+        'validateCreate' => function (array $p): void {
+            if (empty($p['callId']) || !is_string($p['callId'])) json_error('invalid_input', 'Appel manquant.', 400);
+            if (empty($p['motivation']) || !is_string($p['motivation']) || trim($p['motivation']) === '') {
+                json_error('invalid_input', 'La lettre de motivation est requise.', 400);
+            }
+            if (mb_strlen((string)$p['motivation']) > 10000) {
+                json_error('invalid_input', 'Texte trop long (10 000 caractères max).', 400);
+            }
+            if (!empty($p['applicantEmail']) && !filter_var($p['applicantEmail'], FILTER_VALIDATE_EMAIL)) {
+                json_error('invalid_email', 'Email invalide.', 400);
+            }
+        },
+        'canCreate' => function (?array $u, array $p): bool {
+            if (!$u) return false;
+            if (!(is_admin($u) || user_has_permission($u, 'calls_apply'))) return false;
+            if ($u['status'] !== 'active' && !is_admin($u)) {
+                json_error('forbidden', 'Votre compte doit être actif pour candidater.', 403);
+            }
+            $stmt = db()->prepare('SELECT * FROM calls WHERE id = ? LIMIT 1');
+            $stmt->execute([(string)$p['callId']]);
+            $call = $stmt->fetch();
+            if (!$call || $call['status'] === 'draft') json_error('not_found', 'Appel introuvable.', 404);
+            if ($call['status'] !== 'open') json_error('call_closed', 'Cet appel est clos.', 409);
+            if (!empty($call['deadline']) && $call['deadline'] < date('Y-m-d')) {
+                json_error('call_closed', 'La date limite de candidature est dépassée.', 409);
+            }
+            $dup = db()->prepare('SELECT id, status FROM call_applications WHERE call_id = ? AND applicant_uid = ? LIMIT 1');
+            $dup->execute([(string)$p['callId'], $u['uid']]);
+            $existing = $dup->fetch();
+            if ($existing) {
+                if ($existing['status'] !== 'withdrawn') {
+                    json_error('already_applied', 'Vous avez déjà candidaté à cet appel.', 409);
+                }
+                // Candidature retirée : on la remplace par la nouvelle.
+                db()->prepare('DELETE FROM call_applications WHERE id = ?')->execute([$existing['id']]);
+            }
+            return true;
+        },
+        'beforeInsert' => function (array $p): array {
+            // Champs de confiance imposés côté serveur.
+            $user = current_user();
+            $p['applicantUid'] = $user['uid'];
+            $p['status'] = 'submitted';
+            unset($p['adminNote'], $p['reviewedBy'], $p['reviewedAt'], $p['id']);
+            $stmt = db()->prepare('SELECT title FROM calls WHERE id = ? LIMIT 1');
+            $stmt->execute([(string)$p['callId']]);
+            $p['callTitle'] = (string)($stmt->fetchColumn() ?: '');
+            if (empty($p['applicantName'])) $p['applicantName'] = $user['display_name'] ?? null;
+            // Email du compte : les emails de suivi ne partent que vers lui.
+            $p['applicantEmail'] = $user['email'] ?? null;
+            return $p;
+        },
+        'afterInsert' => function (array $row, array $view, array $payload): void {
+            push_notifications_to_users(calls_manager_uids(), [
+                'type'     => 'call_application',
+                'title'    => 'Nouvelle candidature : ' . (string)($view['callTitle'] ?? ''),
+                'body'     => (string)($view['applicantName'] ?? ''),
+                'link'     => '/espace-adherents?tab=admin-calls',
+                'icon'     => 'file-check',
+                'priority' => 'normal',
+                'data'     => ['applicationId' => $view['id'] ?? null],
+            ]);
+            calls_email_application_received($view);
+        },
+        'afterUpdate' => function (array $user, array $old, array $new): void {
+            if (($old['status'] ?? '') === ($new['status'] ?? '')) return;
+            if (!in_array($new['status'], ['shortlisted', 'accepted', 'rejected'], true)) return;
+            $labels = [
+                'shortlisted' => 'présélectionnée',
+                'accepted'    => 'retenue',
+                'rejected'    => 'non retenue',
+            ];
+            push_notifications_to_users([(string)$new['applicant_uid']], [
+                'type'     => 'call_application_status',
+                'title'    => 'Votre candidature a été ' . $labels[$new['status']],
+                'body'     => (string)($new['call_title'] ?? ''),
+                'link'     => '/espace-adherents?tab=calls',
+                'icon'     => $new['status'] === 'rejected' ? 'x-circle' : 'check-circle',
+                'priority' => $new['status'] === 'accepted' ? 'high' : 'normal',
+                'data'     => ['callId' => $new['call_id']],
+            ]);
+            calls_email_application_status($new, $labels[$new['status']]);
+        },
+        'listFilter' => function (array $u, array $qs): array {
+            if (calls_can_manage($u)) return [];
+            return [['applicant_uid', '=', $u['uid']]];
+        },
+        'canList' => fn(?array $u) => (bool)$u,
+        'canGet'  => fn(?array $u, array $r) => $u && (calls_can_manage($u) || $r['applicant_uid'] === $u['uid']),
+        'canUpdate' => function (array $u, array $r, array $patch): bool {
+            if (calls_can_manage($u)) {
+                // Les gestionnaires ne réécrivent pas le contenu du candidat.
+                foreach (array_keys($patch) as $k) {
+                    if (!in_array($k, ['status', 'adminNote', 'reviewedBy', 'reviewedAt'], true)) return false;
+                }
+                return true;
+            }
+            // Le candidat peut seulement retirer sa candidature tant qu'elle
+            // n'a pas été traitée.
+            return $r['applicant_uid'] === $u['uid']
+                && $r['status'] === 'submitted'
+                && array_keys($patch) === ['status']
+                && $patch['status'] === 'withdrawn';
+        },
+        'canDelete' => fn(array $u, array $r) => calls_can_manage($u),
     ];
 
     // ---------------- contact_messages ----------------
@@ -532,8 +998,8 @@ function build_specs(): array
             if (is_admin($u) || user_has_permission($u, 'library_manage')) return [];
             return [['archived', '=', 0]];
         },
-        'canList' => fn(?array $u) => $u && $u['status'] === 'active',
-        'canGet'  => fn(?array $u, array $r) => $u && $u['status'] === 'active'
+        'canList' => fn(?array $u) => is_active_member($u),
+        'canGet'  => fn(?array $u, array $r) => is_active_member($u)
             && (!(int)($r['archived'] ?? 0) || is_admin($u) || user_has_permission($u, 'library_manage')),
         'canCreate' => fn(?array $u, array $p) => $u && (is_admin($u) || user_has_permission($u, 'library_manage')),
         'canUpdate' => fn(array $u, array $r, array $patch) => is_admin($u) || user_has_permission($u, 'library_manage'),
@@ -1066,6 +1532,192 @@ function build_specs(): array
 }
 
 /**
+ * Helpers des appels à candidatures.
+ */
+const CALL_APPLICATION_STATUSES = ['submitted', 'shortlisted', 'accepted', 'rejected', 'withdrawn'];
+
+function calls_can_manage(array $u): bool
+{
+    return is_admin($u) || user_has_permission($u, 'calls_manage');
+}
+
+/**
+ * Adhérents actifs dont le rôle accorde $perm (admins et rôles « accès
+ * total » inclus). Retourne uid, email, display_name, first_name.
+ */
+function calls_users_with_permission(string $perm): array
+{
+    try {
+        $roleIds = ['admin', 'super-admin'];
+        foreach (db()->query('SELECT id, permissions, is_all_access FROM roles')->fetchAll() as $r) {
+            $perms = is_string($r['permissions']) ? (json_decode((string)$r['permissions'], true) ?: []) : (array)$r['permissions'];
+            if ((int)$r['is_all_access'] === 1 || (($perms[$perm] ?? false) === true)) $roleIds[] = (string)$r['id'];
+        }
+        $roleIds = array_values(array_unique($roleIds));
+        $in = implode(',', array_fill(0, count($roleIds), '?'));
+        $stmt = db()->prepare(
+            "SELECT uid, email, display_name, first_name FROM users
+              WHERE status = 'active' AND archived_at IS NULL AND role IN ($in)"
+        );
+        try {
+            $stmt->execute($roleIds);
+        } catch (Throwable $e) {
+            // Colonne archived_at absente sur une ancienne base.
+            $stmt = db()->prepare("SELECT uid, email, display_name, first_name FROM users WHERE status = 'active' AND role IN ($in)");
+            $stmt->execute($roleIds);
+        }
+        return $stmt->fetchAll();
+    } catch (Throwable $e) {
+        error_log('calls_users_with_permission: ' . $e->getMessage());
+        return [];
+    }
+}
+
+/** Uids des gestionnaires (admins + rôles personnalisés avec calls_manage). */
+function calls_manager_uids(): array
+{
+    $uids = admin_recipient_uids();
+    foreach (calls_users_with_permission('calls_manage') as $u) $uids[] = (string)$u['uid'];
+    return array_values(array_unique($uids));
+}
+
+function calls_site_url(string $path): string
+{
+    global $CONFIG;
+    return rtrim((string)($CONFIG['site']['url'] ?? ''), '/') . $path;
+}
+
+function calls_format_date(?string $date): string
+{
+    if (!$date) return 'sans date limite';
+    $ts = strtotime($date);
+    return $ts ? date('d/m/Y', $ts) : $date;
+}
+
+function calls_user_display_name(array $u): string
+{
+    return trim((string)($u['first_name'] ?? '')) ?: trim((string)($u['display_name'] ?? ''));
+}
+
+/** Email « nouvel appel » à tous les adhérents concernés (via la file). */
+function calls_email_published(array $view): void
+{
+    if (!notification_event_enabled('call_published')) return;
+    $summary = trim((string)($view['description'] ?? ''));
+    if (mb_strlen($summary) > 600) $summary = rtrim(mb_substr($summary, 0, 600)) . '…';
+    $vars = [
+        'title'     => (string)($view['title'] ?? ''),
+        'category'  => (string)($view['category'] ?? '—'),
+        'organizer' => (string)($view['organizer'] ?? 'AAJ'),
+        'deadline'  => calls_format_date($view['deadline'] ?? null),
+        'summary'   => $summary,
+        'callUrl'   => calls_site_url('/espace-adherents?tab=calls&open=' . rawurlencode((string)($view['id'] ?? ''))),
+    ];
+    $seen = [];
+    foreach (calls_users_with_permission('calls_view') as $u) {
+        $email = strtolower(trim((string)($u['email'] ?? '')));
+        if ($email === '' || isset($seen[$email])) continue;
+        if (!notification_email_opted_in((string)$u['uid'], 'call')) continue;
+        $seen[$email] = true;
+        $v = $vars + ['name' => calls_user_display_name($u)];
+        email_queue_add($email, calls_user_display_name($u),
+            notification_render('call_published', 'subject', $v),
+            notification_render('call_published', 'html', $v), 'call_published');
+    }
+    foreach (notification_extra_recipients('call_published') as $email) {
+        $email = strtolower($email);
+        if (isset($seen[$email])) continue;
+        $seen[$email] = true;
+        $v = $vars + ['name' => ''];
+        email_queue_add($email, '', notification_render('call_published', 'subject', $v),
+            notification_render('call_published', 'html', $v), 'call_published');
+    }
+}
+
+/** Accusé de réception au candidat + alerte aux gestionnaires. */
+function calls_email_application_received(array $view): void
+{
+    $event = 'call_application_received';
+    if (!notification_event_enabled($event)) return;
+    $stmt = db()->prepare('SELECT deadline FROM calls WHERE id = ? LIMIT 1');
+    $stmt->execute([(string)($view['callId'] ?? '')]);
+    $vars = [
+        'name'       => (string)($view['applicantName'] ?? ''),
+        'email'      => (string)($view['applicantEmail'] ?? ''),
+        'phone'      => (string)($view['applicantPhone'] ?? '—'),
+        'title'      => (string)($view['callTitle'] ?? ''),
+        'deadline'   => calls_format_date($stmt->fetchColumn() ?: null),
+        'motivation' => (string)($view['motivation'] ?? ''),
+        'callUrl'    => calls_site_url('/espace-adherents?tab=calls&open=' . rawurlencode((string)($view['callId'] ?? ''))),
+        'adminUrl'   => calls_site_url('/espace-adherents?tab=admin-calls&open=' . rawurlencode((string)($view['id'] ?? ''))),
+    ];
+    if ($vars['email'] !== '') {
+        email_queue_add($vars['email'], $vars['name'],
+            notification_render($event, 'applicantSubject', $vars),
+            notification_render($event, 'applicantHtml', $vars), $event);
+    }
+    $managerEmails = [];
+    foreach (calls_users_with_permission('calls_manage') as $u) {
+        if (!empty($u['email']) && notification_email_opted_in((string)$u['uid'], 'call_application')) {
+            $managerEmails[] = (string)$u['email'];
+        }
+    }
+    foreach (notification_admin_recipients($event, $managerEmails) as $email) {
+        email_queue_add($email, '', notification_render($event, 'adminSubject', $vars),
+            notification_render($event, 'adminHtml', $vars), $event);
+    }
+}
+
+/** Décision sur une candidature → email au candidat. */
+function calls_email_application_status(array $row, string $statusLabel): void
+{
+    $event = 'call_application_status_changed';
+    if (!notification_event_enabled($event)) return;
+    if (!notification_email_opted_in((string)$row['applicant_uid'], 'call_application_status')) return;
+    $stmt = db()->prepare('SELECT email, display_name, first_name FROM users WHERE uid = ? LIMIT 1');
+    $stmt->execute([(string)$row['applicant_uid']]);
+    $u = $stmt->fetch();
+    if (!$u || empty($u['email'])) return;
+    $vars = [
+        'name'        => calls_user_display_name($u) ?: (string)($row['applicant_name'] ?? ''),
+        'title'       => (string)($row['call_title'] ?? ''),
+        'status'      => (string)$row['status'],
+        'statusLabel' => $statusLabel,
+        'callUrl'     => calls_site_url('/espace-adherents?tab=calls&open=' . rawurlencode((string)$row['call_id'])),
+    ];
+    email_queue_add((string)$u['email'], $vars['name'],
+        notification_render($event, 'subject', $vars),
+        notification_render($event, 'html', $vars), $event);
+    foreach (notification_extra_recipients($event) as $email) {
+        email_queue_add($email, '', notification_render($event, 'subject', $vars),
+            notification_render($event, 'html', $vars), $event);
+    }
+}
+
+function calls_notify_published(array $view): void
+{
+    $deadline = (string)($view['deadline'] ?? '');
+    $body = trim((string)($view['organizer'] ?? ''));
+    if ($deadline !== '') {
+        $ts = strtotime($deadline);
+        $body .= ($body !== '' ? ' — ' : '') . 'Date limite : ' . ($ts ? date('d/m/Y', $ts) : $deadline);
+    }
+    // Seuls les comptes autorisés à consulter les appels (pas les comptes
+    // « partenaire », par exemple).
+    $uids = array_map(fn($u) => (string)$u['uid'], calls_users_with_permission('calls_view'));
+    push_notifications_to_users($uids, [
+        'type'     => 'call',
+        'title'    => 'Appel à candidatures : ' . (string)($view['title'] ?? ''),
+        'body'     => $body !== '' ? $body : null,
+        'link'     => '/espace-adherents?tab=calls',
+        'icon'     => 'megaphone',
+        'priority' => 'normal',
+        'data'     => ['callId' => $view['id'] ?? null],
+    ]);
+    calls_email_published($view);
+}
+
+/**
  * Helpers shared by chat collection specs.
  */
 function chat_channel_view(array $r): array
@@ -1127,7 +1779,8 @@ function chat_user_can_access_channel_row(array $u, array $r): bool
 {
     if (is_admin($u) || user_has_permission($u, 'chat_manage')) return true;
     if (($r['status'] ?? 'pending') !== 'approved') return $r['created_by'] === $u['uid'];
-    if ((int)($r['is_all_members'] ?? 0)) return true;
+    // Les comptes partenaires ne font pas partie des canaux « tous les membres ».
+    if ((int)($r['is_all_members'] ?? 0)) return !is_partner_account($u);
     $members = $r['member_uids'];
     if (is_string($members)) $members = json_decode($members, true) ?: [];
     return is_array($members) && in_array($u['uid'], $members, true);
@@ -1282,6 +1935,9 @@ function update_one(array $spec, string $id): void
     if (!($spec['canUpdate'])($user, $row, $patch)) {
         json_error('forbidden', 'Modification non autorisée.', 403);
     }
+    // Optional hook: validate / normalise the patch with knowledge of the
+    // caller and the current row (e.g. force re-review on content change).
+    if (isset($spec['beforeUpdate'])) $patch = ($spec['beforeUpdate'])($user, $row, $patch);
 
     $patchRow = ($spec['toRow'])($patch);
     if (!$patchRow) {
@@ -1297,7 +1953,15 @@ function update_one(array $spec, string $id): void
     $stmt->execute();
 
     $get->execute([$id]);
-    json_response(['item' => ($spec['toView'])($get->fetch())]);
+    $freshRow = $get->fetch();
+    if (isset($spec['afterUpdate'])) {
+        try {
+            ($spec['afterUpdate'])($user, $row, $freshRow);
+        } catch (Throwable $e) {
+            error_log('afterUpdate hook failed for ' . $spec['table'] . ': ' . $e->getMessage());
+        }
+    }
+    json_response(['item' => ($spec['toView'])($freshRow)]);
 }
 
 function delete_one(array $spec, string $id): void
@@ -1399,4 +2063,147 @@ HTML;
         'item' => ($spec['toView'])($fresh),
         'emailSent' => $emailSent,
     ]);
+}
+
+/* -----------------------------------------------------------------
+ * Espace publicitaire partenaires — helpers
+ * ----------------------------------------------------------------- */
+
+function partner_ads_is_manager(?array $u): bool
+{
+    return $u !== null && (is_admin($u) || user_has_permission($u, 'ads_manage'));
+}
+
+function partner_account_uid_visible(array $partnerRow): bool
+{
+    $u = current_user();
+    if (!$u) return false;
+    if (is_admin($u) || user_has_permission($u, 'partners_manage') || user_has_permission($u, 'ads_manage')) return true;
+    return !empty($partnerRow['account_uid']) && $partnerRow['account_uid'] === $u['uid'];
+}
+
+/** Garde uniquement les champs éditables (+ extras autorisés). */
+function partner_ads_whitelist(array $p, array $extra = []): array
+{
+    $editable = ['kind', 'title', 'description', 'imageUrl', 'imageFileId', 'linkUrl',
+                 'ctaLabel', 'promoCode', 'startsAt', 'endsAt'];
+    $keep = array_merge($editable, $extra);
+    return array_intersect_key($p, array_flip($keep));
+}
+
+function partner_ads_row_to_payload(array $r): array
+{
+    return [
+        'kind' => $r['kind'], 'title' => $r['title'], 'description' => $r['description'],
+        'imageUrl' => $r['image_url'], 'linkUrl' => $r['link_url'], 'ctaLabel' => $r['cta_label'],
+        'promoCode' => $r['promo_code'], 'startsAt' => $r['starts_at'], 'endsAt' => $r['ends_at'],
+    ];
+}
+
+function partner_ads_validate(array $p, bool $isCreate): void
+{
+    global $CONFIG;
+    $title = trim((string)($p['title'] ?? ''));
+    if ($title === '') json_error('invalid_input', 'Le titre est requis.', 400);
+    if (mb_strlen($title) > 120) json_error('invalid_input', 'Titre trop long (120 caractères max).', 400);
+    if (mb_strlen((string)($p['description'] ?? '')) > 300) {
+        json_error('invalid_input', 'Description trop longue (300 caractères max).', 400);
+    }
+    if (!in_array($p['kind'] ?? 'offer', ['offer', 'product'], true)) {
+        json_error('invalid_input', 'Type de publicité invalide.', 400);
+    }
+    // Le visuel doit provenir de nos propres uploads (pas de hotlink externe).
+    $img = (string)($p['imageUrl'] ?? '');
+    $base = rtrim((string)($CONFIG['site']['uploads_base'] ?? '/api/files'), '/') . '/';
+    if ($isCreate || array_key_exists('imageUrl', $p)) {
+        if ($img === '' || strpos($img, $base) !== 0) {
+            json_error('invalid_input', 'Visuel requis (image déposée via le formulaire).', 400);
+        }
+    }
+    $link = trim((string)($p['linkUrl'] ?? ''));
+    if ($link !== '') {
+        $scheme = strtolower((string)parse_url($link, PHP_URL_SCHEME));
+        if (!filter_var($link, FILTER_VALIDATE_URL) || !in_array($scheme, ['http', 'https'], true)) {
+            json_error('invalid_input', 'Lien invalide : utilisez une adresse http(s)://', 400);
+        }
+    }
+    foreach (['startsAt', 'endsAt'] as $k) {
+        $v = (string)($p[$k] ?? '');
+        if ($v !== '' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $v)) {
+            json_error('invalid_input', 'Date invalide (AAAA-MM-JJ).', 400);
+        }
+    }
+    if (!empty($p['startsAt']) && !empty($p['endsAt']) && $p['endsAt'] < $p['startsAt']) {
+        json_error('invalid_input', 'La date de fin précède la date de début.', 400);
+    }
+    if (mb_strlen((string)($p['ctaLabel'] ?? '')) > 40) json_error('invalid_input', 'Libellé du bouton trop long.', 400);
+    if (mb_strlen((string)($p['promoCode'] ?? '')) > 40) json_error('invalid_input', 'Code promo trop long.', 400);
+}
+
+/** Publiée et dans sa période de diffusion. */
+function partner_ads_is_live(array $r): bool
+{
+    if (($r['status'] ?? '') !== 'approved') return false;
+    $today = gmdate('Y-m-d');
+    if (!empty($r['starts_at']) && $r['starts_at'] > $today) return false;
+    if (!empty($r['ends_at']) && $r['ends_at'] < $today) return false;
+    return true;
+}
+
+function partner_ads_load_partner_by_id(string $id): ?array
+{
+    $stmt = db()->prepare('SELECT * FROM partners WHERE id = ? LIMIT 1');
+    $stmt->execute([$id]);
+    return $stmt->fetch() ?: null;
+}
+
+function partner_ads_load_partner_for_account(string $uid): ?array
+{
+    try {
+        $stmt = db()->prepare('SELECT * FROM partners WHERE account_uid = ? LIMIT 1');
+        $stmt->execute([$uid]);
+        return $stmt->fetch() ?: null;
+    } catch (Throwable $e) {
+        return null; // colonne absente sur une base non migrée
+    }
+}
+
+/** Admins + rôles disposant de ads_manage. */
+function partner_ads_manager_uids(): array
+{
+    $uids = admin_recipient_uids();
+    try {
+        $roles = [];
+        foreach (db()->query('SELECT id, permissions, is_all_access FROM roles')->fetchAll() as $role) {
+            $perms = json_decode((string)$role['permissions'], true) ?: [];
+            if ((int)$role['is_all_access'] || !empty($perms['ads_manage'])) $roles[] = (string)$role['id'];
+        }
+        if ($roles) {
+            $in = implode(',', array_fill(0, count($roles), '?'));
+            $stmt = db()->prepare("SELECT uid FROM users WHERE status = 'active' AND role IN ($in)");
+            $stmt->execute($roles);
+            foreach ($stmt->fetchAll() as $row) $uids[] = (string)$row['uid'];
+        }
+    } catch (Throwable $e) {
+        error_log('partner_ads_manager_uids: ' . $e->getMessage());
+    }
+    return array_values(array_unique($uids));
+}
+
+/**
+ * POST /collections/partner_ads/<id>/click
+ * Compteur de clics (statistique fournie au partenaire). Seuls les clics
+ * d'adhérents sur une publicité en ligne sont comptés.
+ */
+function partner_ads_track_click(string $id): void
+{
+    $u = require_auth();
+    $stmt = db()->prepare('SELECT * FROM partner_ads WHERE id = ? LIMIT 1');
+    $stmt->execute([$id]);
+    $row = $stmt->fetch();
+    if (!$row) json_error('not_found', 'Publicité introuvable.', 404);
+    if (is_active_member($u) && !is_admin($u) && $row['owner_uid'] !== $u['uid'] && partner_ads_is_live($row)) {
+        db()->prepare('UPDATE partner_ads SET clicks = clicks + 1 WHERE id = ?')->execute([$id]);
+    }
+    json_response(['ok' => true]);
 }
