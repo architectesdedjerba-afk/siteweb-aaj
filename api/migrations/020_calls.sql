@@ -1,4 +1,4 @@
--- Migration 018 — Appels à candidatures
+-- Migration 020 — Appels à candidatures
 -- Ajoute les tables `calls` (appels publiés par l'administration) et
 -- `call_applications` (candidatures déposées par les adhérents).
 -- Voir schema.sql pour la définition canonique. Idempotent : safe à relancer.

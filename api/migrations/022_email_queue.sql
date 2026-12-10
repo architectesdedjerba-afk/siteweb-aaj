@@ -1,4 +1,4 @@
--- Migration 020 — File d'attente des emails
+-- Migration 022 — File d'attente des emails
 -- Les envois en nombre (ex. publication d'un appel à candidatures) sont mis
 -- en file puis expédiés par petits lots après la réponse HTTP (ou par cron
 -- via api/scripts/process-email-queue.php). Idempotent.

@@ -140,6 +140,7 @@ import { CallsView } from '../components/calls/CallsView';
 import { CallsAdmin } from '../components/calls/CallsAdmin';
 import { useCallsData } from '../components/calls/useCallsData';
 import { isCallAcceptingApplications } from '../components/calls/callsShared';
+import { MemberDirectory } from '../components/directory/MemberDirectory';
 import { uploadFile, deleteFile } from '../lib/storage';
 import { SearchableSelect } from '../components/SearchableSelect';
 import { PhotoCropperModal } from '../components/PhotoCropperModal';
@@ -181,11 +182,16 @@ import { api as apiClient } from '../lib/api';
 import { isMobileApp } from '../lib/appMode';
 import { useNotifications } from '../lib/NotificationContext';
 import { useToast } from '../lib/toast';
+import { AdCarousel, AdShowcase, AdSidebarSlot } from '../components/ads/AdSpace';
+import { PartnerAdsPortal } from '../components/ads/PartnerAdsPortal';
+import { AdsAdmin } from '../components/ads/AdsAdmin';
+import { useLiveAds } from '../lib/partnerAds';
 import {
   DEFAULT_PAGE_COMITE,
   loadPageComite,
   type PageComiteContent,
 } from '../lib/pageContent';
+import { isCotisationUpToDate, isCotisationInGrace } from '../lib/cotisation';
 import { PartnerApplicationsPanel } from '../components/PartnerApplicationsPanel';
 
 /**
@@ -317,7 +323,6 @@ export const MemberSpacePage = () => {
   const { openPanel: openNotifPanel } = useNotifications();
   const { info: toastInfo } = useToast();
   const [isSaving, setIsSaving] = useState(false);
-  const [annuaireViewMode, setAnnuaireViewMode] = useState<'grid' | 'list'>('grid');
   const [editingMember, setEditingMember] = useState<any>(null);
   const [editSelectedYears, setEditSelectedYears] = useState<string[]>([]);
   const [editBulkAmount, setEditBulkAmount] = useState<string>('');
@@ -473,17 +478,29 @@ export const MemberSpacePage = () => {
     return Date.now() < expiresMs ? ('in-trial' as const) : ('expired' as const);
   })();
   // Accès réservé aux adhérents à jour : un membre dont la cotisation de
-  // l'année en cours n'est pas payée est bloqué (même écran que la fin
+  // l'année en cours n'est pas payée (après le délai de grâce) est bloqué (même écran que la fin
   // d'essai). Exemptés : admins / représentants / super-admin, comptes
   // d'administration externes (INP) et membres en période d'essai de 24h.
   const cotisationBlocked = (() => {
     if (!userProfile || mustChangePassword) return false;
     if (isAdmin || isRepresentative) return false;
     if (userProfile.role === 'agent-administration') return false;
+    // Les comptes partenaires (sponsors) ne paient pas de cotisation.
+    if (userProfile.role === 'partner') return false;
     if (trialState === 'pre-use' || trialState === 'in-trial' || trialState === 'expired') return false;
-    const yearLabel = String(new Date().getFullYear());
-    return !userProfile.cotisations?.[yearLabel]?.paid;
+    // Délai de grâce jusqu'au 31 mars si l'année précédente est payée.
+    return !isCotisationUpToDate(userProfile.cotisations);
   })();
+  // Délai de grâce (1er janvier → 31 mars) : simple rappel, non bloquant.
+  const cotisationGraceReminder =
+    !!userProfile &&
+    !mustChangePassword &&
+    !isAdmin &&
+    !isRepresentative &&
+    userProfile.role !== 'agent-administration' &&
+    userProfile.role !== 'partner' &&
+    trialState === 'none' &&
+    isCotisationInGrace(userProfile.cotisations);
   const trialFirstUsedMs = dateFieldToMs(userProfile?.trialFirstUsedAt);
   const trialExpiresAtMs = Number.isFinite(trialFirstUsedMs)
     ? trialFirstUsedMs + 24 * 60 * 60 * 1000
@@ -534,12 +551,40 @@ export const MemberSpacePage = () => {
         (a) => a.callId === c.id && a.applicantUid === user?.uid && a.status !== 'withdrawn'
       )
   ).length;
+  // Espace publicitaire partenaires. Les comptes « partner » (accès limité)
+  // ne voient pas la vitrine adhérents, seulement leur portail.
+  const isPartnerAccount = userProfile?.role === 'partner';
+  const liveAds = useLiveAds(
+    Boolean(user) && !isPartnerAccount && (isAdmin || userProfile?.status === 'active')
+  );
+  const canManageAds = can('ads_manage');
+  const [adsPendingCount, setAdsPendingCount] = useState(0);
+  useEffect(() => {
+    if (!user || !canManageAds) {
+      setAdsPendingCount(0);
+      return;
+    }
+    let cancelled = false;
+    const fetchCount = () =>
+      apiClient
+        .list('partner_ads', { where: [['status', '=', 'pending']] })
+        .then((r) => !cancelled && setAdsPendingCount(r.items.length))
+        .catch(() => {});
+    fetchCount();
+    const iv = setInterval(fetchCount, 60_000);
+    return () => {
+      cancelled = true;
+      clearInterval(iv);
+    };
+  }, [user, canManageAds]);
 
   const chatModerator = isAdmin || userRole?.permissions?.chat_manage === true;
   // Only the admin "Modération Discussions" tab badge is needed here; the
   // floating widget computes its own unread count for members.
   const { pendingApproval: chatPendingApprovals } = useChatBadge(
-    user?.uid ?? null,
+    // Seulement pour les rôles ayant accès à la messagerie (pas les
+    // comptes partenaires) — et une fois le rôle chargé.
+    chatModerator || can('chat_use') ? (user?.uid ?? null) : null,
     chatModerator
   );
 
@@ -664,6 +709,7 @@ export const MemberSpacePage = () => {
       jobs: 'jobs_view',
       calls: 'calls_view',
       unesco: 'unesco_view',
+      'partner-ads': 'ads_submit',
       settings: null,
     };
     const currentPerm = tabPerm[activeTab];
@@ -678,6 +724,7 @@ export const MemberSpacePage = () => {
       'jobs',
       'calls',
       'unesco',
+      'partner-ads',
       'documents',
       'settings',
     ];
@@ -1751,12 +1798,12 @@ export const MemberSpacePage = () => {
   // Annuaire : uniquement les adhérents actifs à jour de leur cotisation de
   // l'année en cours. Les comptes techniques (super-admin, agents
   // d'administration externes type INP) ne sont pas des adhérents.
-  const NON_MEMBER_ROLES = ['super-admin', 'agent-administration'];
+  const NON_MEMBER_ROLES = ['super-admin', 'agent-administration', 'partner'];
   const annuaireMembers = allUsers.filter(
     (m) =>
       m.status === 'active' &&
       !NON_MEMBER_ROLES.includes(m.role) &&
-      !!m.cotisations?.[currentYearLabel]?.paid
+      isCotisationUpToDate(m.cotisations)
   );
 
   const openMemberEditor = (member: any) => {
@@ -2758,8 +2805,13 @@ export const MemberSpacePage = () => {
             { id: 'jobs', icon: <Briefcase size={18} />, label: 'Emplois & Stages', badge: 0, perm: 'jobs_view' },
             { id: 'calls', icon: <Megaphone size={18} />, label: 'Appels à candidatures', badge: callsToDiscover, perm: 'calls_view' },
             { id: 'unesco', icon: <Landmark size={18} />, label: 'Djerba UNESCO', badge: 0, perm: 'unesco_view' },
+            { id: 'partner-ads', icon: <Megaphone size={18} />, label: 'Mes publicités', badge: 0, perm: 'ads_submit' },
             { id: 'settings', icon: <Settings size={18} />, label: 'Mon Profil', badge: 0, perm: null },
-          ].filter((item) => item.perm === null || can(item.perm)).map((item) => (
+          ]
+            // « Mes publicités » est le portail des comptes partenaires ; les
+            // gestionnaires passent par « Publicités Partenaires ».
+            .filter((item) => !(item.id === 'partner-ads' && canManageAds))
+            .filter((item) => item.perm === null || can(item.perm)).map((item) => (
             <button
               key={item.id}
               onClick={() => selectTab(item.id)}
@@ -2794,6 +2846,7 @@ export const MemberSpacePage = () => {
             Contacter l&apos;administration
           </button>
         </div>
+        <AdSidebarSlot ads={liveAds} />
         {(() => {
           const adminItems = [
             { id: 'admin-roles', icon: <KeyRound size={18} />, label: 'Rôles & Permissions', perm: 'roles_manage' },
@@ -2806,6 +2859,13 @@ export const MemberSpacePage = () => {
               badge: membershipApplications.filter((a: any) => (a.status || 'pending') === 'pending').length,
             },
             { id: 'admin-partners', icon: <Shield size={18} />, label: 'Gérer Partenaires', perm: 'partners_manage' },
+            {
+              id: 'admin-ads',
+              icon: <Megaphone size={18} />,
+              label: 'Publicités Partenaires',
+              perm: 'ads_manage',
+              badge: adsPendingCount,
+            },
             {
               id: 'admin-profile-requests',
               icon: <CheckCircle2 size={18} />,
@@ -3101,6 +3161,23 @@ export const MemberSpacePage = () => {
           </div>
         )}
         <div className="w-full px-3 sm:px-4 md:px-6 lg:px-8 xl:px-10 py-4 md:py-6">
+          {cotisationGraceReminder && (
+            <div className="mb-4 p-4 rounded border border-amber-200 bg-amber-50 text-amber-900 flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4">
+              <Clock size={18} className="flex-shrink-0" />
+              <p className="text-[11px] font-black uppercase tracking-widest leading-relaxed">
+                Cotisation {new Date().getFullYear()} à régler avant le 31 mars — passé
+                ce délai, l&apos;accès à l&apos;espace adhérents sera suspendu.
+              </p>
+              {comite.members.some((m) => m.treasurer && m.phone) && (
+                <p className="sm:ml-auto text-[11px] font-bold">
+                  {comite.members
+                    .filter((m) => m.treasurer && m.phone)
+                    .map((m) => `${m.name} : ${m.phone}`)
+                    .join(' · ')}
+                </p>
+              )}
+            </div>
+          )}
           {/* Header Dashboard */}
           <div className="flex flex-col md:flex-row md:items-center justify-between mb-6 pb-4 border-b border-aaj-border">
             <div>
@@ -3114,12 +3191,14 @@ export const MemberSpacePage = () => {
             <div className="mt-4 md:mt-0 flex flex-wrap items-center gap-3 sm:gap-4">
               <div className="text-right">
                 <span className="block text-[10px] uppercase font-black tracking-widest text-aaj-gray">
-                  Statut Adhérent
+                  {isPartnerAccount ? 'Statut' : 'Statut Adhérent'}
                 </span>
                 <span className="text-sm font-bold text-aaj-royal uppercase tracking-widest">
                   {userProfile?.role === 'admin'
                     ? 'Administrateur'
-                    : userProfile?.role === 'representative'
+                    : isPartnerAccount
+                      ? 'Partenaire'
+                      : userProfile?.role === 'representative'
                       ? 'Représentant'
                       : 'Membre Actif 2026'}
                 </span>
@@ -3234,6 +3313,12 @@ export const MemberSpacePage = () => {
                         </div>
                       </div>
                     </div>
+
+                    {/* Espace publicitaire : offres & nouveaux produits des partenaires */}
+                    <AdCarousel
+                      ads={liveAds}
+                      onSeeAll={can('partners_view') ? () => setActiveTab('member-partners') : undefined}
+                    />
 
                     {/* Quick Access Stats */}
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
@@ -3370,145 +3455,7 @@ export const MemberSpacePage = () => {
                     exit={{ opacity: 0, x: -10 }}
                     className="space-y-8"
                   >
-                    <div className="flex flex-col md:flex-row justify-between md:items-center gap-6 mb-8 pb-6 border-b border-aaj-border">
-                      <h2 className="text-2xl font-black uppercase tracking-tighter">
-                        Annuaire des Adhérents
-                      </h2>
-                      <div className="flex items-center gap-6">
-                        <div className="flex bg-slate-100 p-1 rounded">
-                          <button
-                            onClick={() => setAnnuaireViewMode('grid')}
-                            className={`p-2 rounded transition-all ${annuaireViewMode === 'grid' ? 'bg-white shadow text-aaj-royal' : 'text-aaj-gray hover:text-aaj-dark'}`}
-                          >
-                            <Grid size={16} />
-                          </button>
-                          <button
-                            onClick={() => setAnnuaireViewMode('list')}
-                            className={`p-2 rounded transition-all ${annuaireViewMode === 'list' ? 'bg-white shadow text-aaj-royal' : 'text-aaj-gray hover:text-aaj-dark'}`}
-                          >
-                            <List size={16} />
-                          </button>
-                        </div>
-                        <div className="text-[10px] font-black uppercase tracking-widest text-aaj-gray">
-                          {annuaireMembers.length} Architectes
-                        </div>
-                      </div>
-                    </div>
-
-                    {annuaireViewMode === 'grid' ? (
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                        {annuaireMembers
-                          .map((member) => (
-                            <div
-                              key={member.uid}
-                              className="p-6 border border-aaj-border rounded bg-white hover:shadow-xl transition-shadow group"
-                            >
-                              <div className="flex gap-6">
-                                <div className="w-16 h-16 bg-slate-50 border border-aaj-border rounded flex items-center justify-center text-aaj-royal group-hover:bg-aaj-royal group-hover:text-white transition-colors overflow-hidden">
-                                  {member.photoBase64 ? (
-                                    <img
-                                      src={member.photoBase64}
-                                      alt={member.displayName}
-                                      className="w-full h-full object-cover"
-                                    />
-                                  ) : (
-                                    <UserCircle size={32} />
-                                  )}
-                                </div>
-                                <div className="flex-1">
-                                  <h3 className="text-lg font-black uppercase tracking-tight mb-1">
-                                    {member.displayName}
-                                  </h3>
-                                  <p className="text-[10px] font-black text-aaj-royal uppercase tracking-widest mb-4">
-                                    {member.category}
-                                  </p>
-                                  <div className="space-y-2">
-                                    {member.mobile && (
-                                      <div className="flex items-center gap-2 text-[11px] text-aaj-gray font-bold uppercase tracking-wide">
-                                        <Phone size={12} /> {member.mobile}
-                                      </div>
-                                    )}
-                                    <div className="flex items-center gap-2 text-[11px] text-aaj-gray font-bold uppercase tracking-wide">
-                                      <Mail size={12} /> {member.email}
-                                    </div>
-                                    {member.address && (
-                                      <div className="flex items-center gap-2 text-[11px] text-aaj-gray font-bold uppercase tracking-wide">
-                                        <MapPin size={12} /> {member.address}
-                                      </div>
-                                    )}
-                                  </div>
-                                </div>
-                              </div>
-                            </div>
-                          ))}
-                      </div>
-                    ) : (
-                      <div className="border border-aaj-border rounded overflow-hidden">
-                        <table className="w-full text-left border-collapse">
-                          <thead className="bg-slate-50 border-b border-aaj-border">
-                            <tr>
-                              <th className="p-4 text-[10px] font-black uppercase tracking-widest text-aaj-gray">
-                                Architecte
-                              </th>
-                              <th className="p-4 text-[10px] font-black uppercase tracking-widest text-aaj-gray">
-                                Contact
-                              </th>
-                              <th className="p-4 text-[10px] font-black uppercase tracking-widest text-aaj-gray text-right">
-                                Localité
-                              </th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-aaj-border">
-                            {annuaireMembers
-                              .map((member) => (
-                                <tr
-                                  key={member.uid}
-                                  className="hover:bg-slate-50/50 transition-all group"
-                                >
-                                  <td className="p-4">
-                                    <div className="flex items-center gap-3">
-                                      <div className="w-8 h-8 rounded bg-slate-100 flex items-center justify-center text-aaj-gray group-hover:text-aaj-royal transition-colors overflow-hidden">
-                                        {member.photoBase64 ? (
-                                          <img
-                                            src={member.photoBase64}
-                                            alt={member.displayName}
-                                            className="w-full h-full object-cover"
-                                          />
-                                        ) : (
-                                          <UserCircle size={18} />
-                                        )}
-                                      </div>
-                                      <div>
-                                        <p className="text-sm font-black uppercase tracking-tight">
-                                          {member.displayName}
-                                        </p>
-                                        <p className="text-[9px] text-aaj-royal font-black uppercase tracking-widest">
-                                          {member.category}
-                                        </p>
-                                      </div>
-                                    </div>
-                                  </td>
-                                  <td className="p-4">
-                                    <div className="space-y-1">
-                                      <p className="text-[10px] font-bold text-aaj-dark uppercase">
-                                        {member.email}
-                                      </p>
-                                      <p className="text-[10px] font-bold text-aaj-gray uppercase">
-                                        {member.mobile || 'N/A'}
-                                      </p>
-                                    </div>
-                                  </td>
-                                  <td className="p-4 text-right">
-                                    <span className="text-[10px] font-black uppercase tracking-widest text-aaj-dark">
-                                      {member.address || 'N/A'}
-                                    </span>
-                                  </td>
-                                </tr>
-                              ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    )}
+                    <MemberDirectory members={annuaireMembers} />
                   </motion.div>
                 )}
 
@@ -5863,6 +5810,28 @@ export const MemberSpacePage = () => {
                   </motion.div>
                 )}
 
+                {activeTab === 'partner-ads' && can('ads_submit') && user && (
+                  <motion.div
+                    key="partner-ads"
+                    initial={{ opacity: 0, x: 10 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: -10 }}
+                  >
+                    <PartnerAdsPortal uid={user.uid} />
+                  </motion.div>
+                )}
+
+                {activeTab === 'admin-ads' && can('ads_manage') && (
+                  <motion.div
+                    key="admin-ads"
+                    initial={{ opacity: 0, x: 10 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: -10 }}
+                  >
+                    <AdsAdmin canCreateAccounts={can('accounts_create')} />
+                  </motion.div>
+                )}
+
                 {activeTab === 'admin-messages' && can('messages_inbox') && (
                   <motion.div
                     key="admin-messages"
@@ -6600,7 +6569,7 @@ export const MemberSpacePage = () => {
                 )}
                 {activeTab === 'admin-comite' && can('config_manage') && (
                   <Suspense fallback={<TabLoader />}>
-                    <ComiteEditor />
+                    <ComiteEditor members={allUsers} />
                   </Suspense>
                 )}
                 {activeTab === 'admin-page-about' && can('config_manage') && (
@@ -6646,6 +6615,8 @@ export const MemberSpacePage = () => {
                         </button>
                       </div>
                     </div>
+
+                    <AdShowcase ads={liveAds} />
 
                     {partnersViewMode === 'grid' ? (
                       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8">
@@ -7921,9 +7892,11 @@ export const MemberSpacePage = () => {
             two near-identical messaging icons. Lazy-loaded : pas de fallback
             visible (le widget est en bas-droite, son apparition différée
             d'~50ms est invisible). */}
-        <Suspense fallback={null}>
-          <ChatFloatingWidget />
-        </Suspense>
+        {can('chat_use') && (
+          <Suspense fallback={null}>
+            <ChatFloatingWidget />
+          </Suspense>
+        )}
 
         {/* Overlay sidebar — portaled to <body> so `position: fixed`
             anchors to the viewport regardless of any transform / filter /

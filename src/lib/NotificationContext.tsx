@@ -588,6 +588,8 @@ const TYPE_TARGET_TAB: Record<string, string> = {
   call: 'calls',
   call_application: 'admin-calls',
   call_application_status: 'calls',
+  partner_ad_submitted: 'admin-ads',
+  partner_ad_reviewed: 'partner-ads',
 };
 
 const DATA_ID_KEYS = ['applicationId', 'requestId', 'messageId', 'pvId', 'permitId', 'callId'];

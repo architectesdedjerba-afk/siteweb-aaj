@@ -5,7 +5,8 @@
 
 import { useEffect, useState } from "react";
 import { motion } from "motion/react";
-import { Users, Award, Landmark, Calendar, Phone } from "lucide-react";
+import { Users, Award, Landmark, Calendar } from "lucide-react";
+import { ComiteGrid, ComiteHistory } from "../components/ComiteSections";
 import bureauImg from "../img/bureau2527.jpg";
 import localImg from "../img/AAJ Local.jpg";
 import {
@@ -29,7 +30,14 @@ export const AboutPage = () => {
       if (!cancelled) setContent(c);
     });
     loadPageComite().then((c) => {
-      if (!cancelled) setComite(c);
+      if (cancelled) return;
+      setComite(c);
+      // Lien « Voir les anciens comités » (/aaj#historique-comites) : la
+      // section n'existe qu'une fois les données chargées.
+      const hash = window.location.hash.slice(1);
+      if (hash) {
+        setTimeout(() => document.getElementById(hash)?.scrollIntoView({ behavior: "smooth" }), 150);
+      }
     });
     return () => {
       cancelled = true;
@@ -154,27 +162,20 @@ export const AboutPage = () => {
                 <p className="mt-4 text-[11px] font-black uppercase tracking-[3px] text-aaj-gray">{comite.mandate}</p>
               )}
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 border-l border-t border-aaj-border">
-              {comite.members
-                .filter((m) => m.name.trim())
-                .map((m, i) => (
-                  <div key={i} className="p-8 border-r border-b border-aaj-border">
-                    <span className="text-[10px] uppercase tracking-[3px] text-aaj-royal font-black block mb-3">{m.role}</span>
-                    <p className="text-lg font-black uppercase tracking-tight text-aaj-dark">{m.name}</p>
-                    {m.city && (
-                      <p className="text-[10px] uppercase tracking-widest text-aaj-gray font-bold mt-1">{m.city}</p>
-                    )}
-                    {m.phonePublic && m.phone && (
-                      <a
-                        href={`tel:${m.phone.replace(/[^0-9+]/g, "")}`}
-                        className="mt-3 inline-flex items-center gap-1.5 text-sm font-bold text-aaj-royal"
-                      >
-                        <Phone size={12} /> {m.phone}
-                      </a>
-                    )}
-                  </div>
-                ))}
+            <ComiteGrid comite={comite} />
+          </div>
+        </section>
+      )}
+
+      {/* Historique des anciens comités */}
+      {comite.history.length > 0 && (
+        <section className="py-24 border-t border-aaj-border" id="historique-comites">
+          <div className="max-w-7xl mx-auto px-6">
+            <div className="mb-10">
+              <span className="text-[10px] uppercase tracking-[3px] text-aaj-royal font-black mb-4 block">Historique</span>
+              <h2 className="text-3xl md:text-5xl font-black uppercase tracking-tighter leading-none">Les anciens comités</h2>
             </div>
+            <ComiteHistory comite={comite} />
           </div>
         </section>
       )}

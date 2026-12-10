@@ -8,7 +8,15 @@ import { Link } from "react-router-dom";
 import { motion } from "motion/react";
 import { ArrowRight, Users, Award, Landmark, Calendar } from "lucide-react";
 import heroImage from "../img/logo.png";
-import { DEFAULT_PAGE_HOME, loadPageHome, type PageHomeContent } from "../lib/pageContent";
+import {
+  DEFAULT_PAGE_HOME,
+  DEFAULT_PAGE_COMITE,
+  loadPageHome,
+  loadPageComite,
+  type PageHomeContent,
+  type PageComiteContent,
+} from "../lib/pageContent";
+import { ComiteGrid } from "../components/ComiteSections";
 
 const STAT_ICONS = [Users, Award, Landmark, Calendar];
 
@@ -16,11 +24,15 @@ const SPONSOR_BACKGROUNDS = ["bg-aaj-dark", "bg-aaj-royal", "bg-aaj-gray"];
 
 export const HomePage = () => {
   const [content, setContent] = useState<PageHomeContent>(DEFAULT_PAGE_HOME);
+  const [comite, setComite] = useState<PageComiteContent>(DEFAULT_PAGE_COMITE);
 
   useEffect(() => {
     let cancelled = false;
     loadPageHome().then((c) => {
       if (!cancelled) setContent(c);
+    });
+    loadPageComite().then((c) => {
+      if (!cancelled) setComite(c);
     });
     return () => {
       cancelled = true;
@@ -183,6 +195,36 @@ export const HomePage = () => {
               </Link>
             </div>
           </section>
+
+          {/* Comité directeur en exercice — géré dans l'espace adhérents */}
+          {comite.members.some((m) => m.name.trim()) && (
+            <section className="border-t border-aaj-border p-10 lg:p-16" id="comite-directeur">
+              <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-10">
+                <div>
+                  <span className="text-[10px] uppercase tracking-[3px] text-aaj-royal font-black mb-3 block">
+                    {comite.eyebrow}
+                  </span>
+                  <h2 className="text-3xl md:text-4xl font-black uppercase tracking-tighter leading-none">
+                    {comite.title}
+                  </h2>
+                  {comite.mandate && (
+                    <p className="mt-3 text-[11px] font-black uppercase tracking-[3px] text-aaj-gray">
+                      {comite.mandate}
+                    </p>
+                  )}
+                </div>
+                {comite.history.length > 0 && (
+                  <Link
+                    to="/aaj#historique-comites"
+                    className="inline-flex items-center gap-3 text-[10px] font-black text-aaj-royal uppercase tracking-[3px] hover:gap-4 transition-all"
+                  >
+                    Voir les anciens comités <ArrowRight size={14} aria-hidden="true" />
+                  </Link>
+                )}
+              </div>
+              <ComiteGrid comite={comite} compact />
+            </section>
+          )}
 
           {/* Bottom CTA */}
           <section className="border-t border-aaj-border bg-aaj-dark text-white p-10 lg:p-16">
