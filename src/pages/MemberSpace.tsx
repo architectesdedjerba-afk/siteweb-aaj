@@ -235,6 +235,16 @@ const formatReplyTimestamp = (raw: any): string => {
   );
 };
 
+// Les champs `…At` arrivent soit en chaîne ISO, soit en objet Timestamp
+// (cf. src/lib/firebase.ts) : `new Date(timestamp)` donnerait NaN.
+const dateFieldToMs = (v: any): number => {
+  if (!v) return NaN;
+  if (typeof v === 'number') return v;
+  if (typeof v.toMillis === 'function') return v.toMillis();
+  if (v instanceof Date) return v.getTime();
+  return new Date(v).getTime();
+};
+
 export const MemberSpacePage = () => {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
@@ -409,12 +419,16 @@ export const MemberSpacePage = () => {
     if (isAdmin || isRepresentative) return 'none' as const;
     const startedAtRaw = userProfile.trialStartedAt;
     if (!startedAtRaw) return 'none' as const;
-    const yearLabel = String(new Date().getFullYear());
-    const currentYearPaid = !!userProfile.cotisations?.[yearLabel]?.paid;
-    if (currentYearPaid) return 'none' as const;
+    // Dès qu'une cotisation a été réglée (quelle que soit l'année), l'essai
+    // est terminé : sinon, au 1er janvier, un ancien membre "essai" qui a
+    // payé l'année précédente serait bloqué alors que les autres non.
+    const anyPaid = Object.values(userProfile.cotisations ?? {}).some(
+      (c: any) => !!c?.paid
+    );
+    if (anyPaid) return 'none' as const;
     const firstUsedRaw = userProfile.trialFirstUsedAt;
     if (!firstUsedRaw) return 'pre-use' as const;
-    const firstUsedMs = new Date(firstUsedRaw).getTime();
+    const firstUsedMs = dateFieldToMs(firstUsedRaw);
     if (!Number.isFinite(firstUsedMs)) return 'pre-use' as const;
     const expiresMs = firstUsedMs + 24 * 60 * 60 * 1000;
     return Date.now() < expiresMs ? ('in-trial' as const) : ('expired' as const);
@@ -431,32 +445,15 @@ export const MemberSpacePage = () => {
     const yearLabel = String(new Date().getFullYear());
     return !userProfile.cotisations?.[yearLabel]?.paid;
   })();
-  const trialExpiresAtMs =
-    userProfile?.trialFirstUsedAt
-      ? new Date(userProfile.trialFirstUsedAt).getTime() + 24 * 60 * 60 * 1000
-      : null;
+  const trialFirstUsedMs = dateFieldToMs(userProfile?.trialFirstUsedAt);
+  const trialExpiresAtMs = Number.isFinite(trialFirstUsedMs)
+    ? trialFirstUsedMs + 24 * 60 * 60 * 1000
+    : null;
 
-  // Stamp trial_first_used_at the first time the dashboard renders for a
-  // user whose admin granted them the 24h trial. Done after the forced
-  // password change so the first-login modal doesn't burn part of the 24h.
-  useEffect(() => {
-    if (trialState !== 'pre-use') return;
-    const uid = userProfile?.uid;
-    if (!uid) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        await updateDoc(doc(db, 'users', uid), {
-          trialFirstUsedAt: new Date().toISOString(),
-        });
-      } catch (err) {
-        if (!cancelled) console.error('Could not stamp trial first-use:', err);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [trialState, userProfile?.uid]);
+  // Le compteur de 24h (trial_first_used_at) est démarré côté serveur à la
+  // première requête authentifiée après le changement du mot de passe
+  // temporaire ; le serveur refuse ensuite toute requête une fois l'essai
+  // expiré (voir api/lib/auth.php).
 
   // Welcome / cotisation reminder banner — visible while a trial is active
   // (pre-use, in-trial). The user can dismiss it for the current session;
@@ -3317,7 +3314,7 @@ export const MemberSpacePage = () => {
                     <h3 className="text-xl font-black uppercase tracking-tight text-aaj-dark mt-1">
                       Bienvenue sur la plateforme AAJ
                     </h3>
-                    {trialExpiresAtMs && trialState === 'in-trial' && (() => {
+                    {trialExpiresAtMs !== null && trialState === 'in-trial' && (() => {
                       const remainingMs = trialExpiresAtMs - Date.now();
                       const hours = Math.max(0, Math.floor(remainingMs / 3_600_000));
                       const minutes = Math.max(
@@ -5606,6 +5603,33 @@ export const MemberSpacePage = () => {
                                               <p className="text-[10px] text-aaj-gray font-bold uppercase tracking-widest">
                                                 {member.email}
                                               </p>
+                                              {member.trialStartedAt &&
+                                                !Object.values(member.cotisations ?? {}).some(
+                                                  (c: any) => !!c?.paid
+                                                ) &&
+                                                (() => {
+                                                  const firstUsed = dateFieldToMs(member.trialFirstUsedAt);
+                                                  let label = 'Essai 24h · pas encore connecté';
+                                                  let cls = 'bg-blue-50 text-aaj-royal border-blue-100';
+                                                  if (Number.isFinite(firstUsed)) {
+                                                    const left = firstUsed + 86_400_000 - Date.now();
+                                                    if (left > 0) {
+                                                      const h = Math.floor(left / 3_600_000);
+                                                      const m = Math.floor((left % 3_600_000) / 60_000);
+                                                      label = `Essai 24h · reste ${h}h${String(m).padStart(2, '0')}`;
+                                                    } else {
+                                                      label = 'Essai 24h expiré';
+                                                      cls = 'bg-red-50 text-red-600 border-red-100';
+                                                    }
+                                                  }
+                                                  return (
+                                                    <span
+                                                      className={`mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[9px] font-black uppercase tracking-widest ${cls}`}
+                                                    >
+                                                      <Clock size={10} /> {label}
+                                                    </span>
+                                                  );
+                                                })()}
                                             </div>
                                           </div>
                                         </td>
