@@ -18,6 +18,9 @@ function email_queue_add(string $toEmail, string $toName, string $subject, strin
 {
     $toEmail = strtolower(trim($toEmail));
     if ($toEmail === '' || !filter_var($toEmail, FILTER_VALIDATE_EMAIL)) return false;
+    // Les modèles échappent le HTML ; l'objet d'un email est du texte brut
+    // (sinon « d'idées » s'afficherait « d&#039;idées »).
+    $subject = trim(preg_replace('/\s+/', ' ', html_entity_decode($subject, ENT_QUOTES | ENT_HTML5, 'UTF-8')));
     try {
         db()->prepare(
             'INSERT INTO email_queue (to_email, to_name, subject, html, event, created_at)

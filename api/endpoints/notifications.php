@@ -88,6 +88,7 @@ function notifications_label(string $event): string
         'call_published'                 => 'Appels — nouvel appel publié (adhérents)',
         'call_application_received'      => 'Appels — candidature reçue',
         'call_application_status_changed' => 'Appels — décision sur une candidature',
+        'call_deadline_reminder'         => 'Appels — rappel avant la date limite',
     ];
     return $labels[$event] ?? $event;
 }

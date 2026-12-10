@@ -16,6 +16,14 @@ if (PHP_SAPI !== 'cli') {
 
 require_once __DIR__ . '/../lib/bootstrap.php';
 
+// Déclenche d'abord les rappels d'appels à candidatures dus (mis en file).
+try {
+    run_auto_migrations();
+    run_call_deadline_reminders();
+} catch (Throwable $e) {
+    fwrite(STDERR, '[call_reminders] ' . $e->getMessage() . "\n");
+}
+
 $limit = (int)($argv[1] ?? 100);
 $r = email_queue_process($limit > 0 ? $limit : 100);
 echo "Envoyés : {$r['sent']} — échecs : {$r['failed']}\n";

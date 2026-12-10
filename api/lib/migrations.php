@@ -956,6 +956,21 @@ CREATE TABLE IF NOT EXISTS email_queue (
 SQL);
 }
 
+/**
+ * Migration 023 — colonnes des rappels J-7 / J-1 sur `calls`
+ * (voir api/lib/calls.php → run_call_deadline_reminders).
+ */
+function migration_023_call_reminders(): void
+{
+    if (!table_exists('calls')) return;
+    if (!column_exists('calls', 'reminder_7_sent_at')) {
+        db()->exec('ALTER TABLE `calls` ADD COLUMN `reminder_7_sent_at` DATETIME NULL AFTER `status`');
+    }
+    if (!column_exists('calls', 'reminder_1_sent_at')) {
+        db()->exec('ALTER TABLE `calls` ADD COLUMN `reminder_1_sent_at` DATETIME NULL AFTER `reminder_7_sent_at`');
+    }
+}
+
 function run_auto_migrations(): void
 {
     try {
@@ -1067,6 +1082,11 @@ function run_auto_migrations(): void
     }
     try {
         migration_022_email_queue();
+    } catch (Throwable $e) {
+        error_log('[migrations] ' . $e->getMessage());
+    }
+    try {
+        migration_023_call_reminders();
     } catch (Throwable $e) {
         error_log('[migrations] ' . $e->getMessage());
     }

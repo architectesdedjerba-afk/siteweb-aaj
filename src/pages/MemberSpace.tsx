@@ -601,12 +601,14 @@ export const MemberSpacePage = () => {
     });
   };
   // Pick a tab in the sidebar — auto-closes the overlay when unpinned.
-  const selectTab = (id: string) => {
+  const selectTab = (id: string, extra?: Record<string, string>) => {
     setActiveTab(id);
     if (!sidebarPinned) setSidebarOpen(false);
     // Garde l'URL synchro pour les liens profonds (?tab=...).
     const next = new URLSearchParams(searchParams);
     next.set('tab', id);
+    next.delete('new');
+    for (const [k, v] of Object.entries(extra || {})) next.set(k, v);
     setSearchParams(next, { replace: true });
   };
 
@@ -5781,6 +5783,7 @@ export const MemberSpacePage = () => {
                       userProfile={userProfile}
                       onChanged={refreshCalls}
                       initialOpenId={notifOpenId}
+                      onCreate={() => selectTab('admin-calls', { new: '1' })}
                     />
                   </motion.div>
                 )}
@@ -5799,6 +5802,12 @@ export const MemberSpacePage = () => {
                       user={user}
                       userProfile={userProfile}
                       onChanged={refreshCalls}
+                      startNew={searchParams.get('new') === '1'}
+                      onStartNewHandled={() => {
+                        const next = new URLSearchParams(window.location.search);
+                        next.delete('new');
+                        setSearchParams(next, { replace: true });
+                      }}
                     />
                   </motion.div>
                 )}
