@@ -406,9 +406,13 @@ export const MemberSpacePage = () => {
     if (isAdmin || isRepresentative) return 'none' as const;
     const startedAtRaw = userProfile.trialStartedAt;
     if (!startedAtRaw) return 'none' as const;
-    const yearLabel = String(new Date().getFullYear());
-    const currentYearPaid = !!userProfile.cotisations?.[yearLabel]?.paid;
-    if (currentYearPaid) return 'none' as const;
+    // Dès qu'une cotisation a été réglée (quelle que soit l'année), l'essai
+    // est terminé : sinon, au 1er janvier, un ancien membre "essai" qui a
+    // payé l'année précédente serait bloqué alors que les autres non.
+    const anyPaid = Object.values(userProfile.cotisations ?? {}).some(
+      (c: any) => !!c?.paid
+    );
+    if (anyPaid) return 'none' as const;
     const firstUsedRaw = userProfile.trialFirstUsedAt;
     if (!firstUsedRaw) return 'pre-use' as const;
     const firstUsedMs = new Date(firstUsedRaw).getTime();
@@ -5439,6 +5443,35 @@ export const MemberSpacePage = () => {
                                               <p className="text-[10px] text-aaj-gray font-bold uppercase tracking-widest">
                                                 {member.email}
                                               </p>
+                                              {member.trialStartedAt &&
+                                                !Object.values(member.cotisations ?? {}).some(
+                                                  (c: any) => !!c?.paid
+                                                ) &&
+                                                (() => {
+                                                  const firstUsed = member.trialFirstUsedAt
+                                                    ? new Date(member.trialFirstUsedAt).getTime()
+                                                    : NaN;
+                                                  let label = 'Essai 24h · pas encore connecté';
+                                                  let cls = 'bg-blue-50 text-aaj-royal border-blue-100';
+                                                  if (Number.isFinite(firstUsed)) {
+                                                    const left = firstUsed + 86_400_000 - Date.now();
+                                                    if (left > 0) {
+                                                      const h = Math.floor(left / 3_600_000);
+                                                      const m = Math.floor((left % 3_600_000) / 60_000);
+                                                      label = `Essai 24h · reste ${h}h${String(m).padStart(2, '0')}`;
+                                                    } else {
+                                                      label = 'Essai 24h expiré';
+                                                      cls = 'bg-red-50 text-red-600 border-red-100';
+                                                    }
+                                                  }
+                                                  return (
+                                                    <span
+                                                      className={`mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full border text-[9px] font-black uppercase tracking-widest ${cls}`}
+                                                    >
+                                                      <Clock size={10} /> {label}
+                                                    </span>
+                                                  );
+                                                })()}
                                             </div>
                                           </div>
                                         </td>
