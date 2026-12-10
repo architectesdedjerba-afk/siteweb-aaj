@@ -160,6 +160,9 @@ const HomePageEditor = lazy(() =>
 const AboutPageEditor = lazy(() =>
   import('../components/admin/PageContentEditors').then((m) => ({ default: m.AboutPageEditor }))
 );
+const ComiteEditor = lazy(() =>
+  import('../components/admin/PageContentEditors').then((m) => ({ default: m.ComiteEditor }))
+);
 const PartnersPageEditor = lazy(() =>
   import('../components/admin/PageContentEditors').then((m) => ({ default: m.PartnersPageEditor }))
 );
@@ -167,6 +170,11 @@ import { api as apiClient } from '../lib/api';
 import { isMobileApp } from '../lib/appMode';
 import { useNotifications } from '../lib/NotificationContext';
 import { useToast } from '../lib/toast';
+import {
+  DEFAULT_PAGE_COMITE,
+  loadPageComite,
+  type PageComiteContent,
+} from '../lib/pageContent';
 import { PartnerApplicationsPanel } from '../components/PartnerApplicationsPanel';
 
 /**
@@ -243,6 +251,47 @@ const dateFieldToMs = (v: any): number => {
   if (typeof v.toMillis === 'function') return v.toMillis();
   if (v instanceof Date) return v.getTime();
   return new Date(v).getTime();
+};
+
+// Contacts de paiement (trésoriers + RIB) — lus depuis la section
+// « Comité directeur » (config/pageComite), mise à jour après chaque élection.
+const PaymentContacts = ({ comite }: { comite: PageComiteContent }) => {
+  const treasurers = comite.members.filter((m) => m.treasurer && (m.name || m.phone));
+  return (
+    <>
+      {treasurers.length > 0 && (
+        <div>
+          <p className="text-[10px] font-black uppercase tracking-[2px] text-aaj-royal mb-2">
+            {treasurers.length > 1 ? 'Trésoriers AAJ' : 'Trésorier AAJ'}
+          </p>
+          <ul className="space-y-1.5 text-sm">
+            {treasurers.map((t, i) => (
+              <li key={i} className="flex items-center gap-2 flex-wrap">
+                <span className="font-bold">{t.name}</span>
+                {t.city && <span className="text-aaj-gray">({t.city})</span>}
+                {t.phone && (
+                  <a
+                    href={`tel:${t.phone.replace(/[^0-9+]/g, '')}`}
+                    className="ml-auto inline-flex items-center gap-1 text-aaj-royal font-bold"
+                  >
+                    <Phone size={12} /> {t.phone}
+                  </a>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {comite.rib && (
+        <div className="border border-aaj-border rounded p-4 bg-slate-50/50">
+          <p className="text-[10px] font-black uppercase tracking-[2px] text-aaj-royal mb-2">
+            Virement bancaire{comite.bankName ? ` — ${comite.bankName}` : ''}
+          </p>
+          <p className="font-mono text-sm tracking-wide">RIB : {comite.rib}</p>
+        </div>
+      )}
+    </>
+  );
 };
 
 export const MemberSpacePage = () => {
@@ -459,6 +508,19 @@ export const MemberSpacePage = () => {
   // (pre-use, in-trial). The user can dismiss it for the current session;
   // it reappears on every fresh login until the cotisation is paid.
   const [welcomeBannerDismissed, setWelcomeBannerDismissed] = useState(false);
+
+  // Comité directeur (trésoriers, RIB) — chargé une fois ; valeurs par défaut
+  // en attendant ou si la lecture échoue.
+  const [comite, setComite] = useState<PageComiteContent>(DEFAULT_PAGE_COMITE);
+  useEffect(() => {
+    let cancelled = false;
+    loadPageComite().then((c) => {
+      if (!cancelled) setComite(c);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const showWelcomeBanner =
     (trialState === 'pre-use' || trialState === 'in-trial') && !welcomeBannerDismissed;
 
@@ -3137,6 +3199,7 @@ export const MemberSpacePage = () => {
             },
             { id: 'admin-news', icon: <FileText size={18} />, label: 'Actions & Infos', perm: 'news_manage' },
             { id: 'admin-page-home', icon: <LayoutDashboard size={18} />, label: "Page d'Accueil", perm: 'config_manage' },
+            { id: 'admin-comite', icon: <Users size={18} />, label: 'Comité Directeur', perm: 'config_manage' },
             { id: 'admin-page-about', icon: <BookOpen size={18} />, label: 'Page À Propos', perm: 'config_manage' },
             { id: 'admin-page-partners', icon: <Shield size={18} />, label: 'Page Partenaires', perm: 'config_manage' },
             {
@@ -3335,35 +3398,7 @@ export const MemberSpacePage = () => {
                   Pour continuer après cette période, merci de régler votre cotisation
                   annuelle :
                 </p>
-                <div>
-                  <p className="text-[10px] font-black uppercase tracking-[2px] text-aaj-royal mb-2">
-                    Trésoriers AAJ
-                  </p>
-                  <ul className="space-y-1.5 text-sm">
-                    <li className="flex items-center gap-2">
-                      <span className="font-bold">M. Salah Najaa</span>
-                      <span className="text-aaj-gray">(Houmt Souk)</span>
-                      <span className="ml-auto inline-flex items-center gap-1 text-aaj-royal font-bold">
-                        <Phone size={12} /> 52 655 382
-                      </span>
-                    </li>
-                    <li className="flex items-center gap-2">
-                      <span className="font-bold">Mme Oumayma Engadi</span>
-                      <span className="text-aaj-gray">(Midoun)</span>
-                      <span className="ml-auto inline-flex items-center gap-1 text-aaj-royal font-bold">
-                        <Phone size={12} /> 94 053 286
-                      </span>
-                    </li>
-                  </ul>
-                </div>
-                <div className="border border-aaj-border rounded p-4 bg-slate-50/50">
-                  <p className="text-[10px] font-black uppercase tracking-[2px] text-aaj-royal mb-2">
-                    Virement bancaire — BNA
-                  </p>
-                  <p className="font-mono text-sm tracking-wide">
-                    RIB : 03 902 013 0101 106688 12
-                  </p>
-                </div>
+                <PaymentContacts comite={comite} />
                 <button
                   type="button"
                   onClick={() => setWelcomeBannerDismissed(true)}
@@ -3415,35 +3450,7 @@ export const MemberSpacePage = () => {
                 </div>
               </div>
               <div className="p-8 space-y-5 text-sm text-aaj-dark">
-                <div>
-                  <p className="text-[10px] font-black uppercase tracking-[2px] text-aaj-royal mb-2">
-                    Trésoriers AAJ
-                  </p>
-                  <ul className="space-y-1.5 text-sm">
-                    <li className="flex items-center gap-2">
-                      <span className="font-bold">M. Salah Najaa</span>
-                      <span className="text-aaj-gray">(Houmt Souk)</span>
-                      <span className="ml-auto inline-flex items-center gap-1 text-aaj-royal font-bold">
-                        <Phone size={12} /> 52 655 382
-                      </span>
-                    </li>
-                    <li className="flex items-center gap-2">
-                      <span className="font-bold">Mme Oumayma Engadi</span>
-                      <span className="text-aaj-gray">(Midoun)</span>
-                      <span className="ml-auto inline-flex items-center gap-1 text-aaj-royal font-bold">
-                        <Phone size={12} /> 94 053 286
-                      </span>
-                    </li>
-                  </ul>
-                </div>
-                <div className="border border-aaj-border rounded p-4 bg-slate-50/50">
-                  <p className="text-[10px] font-black uppercase tracking-[2px] text-aaj-royal mb-2">
-                    Virement bancaire — BNA
-                  </p>
-                  <p className="font-mono text-sm tracking-wide">
-                    RIB : 03 902 013 0101 106688 12
-                  </p>
-                </div>
+                <PaymentContacts comite={comite} />
                 <button
                   type="button"
                   onClick={handleLogout}
@@ -7861,6 +7868,11 @@ export const MemberSpacePage = () => {
                 {activeTab === 'admin-page-home' && can('config_manage') && (
                   <Suspense fallback={<TabLoader />}>
                     <HomePageEditor />
+                  </Suspense>
+                )}
+                {activeTab === 'admin-comite' && can('config_manage') && (
+                  <Suspense fallback={<TabLoader />}>
+                    <ComiteEditor />
                   </Suspense>
                 )}
                 {activeTab === 'admin-page-about' && can('config_manage') && (

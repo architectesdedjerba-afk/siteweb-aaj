@@ -743,6 +743,17 @@ function build_specs(): array
         'orderBy' => ['id', 'ASC'],
         'toView' => function (array $r) {
             $value = is_string($r['value']) ? (json_decode($r['value'], true) ?: []) : (array)$r['value'];
+            // Comité directeur : pour un visiteur non connecté, on ne livre que
+            // les numéros des trésoriers (contacts de paiement) et ceux
+            // explicitement marqués « téléphone public ».
+            if (($r['id'] ?? '') === 'pageComite' && !current_user()
+                && isset($value['content']['members']) && is_array($value['content']['members'])) {
+                foreach ($value['content']['members'] as &$m) {
+                    if (!is_array($m)) continue;
+                    if (empty($m['treasurer']) && empty($m['phonePublic'])) $m['phone'] = '';
+                }
+                unset($m);
+            }
             return array_merge(
                 ['id' => $r['id'], 'updatedAt' => iso_datetime($r['updated_at'] ?? null)],
                 $value
