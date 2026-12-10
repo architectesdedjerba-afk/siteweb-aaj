@@ -310,6 +310,26 @@ CREATE TABLE IF NOT EXISTS call_applications (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
 -- -------------------------------------------------------------
+-- email_queue — emails en attente d'expédition (envois en nombre)
+-- status : pending | sent | failed
+-- -------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS email_queue (
+  id          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  to_email    VARCHAR(255) NOT NULL,
+  to_name     VARCHAR(200) NULL,
+  subject     VARCHAR(500) NOT NULL,
+  html        MEDIUMTEXT   NOT NULL,
+  event       VARCHAR(64)  NULL,
+  status      VARCHAR(16)  NOT NULL DEFAULT 'pending',
+  attempts    TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  last_error  VARCHAR(255) NULL,
+  created_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  sent_at     DATETIME NULL,
+  PRIMARY KEY (id),
+  KEY idx_email_queue_status (status, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- -------------------------------------------------------------
 -- password_resets — short-lived tokens sent by email
 -- -------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS password_resets (

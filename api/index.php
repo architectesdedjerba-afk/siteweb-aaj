@@ -59,6 +59,8 @@ try {
     // both are idempotent and cheap.
     seed_default_roles_if_missing();
     run_auto_migrations();
+    // Expédie un lot d'emails en attente une fois la réponse envoyée.
+    email_queue_schedule_flush();
     // Rappels de cotisation (fenêtre 24–31 décembre uniquement, idempotent).
     try {
         run_cotisation_reminders();

@@ -84,6 +84,9 @@ function notifications_label(string $event): string
         'account_created'        => 'Compte créé (bienvenue)',
         'unesco_permit_review_requested' => 'UNESCO — nouvelle demande à instruire',
         'unesco_permit_status_changed'   => 'UNESCO — statut mis à jour',
+        'call_published'                 => 'Appels — nouvel appel publié (adhérents)',
+        'call_application_received'      => 'Appels — candidature reçue',
+        'call_application_status_changed' => 'Appels — décision sur une candidature',
     ];
     return $labels[$event] ?? $event;
 }

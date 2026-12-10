@@ -846,6 +846,31 @@ function migration_019_calls_default_perms(): void
     }
 }
 
+/**
+ * Migration 020 — file d'attente des emails (voir api/lib/email_queue.php).
+ */
+function migration_020_email_queue(): void
+{
+    if (table_exists('email_queue')) return;
+    db()->exec(<<<SQL
+CREATE TABLE IF NOT EXISTS email_queue (
+  id          BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  to_email    VARCHAR(255) NOT NULL,
+  to_name     VARCHAR(200) NULL,
+  subject     VARCHAR(500) NOT NULL,
+  html        MEDIUMTEXT   NOT NULL,
+  event       VARCHAR(64)  NULL,
+  status      VARCHAR(16)  NOT NULL DEFAULT 'pending',
+  attempts    TINYINT UNSIGNED NOT NULL DEFAULT 0,
+  last_error  VARCHAR(255) NULL,
+  created_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  sent_at     DATETIME NULL,
+  PRIMARY KEY (id),
+  KEY idx_email_queue_status (status, id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+SQL);
+}
+
 function run_auto_migrations(): void
 {
     try {
@@ -942,6 +967,11 @@ function run_auto_migrations(): void
     }
     try {
         migration_019_calls_default_perms();
+    } catch (Throwable $e) {
+        error_log('[migrations] ' . $e->getMessage());
+    }
+    try {
+        migration_020_email_queue();
     } catch (Throwable $e) {
         error_log('[migrations] ' . $e->getMessage());
     }

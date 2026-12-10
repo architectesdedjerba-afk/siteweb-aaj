@@ -181,6 +181,24 @@ Images : supprimées immédiatement après une validation automatique ; gardées
 admin ou refusés, dans `uploads-storage/card-login/` (accès HTTP interdit,
 consultables seulement par les admins via l'API).
 
+## 6 ter. File d'attente des emails
+
+Les envois en nombre (ex. publication d'un appel à candidatures, qui
+prévient tous les adhérents) passent par la table `email_queue` : l'API
+expédie un lot d'environ 25 messages après chaque réponse HTTP, sans faire
+attendre l'utilisateur (PHP-FPM / LiteSpeed). Un message est réessayé
+3 fois avant d'être marqué `failed`.
+
+Sur un site peu fréquenté, un cron rend l'envoi plus régulier (cPanel →
+**Cron Jobs**, toutes les 5 minutes) :
+
+```
+php /home/<compte>/public_html/api/scripts/process-email-queue.php
+```
+
+Les modèles (objet, texte, destinataires supplémentaires, activation) se
+règlent dans l'espace adhérents → Paramètres → Notifications email.
+
 ## 7. Dépannage
 
 - **500 au premier appel** : `api/config.php` manquant ou droits MySQL.
@@ -194,6 +212,8 @@ consultables seulement par les admins via l'API).
   (`upload_max_filesize`, `post_max_size`, `memory_limit`,
   `max_execution_time`). Le cap applicatif est dans
   `api/config.php → uploads.max_bytes` (0 pour désactiver).
+- **Emails d'appels non reçus** : `SELECT status, attempts, last_error
+  FROM email_queue ORDER BY id DESC LIMIT 20;` montre l'état de la file.
 - **SMTP muet** : vérifier cPanel → **Track Delivery** pour voir si le
   message est parti (Exim). Si oui mais mail jamais reçu côté Gmail,
   check cPanel → **Email Deliverability** : il faut que SPF + DKIM +

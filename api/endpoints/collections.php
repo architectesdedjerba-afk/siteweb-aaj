@@ -614,7 +614,8 @@ function build_specs(): array
             $stmt->execute([(string)$p['callId']]);
             $p['callTitle'] = (string)($stmt->fetchColumn() ?: '');
             if (empty($p['applicantName'])) $p['applicantName'] = $user['display_name'] ?? null;
-            if (empty($p['applicantEmail'])) $p['applicantEmail'] = $user['email'] ?? null;
+            // Email du compte : les emails de suivi ne partent que vers lui.
+            $p['applicantEmail'] = $user['email'] ?? null;
             return $p;
         },
         'afterInsert' => function (array $row, array $view, array $payload): void {
@@ -627,6 +628,7 @@ function build_specs(): array
                 'priority' => 'normal',
                 'data'     => ['applicationId' => $view['id'] ?? null],
             ]);
+            calls_email_application_received($view);
         },
         'afterUpdate' => function (array $old, array $new, array $patch, array $user): void {
             if (($old['status'] ?? '') === ($new['status'] ?? '')) return;
@@ -645,6 +647,7 @@ function build_specs(): array
                 'priority' => $new['status'] === 'accepted' ? 'high' : 'normal',
                 'data'     => ['callId' => $new['call_id']],
             ]);
+            calls_email_application_status($new, $labels[$new['status']]);
         },
         'listFilter' => function (array $u, array $qs): array {
             if (calls_can_manage($u)) return [];
@@ -1320,27 +1323,157 @@ function calls_can_manage(array $u): bool
     return is_admin($u) || user_has_permission($u, 'calls_manage');
 }
 
+/**
+ * Adhérents actifs dont le rôle accorde $perm (admins et rôles « accès
+ * total » inclus). Retourne uid, email, display_name, first_name.
+ */
+function calls_users_with_permission(string $perm): array
+{
+    try {
+        $roleIds = ['admin', 'super-admin'];
+        foreach (db()->query('SELECT id, permissions, is_all_access FROM roles')->fetchAll() as $r) {
+            $perms = is_string($r['permissions']) ? (json_decode((string)$r['permissions'], true) ?: []) : (array)$r['permissions'];
+            if ((int)$r['is_all_access'] === 1 || (($perms[$perm] ?? false) === true)) $roleIds[] = (string)$r['id'];
+        }
+        $roleIds = array_values(array_unique($roleIds));
+        $in = implode(',', array_fill(0, count($roleIds), '?'));
+        $stmt = db()->prepare(
+            "SELECT uid, email, display_name, first_name FROM users
+              WHERE status = 'active' AND archived_at IS NULL AND role IN ($in)"
+        );
+        try {
+            $stmt->execute($roleIds);
+        } catch (Throwable $e) {
+            // Colonne archived_at absente sur une ancienne base.
+            $stmt = db()->prepare("SELECT uid, email, display_name, first_name FROM users WHERE status = 'active' AND role IN ($in)");
+            $stmt->execute($roleIds);
+        }
+        return $stmt->fetchAll();
+    } catch (Throwable $e) {
+        error_log('calls_users_with_permission: ' . $e->getMessage());
+        return [];
+    }
+}
+
 /** Uids des gestionnaires (admins + rôles personnalisés avec calls_manage). */
 function calls_manager_uids(): array
 {
     $uids = admin_recipient_uids();
-    try {
-        $roles = db()->query('SELECT id, permissions, is_all_access FROM roles')->fetchAll();
-        $roleIds = [];
-        foreach ($roles as $r) {
-            $perms = is_string($r['permissions']) ? (json_decode((string)$r['permissions'], true) ?: []) : (array)$r['permissions'];
-            if ((int)$r['is_all_access'] === 1 || (($perms['calls_manage'] ?? false) === true)) $roleIds[] = (string)$r['id'];
-        }
-        if ($roleIds) {
-            $in = implode(',', array_fill(0, count($roleIds), '?'));
-            $stmt = db()->prepare("SELECT uid FROM users WHERE status = 'active' AND role IN ($in)");
-            $stmt->execute($roleIds);
-            foreach ($stmt->fetchAll() as $row) $uids[] = (string)$row['uid'];
-        }
-    } catch (Throwable $e) {
-        error_log('calls_manager_uids: ' . $e->getMessage());
-    }
+    foreach (calls_users_with_permission('calls_manage') as $u) $uids[] = (string)$u['uid'];
     return array_values(array_unique($uids));
+}
+
+function calls_site_url(string $path): string
+{
+    global $CONFIG;
+    return rtrim((string)($CONFIG['site']['url'] ?? ''), '/') . $path;
+}
+
+function calls_format_date(?string $date): string
+{
+    if (!$date) return 'sans date limite';
+    $ts = strtotime($date);
+    return $ts ? date('d/m/Y', $ts) : $date;
+}
+
+function calls_user_display_name(array $u): string
+{
+    return trim((string)($u['first_name'] ?? '')) ?: trim((string)($u['display_name'] ?? ''));
+}
+
+/** Email « nouvel appel » à tous les adhérents concernés (via la file). */
+function calls_email_published(array $view): void
+{
+    if (!notification_event_enabled('call_published')) return;
+    $summary = trim((string)($view['description'] ?? ''));
+    if (mb_strlen($summary) > 600) $summary = rtrim(mb_substr($summary, 0, 600)) . '…';
+    $vars = [
+        'title'     => (string)($view['title'] ?? ''),
+        'category'  => (string)($view['category'] ?? '—'),
+        'organizer' => (string)($view['organizer'] ?? 'AAJ'),
+        'deadline'  => calls_format_date($view['deadline'] ?? null),
+        'summary'   => $summary,
+        'callUrl'   => calls_site_url('/espace-adherents?tab=calls&open=' . rawurlencode((string)($view['id'] ?? ''))),
+    ];
+    $seen = [];
+    foreach (calls_users_with_permission('calls_view') as $u) {
+        $email = strtolower(trim((string)($u['email'] ?? '')));
+        if ($email === '' || isset($seen[$email])) continue;
+        if (!notification_email_opted_in((string)$u['uid'], 'call')) continue;
+        $seen[$email] = true;
+        $v = $vars + ['name' => calls_user_display_name($u)];
+        email_queue_add($email, calls_user_display_name($u),
+            notification_render('call_published', 'subject', $v),
+            notification_render('call_published', 'html', $v), 'call_published');
+    }
+    foreach (notification_extra_recipients('call_published') as $email) {
+        $email = strtolower($email);
+        if (isset($seen[$email])) continue;
+        $seen[$email] = true;
+        $v = $vars + ['name' => ''];
+        email_queue_add($email, '', notification_render('call_published', 'subject', $v),
+            notification_render('call_published', 'html', $v), 'call_published');
+    }
+}
+
+/** Accusé de réception au candidat + alerte aux gestionnaires. */
+function calls_email_application_received(array $view): void
+{
+    $event = 'call_application_received';
+    if (!notification_event_enabled($event)) return;
+    $stmt = db()->prepare('SELECT deadline FROM calls WHERE id = ? LIMIT 1');
+    $stmt->execute([(string)($view['callId'] ?? '')]);
+    $vars = [
+        'name'       => (string)($view['applicantName'] ?? ''),
+        'email'      => (string)($view['applicantEmail'] ?? ''),
+        'phone'      => (string)($view['applicantPhone'] ?? '—'),
+        'title'      => (string)($view['callTitle'] ?? ''),
+        'deadline'   => calls_format_date($stmt->fetchColumn() ?: null),
+        'motivation' => (string)($view['motivation'] ?? ''),
+        'callUrl'    => calls_site_url('/espace-adherents?tab=calls&open=' . rawurlencode((string)($view['callId'] ?? ''))),
+        'adminUrl'   => calls_site_url('/espace-adherents?tab=admin-calls&open=' . rawurlencode((string)($view['id'] ?? ''))),
+    ];
+    if ($vars['email'] !== '') {
+        email_queue_add($vars['email'], $vars['name'],
+            notification_render($event, 'applicantSubject', $vars),
+            notification_render($event, 'applicantHtml', $vars), $event);
+    }
+    $managerEmails = [];
+    foreach (calls_users_with_permission('calls_manage') as $u) {
+        if (!empty($u['email']) && notification_email_opted_in((string)$u['uid'], 'call_application')) {
+            $managerEmails[] = (string)$u['email'];
+        }
+    }
+    foreach (notification_admin_recipients($event, $managerEmails) as $email) {
+        email_queue_add($email, '', notification_render($event, 'adminSubject', $vars),
+            notification_render($event, 'adminHtml', $vars), $event);
+    }
+}
+
+/** Décision sur une candidature → email au candidat. */
+function calls_email_application_status(array $row, string $statusLabel): void
+{
+    $event = 'call_application_status_changed';
+    if (!notification_event_enabled($event)) return;
+    if (!notification_email_opted_in((string)$row['applicant_uid'], 'call_application_status')) return;
+    $stmt = db()->prepare('SELECT email, display_name, first_name FROM users WHERE uid = ? LIMIT 1');
+    $stmt->execute([(string)$row['applicant_uid']]);
+    $u = $stmt->fetch();
+    if (!$u || empty($u['email'])) return;
+    $vars = [
+        'name'        => calls_user_display_name($u) ?: (string)($row['applicant_name'] ?? ''),
+        'title'       => (string)($row['call_title'] ?? ''),
+        'status'      => (string)$row['status'],
+        'statusLabel' => $statusLabel,
+        'callUrl'     => calls_site_url('/espace-adherents?tab=calls&open=' . rawurlencode((string)$row['call_id'])),
+    ];
+    email_queue_add((string)$u['email'], $vars['name'],
+        notification_render($event, 'subject', $vars),
+        notification_render($event, 'html', $vars), $event);
+    foreach (notification_extra_recipients($event) as $email) {
+        email_queue_add($email, '', notification_render($event, 'subject', $vars),
+            notification_render($event, 'html', $vars), $event);
+    }
 }
 
 function calls_notify_published(array $view): void
@@ -1360,6 +1493,7 @@ function calls_notify_published(array $view): void
         'priority' => 'normal',
         'data'     => ['callId' => $view['id'] ?? null],
     ]);
+    calls_email_published($view);
 }
 
 /**

@@ -326,7 +326,7 @@ export const NotificationProvider = ({ children }: { children: ReactNode }) => {
       if (!user) return;
       const existing = preferences.find((p) => p.type === type);
       const inApp = channels.inApp ?? existing?.inApp ?? true;
-      const email = channels.email ?? existing?.email ?? false;
+      const email = channels.email ?? existing?.email ?? defaultEmailFor(type);
       const optimistic: NotificationPreference = existing
         ? { ...existing, inApp, email, updatedAt: new Date().toISOString() }
         : {
@@ -443,6 +443,8 @@ export interface NotificationTypeMeta {
    * aux membres simples). Absence = visible par tous.
    */
   requiresAnyPermission?: string[];
+  /** Email envoyé par défaut (l'adhérent peut le désactiver). */
+  emailDefault?: boolean;
 }
 
 export const NOTIFICATION_TYPES: NotificationTypeMeta[] = [
@@ -507,6 +509,7 @@ export const NOTIFICATION_TYPES: NotificationTypeMeta[] = [
     description: 'Nouvel appel \u00e0 candidatures publi\u00e9 par l\u2019association.',
     icon: 'megaphone',
     requiresAnyPermission: ['calls_view'],
+    emailDefault: true,
   },
   {
     type: 'call_application_status',
@@ -514,6 +517,7 @@ export const NOTIFICATION_TYPES: NotificationTypeMeta[] = [
     description: 'R\u00e9ponse \u00e0 une candidature que vous avez d\u00e9pos\u00e9e.',
     icon: 'check-circle',
     requiresAnyPermission: ['calls_apply'],
+    emailDefault: true,
   },
   {
     type: 'call_application',
@@ -521,6 +525,7 @@ export const NOTIFICATION_TYPES: NotificationTypeMeta[] = [
     description: 'Nouvelle candidature d\u2019un adh\u00e9rent (gestionnaires).',
     icon: 'file-check',
     requiresAnyPermission: ['calls_manage'],
+    emailDefault: true,
   },
   {
     type: 'broadcast',
@@ -551,6 +556,10 @@ export const filterNotificationTypesForUser = (
     return t.requiresAnyPermission.some((p) => ctx.can(p));
   });
 };
+
+/** Valeur email par défaut d'un type (false sauf si emailDefault). */
+export const defaultEmailFor = (type: string): boolean =>
+  NOTIFICATION_TYPES.find((t) => t.type === type)?.emailDefault === true;
 
 export const getNotificationTypeMeta = (type: string): NotificationTypeMeta => {
   return (

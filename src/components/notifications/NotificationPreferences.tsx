@@ -156,9 +156,10 @@ interface PreferenceRowProps {
 }
 
 const PreferenceRow = ({ meta, pref, disabled, busyKey, onChange }: PreferenceRowProps) => {
-  // Valeurs par défaut : in-app activé, email désactivé.
+  // Valeurs par défaut : in-app activé ; email désactivé sauf pour les
+  // types envoyés par email par défaut (appels à candidatures…).
   const inApp = pref?.inApp ?? true;
-  const email = pref?.email ?? false;
+  const email = pref?.email ?? meta.emailDefault === true;
 
   return (
     <tr className={disabled ? 'opacity-50' : ''}>
