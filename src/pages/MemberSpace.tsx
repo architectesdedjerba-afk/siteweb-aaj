@@ -181,6 +181,7 @@ import {
   loadPageComite,
   type PageComiteContent,
 } from '../lib/pageContent';
+import { isCotisationUpToDate, isCotisationInGrace } from '../lib/cotisation';
 import { PartnerApplicationsPanel } from '../components/PartnerApplicationsPanel';
 
 /**
@@ -467,7 +468,7 @@ export const MemberSpacePage = () => {
     return Date.now() < expiresMs ? ('in-trial' as const) : ('expired' as const);
   })();
   // Accès réservé aux adhérents à jour : un membre dont la cotisation de
-  // l'année en cours n'est pas payée est bloqué (même écran que la fin
+  // l'année en cours n'est pas payée (après le délai de grâce) est bloqué (même écran que la fin
   // d'essai). Exemptés : admins / représentants / super-admin, comptes
   // d'administration externes (INP) et membres en période d'essai de 24h.
   const cotisationBlocked = (() => {
@@ -475,9 +476,18 @@ export const MemberSpacePage = () => {
     if (isAdmin || isRepresentative) return false;
     if (userProfile.role === 'agent-administration') return false;
     if (trialState === 'pre-use' || trialState === 'in-trial' || trialState === 'expired') return false;
-    const yearLabel = String(new Date().getFullYear());
-    return !userProfile.cotisations?.[yearLabel]?.paid;
+    // Délai de grâce jusqu'au 31 mars si l'année précédente est payée.
+    return !isCotisationUpToDate(userProfile.cotisations);
   })();
+  // Délai de grâce (1er janvier → 31 mars) : simple rappel, non bloquant.
+  const cotisationGraceReminder =
+    !!userProfile &&
+    !mustChangePassword &&
+    !isAdmin &&
+    !isRepresentative &&
+    userProfile.role !== 'agent-administration' &&
+    trialState === 'none' &&
+    isCotisationInGrace(userProfile.cotisations);
   const trialFirstUsedMs = dateFieldToMs(userProfile?.trialFirstUsedAt);
   const trialExpiresAtMs = Number.isFinite(trialFirstUsedMs)
     ? trialFirstUsedMs + 24 * 60 * 60 * 1000
@@ -1732,7 +1742,7 @@ export const MemberSpacePage = () => {
     (m) =>
       m.status === 'active' &&
       !NON_MEMBER_ROLES.includes(m.role) &&
-      !!m.cotisations?.[currentYearLabel]?.paid
+      isCotisationUpToDate(m.cotisations)
   );
 
   const openMemberEditor = (member: any) => {
@@ -3069,6 +3079,23 @@ export const MemberSpacePage = () => {
           </div>
         )}
         <div className="w-full px-3 sm:px-4 md:px-6 lg:px-8 xl:px-10 py-4 md:py-6">
+          {cotisationGraceReminder && (
+            <div className="mb-4 p-4 rounded border border-amber-200 bg-amber-50 text-amber-900 flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-4">
+              <Clock size={18} className="flex-shrink-0" />
+              <p className="text-[11px] font-black uppercase tracking-widest leading-relaxed">
+                Cotisation {new Date().getFullYear()} à régler avant le 31 mars — passé
+                ce délai, l&apos;accès à l&apos;espace adhérents sera suspendu.
+              </p>
+              {comite.members.some((m) => m.treasurer && m.phone) && (
+                <p className="sm:ml-auto text-[11px] font-bold">
+                  {comite.members
+                    .filter((m) => m.treasurer && m.phone)
+                    .map((m) => `${m.name} : ${m.phone}`)
+                    .join(' · ')}
+                </p>
+              )}
+            </div>
+          )}
           {/* Header Dashboard */}
           <div className="flex flex-col md:flex-row md:items-center justify-between mb-6 pb-4 border-b border-aaj-border">
             <div>
@@ -6392,7 +6419,7 @@ export const MemberSpacePage = () => {
                 )}
                 {activeTab === 'admin-comite' && can('config_manage') && (
                   <Suspense fallback={<TabLoader />}>
-                    <ComiteEditor />
+                    <ComiteEditor members={allUsers} />
                   </Suspense>
                 )}
                 {activeTab === 'admin-page-about' && can('config_manage') && (
