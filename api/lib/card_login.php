@@ -1,0 +1,634 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * Connexion par carte adhérent — helpers partagés.
+ *
+ * Parcours :
+ *   1. le PC demande une connexion → QR à usage unique (90 s) + code à 2 chiffres ;
+ *   2. le téléphone scanne le QR, choisit le code affiché sur le PC
+ *      (anti-hameçonnage), puis filme la carte en suivant des gestes tirés
+ *      au hasard ;
+ *   3. le serveur envoie les images à Gemini, qui lit la carte et juge si
+ *      c'est une vraie carte physique ;
+ *   4. décision : validée automatiquement, refusée, ou envoyée à un admin
+ *      quand l'IA a un doute (ou est indisponible) ;
+ *   5. le PC reçoit une session de 7 jours.
+ *
+ * Limite connue : une carte imprimée ne peut pas prouver sa présence de façon
+ * cryptographique. L'analyse vidéo + gestes aléatoires rend la fraude
+ * difficile, pas impossible.
+ */
+
+// ----------------------------------------------------------------------
+// Encrypted settings stored in the database (super-admin screen)
+// ----------------------------------------------------------------------
+
+/** AES key derived from the JWT secret (already private to the server). */
+function app_secret_key(): string
+{
+    global $CONFIG;
+    return hash('sha256', 'aaj-app-secrets|' . (string)($CONFIG['jwt']['secret'] ?? ''), true);
+}
+
+function app_secret_encrypt(string $plain): string
+{
+    $iv = random_bytes(12);
+    $tag = '';
+    $ct = openssl_encrypt($plain, 'aes-256-gcm', app_secret_key(), OPENSSL_RAW_DATA, $iv, $tag);
+    return base64_encode($iv . $tag . $ct);
+}
+
+/** Null when unreadable (e.g. the JWT secret changed since it was saved). */
+function app_secret_decrypt(string $stored): ?string
+{
+    $raw = base64_decode($stored, true);
+    if ($raw === false || strlen($raw) < 29) return null;
+    $plain = openssl_decrypt(substr($raw, 28), 'aes-256-gcm', app_secret_key(), OPENSSL_RAW_DATA,
+        substr($raw, 0, 12), substr($raw, 12, 16));
+    return $plain === false ? null : $plain;
+}
+
+/** Raw stored settings row for card login (never sent to the browser as is). */
+function card_login_db_settings(bool $fresh = false): array
+{
+    static $cache = null;
+    if ($cache !== null && !$fresh) return $cache;
+    $cache = [];
+    try {
+        $stmt = db()->prepare("SELECT value FROM app_secrets WHERE id = 'card_login' LIMIT 1");
+        $stmt->execute();
+        $v = $stmt->fetchColumn();
+        $decoded = is_string($v) ? json_decode($v, true) : null;
+        if (is_array($decoded)) $cache = $decoded;
+    } catch (Throwable $e) {
+        // Table missing before the migration ran: fall back to config.php.
+    }
+    return $cache;
+}
+
+function card_login_save_db_settings(array $values, string $byUid): void
+{
+    db()->prepare(
+        "INSERT INTO app_secrets (id, value, updated_by) VALUES ('card_login', ?, ?)
+         ON DUPLICATE KEY UPDATE value = VALUES(value), updated_by = VALUES(updated_by)"
+    )->execute([json_encode($values, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), $byUid]);
+    card_login_db_settings(true);
+}
+
+/**
+ * Effective configuration: defaults, overridden by config.php → 'card_login',
+ * overridden by what the super-admin saved in the settings screen.
+ */
+function card_login_config(): array
+{
+    global $CONFIG;
+    $c = is_array($CONFIG['card_login'] ?? null) ? $CONFIG['card_login'] : [];
+    $g = is_array($c['gemini'] ?? null) ? $c['gemini'] : [];
+    $db = card_login_db_settings();
+
+    $apiKey = (string)($g['api_key'] ?? '');
+    $keySource = $apiKey !== '' ? 'config' : 'none';
+    if (!empty($db['gemini_api_key_enc'])) {
+        $k = app_secret_decrypt((string)$db['gemini_api_key_enc']);
+        if ($k !== null && $k !== '') {
+            $apiKey = $k;
+            $keySource = 'admin';
+        }
+    }
+
+    return [
+        'enabled'                     => (bool)($db['enabled'] ?? $c['enabled'] ?? true),
+        'require_for_members'         => (bool)($db['require_for_members'] ?? $c['require_for_members'] ?? false),
+        'session_days'                => max(1, (int)($c['session_days'] ?? 7)),
+        'scan_ttl_seconds'            => max(30, (int)($c['scan_ttl_seconds'] ?? 90)),
+        'request_ttl_seconds'         => max(120, (int)($c['request_ttl_seconds'] ?? 900)),
+        'auto_approve_min_confidence' => (float)($c['auto_approve_min_confidence'] ?? 0.85),
+        'auto_reject_min_confidence'  => (float)($c['auto_reject_min_confidence'] ?? 0.9),
+        'frames_retention_days'       => max(1, (int)($c['frames_retention_days'] ?? 30)),
+        'max_starts_per_ip_per_hour'  => max(1, (int)($c['max_starts_per_ip_per_hour'] ?? 30)),
+        'gemini' => [
+            'api_key'    => $apiKey,
+            'key_source' => $keySource,
+            'model'      => (string)(($db['gemini_model'] ?? '') !== '' ? $db['gemini_model'] : ($g['model'] ?? 'gemini-2.5-flash')),
+            'base_url'   => rtrim((string)($g['base_url'] ?? 'https://generativelanguage.googleapis.com/v1beta'), '/'),
+            'timeout'    => max(5, (int)($g['timeout'] ?? 40)),
+        ],
+    ];
+}
+
+/** True when this user must use the card (password login refused). */
+function card_login_required_for(array $user): bool
+{
+    $cfg = card_login_config();
+    if (!$cfg['enabled'] || !$cfg['require_for_members']) return false;
+    return !is_admin($user);
+}
+
+function card_login_hash(string $secret): string
+{
+    return hash('sha256', $secret);
+}
+
+function card_login_client_ip(): string
+{
+    return substr((string)($_SERVER['REMOTE_ADDR'] ?? ''), 0, 64);
+}
+
+function card_login_user_agent(): string
+{
+    return mb_substr((string)($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 400);
+}
+
+/** "Chrome sur Windows" — shown on the phone so the member recognises the PC. */
+function card_login_describe_device(?string $ua): string
+{
+    $ua = (string)$ua;
+    $browser = 'Navigateur inconnu';
+    if (stripos($ua, 'Edg/') !== false) $browser = 'Edge';
+    elseif (stripos($ua, 'OPR/') !== false || stripos($ua, 'Opera') !== false) $browser = 'Opera';
+    elseif (stripos($ua, 'Firefox/') !== false) $browser = 'Firefox';
+    elseif (stripos($ua, 'Chrome/') !== false) $browser = 'Chrome';
+    elseif (stripos($ua, 'Safari/') !== false) $browser = 'Safari';
+
+    $os = 'système inconnu';
+    if (stripos($ua, 'Windows') !== false) $os = 'Windows';
+    elseif (stripos($ua, 'Android') !== false) $os = 'Android';
+    elseif (preg_match('/iPhone|iPad|iPod/i', $ua)) $os = 'iOS';
+    elseif (stripos($ua, 'Mac OS X') !== false || stripos($ua, 'Macintosh') !== false) $os = 'macOS';
+    elseif (stripos($ua, 'CrOS') !== false) $os = 'ChromeOS';
+    elseif (stripos($ua, 'Linux') !== false) $os = 'Linux';
+
+    return "$browser sur $os";
+}
+
+/**
+ * Gestures the member must perform in front of the camera. One tilt is
+ * always included: it makes the metallic print catch the light differently,
+ * which a photo or a screen cannot reproduce on demand.
+ */
+function card_login_gesture_pool(): array
+{
+    return [
+        'tilt_left'  => ['tilt', 'Inclinez la carte vers la gauche',
+            'the card is rotated in 3D around its vertical axis towards the LEFT (perspective clearly changed vs. the flat frames; metallic print highlights should shift)'],
+        'tilt_right' => ['tilt', 'Inclinez la carte vers la droite',
+            'the card is rotated in 3D around its vertical axis towards the RIGHT (perspective clearly changed vs. the flat frames; metallic print highlights should shift)'],
+        'tilt_back'  => ['tilt', 'Inclinez le haut de la carte vers l\'arrière',
+            'the TOP edge of the card is tilted away from the camera (top edge appears shorter than the bottom edge; metallic print highlights should shift)'],
+        'thumb_tr'   => ['touch', 'Posez le pouce sur le coin supérieur droit de la carte',
+            'a thumb/finger is placed on the TOP-RIGHT corner of the card'],
+        'thumb_bl'   => ['touch', 'Posez le pouce sur le coin inférieur gauche de la carte',
+            'a thumb/finger is placed on the BOTTOM-LEFT corner of the card'],
+        'cover_qr'   => ['touch', 'Cachez le QR code avec un doigt',
+            'a finger covers the QR code at the bottom of the card'],
+        'cover_name' => ['touch', 'Cachez votre nom avec un doigt',
+            'a finger covers the member name printed at the top of the card'],
+    ];
+}
+
+/** Random challenge: initial flat view + one tilt + two other gestures. */
+function card_login_new_challenge(): array
+{
+    $pool = card_login_gesture_pool();
+    $tilts = array_keys(array_filter($pool, fn($g) => $g[0] === 'tilt'));
+    $others = array_keys(array_filter($pool, fn($g) => $g[0] !== 'tilt'));
+
+    $picked = [$tilts[random_int(0, count($tilts) - 1)]];
+    // Two distinct non-tilt gestures, in random order.
+    for ($i = count($others) - 1; $i > 0; $i--) {
+        $j = random_int(0, $i);
+        [$others[$i], $others[$j]] = [$others[$j], $others[$i]];
+    }
+    $picked[] = $others[0];
+    $picked[] = $others[1];
+    // Shuffle the three gestures.
+    for ($i = 2; $i > 0; $i--) {
+        $j = random_int(0, $i);
+        [$picked[$i], $picked[$j]] = [$picked[$j], $picked[$i]];
+    }
+
+    $steps = [[
+        'id' => 'flat',
+        'instruction' => 'Montrez le recto de la carte, bien à plat et en entier dans le cadre',
+    ]];
+    foreach ($picked as $id) {
+        $steps[] = ['id' => $id, 'instruction' => $pool[$id][1]];
+    }
+    return $steps;
+}
+
+function card_login_step_description(string $stepId): string
+{
+    if ($stepId === 'flat') {
+        return 'the front of the card held roughly flat, facing the camera, fully visible';
+    }
+    $pool = card_login_gesture_pool();
+    return $pool[$stepId][2] ?? 'unknown step';
+}
+
+// ----------------------------------------------------------------------
+// Normalisation / comparison
+// ----------------------------------------------------------------------
+
+function card_login_normalize_matricule(?string $raw): string
+{
+    $m = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', (string)$raw) ?? '');
+    // Format AAJ + 6 chiffres + 1 lettre. Fix common OCR confusions in the
+    // numeric part only.
+    if (preg_match('/^(AAJ|AA1|AAI)(.{6})([A-Z0-9])$/', $m, $mm)) {
+        $digits = strtr($mm[2], ['O' => '0', 'Q' => '0', 'D' => '0', 'I' => '1', 'L' => '1', 'Z' => '2', 'S' => '5', 'B' => '8']);
+        $letter = strtr($mm[3], ['0' => 'O', '1' => 'I', '5' => 'S', '8' => 'B']);
+        $m = 'AAJ' . $digits . $letter;
+    }
+    return $m;
+}
+
+function card_login_normalize_name(?string $raw): string
+{
+    $s = (string)$raw;
+    if (function_exists('iconv')) {
+        $t = @iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', $s);
+        if ($t !== false) $s = $t;
+    }
+    $s = strtoupper(preg_replace('/[^A-Za-z ]+/', ' ', $s) ?? '');
+    $parts = array_values(array_filter(explode(' ', $s), fn($p) => $p !== ''));
+    sort($parts);
+    return implode(' ', $parts);
+}
+
+/** Order-insensitive, typo-tolerant name match. */
+function card_login_names_match(string $cardName, array $user): bool
+{
+    $card = card_login_normalize_name($cardName);
+    if ($card === '') return false;
+    $candidates = [
+        trim(($user['first_name'] ?? '') . ' ' . ($user['last_name'] ?? '')),
+        (string)($user['display_name'] ?? ''),
+    ];
+    foreach ($candidates as $c) {
+        $n = card_login_normalize_name($c);
+        if ($n === '') continue;
+        if ($n === $card) return true;
+        similar_text($n, $card, $pct);
+        if ($pct >= 85.0) return true;
+    }
+    return false;
+}
+
+/** "2026-2027" → [2026, 2027] or null. */
+function card_login_parse_validity(?string $raw): ?array
+{
+    if (!preg_match('/(20\d{2})\s*[-–\/]\s*(20\d{2})/', (string)$raw, $m)) return null;
+    $a = (int)$m[1];
+    $b = (int)$m[2];
+    if ($b < $a || $b - $a > 3) return null;
+    return [$a, $b];
+}
+
+// ----------------------------------------------------------------------
+// Storage of the captured frames
+// ----------------------------------------------------------------------
+
+function card_login_frames_root(): string
+{
+    global $CONFIG;
+    return rtrim((string)$CONFIG['uploads']['storage_dir'], '/\\') . DIRECTORY_SEPARATOR . 'card-login';
+}
+
+function card_login_frames_dir(string $requestId): string
+{
+    return card_login_frames_root() . DIRECTORY_SEPARATOR . preg_replace('/[^A-Za-z0-9]/', '', $requestId);
+}
+
+function card_login_delete_frames(string $requestId): void
+{
+    $dir = card_login_frames_dir($requestId);
+    if (!is_dir($dir)) return;
+    foreach (glob($dir . DIRECTORY_SEPARATOR . '*') ?: [] as $f) @unlink($f);
+    @rmdir($dir);
+}
+
+/** Cheap housekeeping, run when a new login starts. */
+function card_login_housekeeping(): void
+{
+    $cfg = card_login_config();
+    $pdo = db();
+    $pdo->prepare(
+        "UPDATE card_login_requests SET status = 'expired'
+          WHERE status IN ('pending','scanned','analyzing','review','approved') AND expires_at < UTC_TIMESTAMP()"
+    )->execute();
+
+    // Delete old frames (privacy) — keep only `frames_retention_days`.
+    $old = $pdo->prepare(
+        'SELECT id FROM card_login_requests
+          WHERE frames_dir IS NOT NULL AND created_at < (UTC_TIMESTAMP() - INTERVAL ? DAY)
+          LIMIT 50'
+    );
+    $old->execute([$cfg['frames_retention_days']]);
+    foreach ($old->fetchAll() as $r) {
+        card_login_delete_frames((string)$r['id']);
+        $pdo->prepare('UPDATE card_login_requests SET frames_dir = NULL WHERE id = ?')->execute([$r['id']]);
+    }
+}
+
+// ----------------------------------------------------------------------
+// Gemini
+// ----------------------------------------------------------------------
+
+function card_login_ai_prompt(array $frameSteps): string
+{
+    $year = (int)gmdate('Y');
+    $lines = [];
+    foreach ($frameSteps as $i => $stepId) {
+        $lines[] = sprintf('- Frame %d: expected = %s', $i + 1, card_login_step_description((string)$stepId));
+    }
+    $framesList = implode("\n", $lines);
+
+    return <<<PROMPT
+You are the security checker of a login system. A member of the "Association des Architectes de Jerba" (AAJ) proves they physically hold their membership card by filming it with their phone camera while following random instructions. You receive the captured frames in order.
+
+The genuine AAJ membership card is a portrait-oriented plastic (PVC) card, dark navy blue, with text printed in a light metallic/silvery ink that reflects light:
+- top: the member's FULL NAME in capital letters;
+- middle: the word "MATRICULE" and below it a code shaped like AAJ + 6 digits + 1 letter (e.g. AAJ123456A);
+- below: the word "VALIDITÉ" and below it a year range such as "2026-2027";
+- bottom: a QR code printed with dots in the same metallic ink, whose three position markers are CIRCLES (rings with a dot), not squares.
+
+Expected content of each frame:
+{$framesList}
+
+Decide whether these frames show a REAL physical card held live in front of the camera, versus a reproduction: a photo or video displayed on a screen (look for pixel grid, moiré, screen bezel, screen glare, uniform backlight, refresh banding, a phone/monitor frame), a printed photo or photocopy (flat paper texture, no card thickness, no plastic edge, ink that does not reflect, paper curling), or a manipulated/edited image. Strong evidence of a real card: rounded plastic corners and edge thickness when tilted, metallic text highlights that change between frames as the card moves, consistent hand/fingers interacting with the card, natural perspective change during tilts.
+
+Also check that each instruction was actually performed in the corresponding frames, and that all frames show the same card.
+
+Read the printed text exactly as printed (do not guess characters you cannot see; use an empty string if unreadable). The current year is {$year}.
+
+Be strict: if the frames are too blurry or dark to judge, the verdict is "uncertain", not "genuine". Write "explanation" in French, 1 to 3 short sentences, for a human administrator.
+PROMPT;
+}
+
+function card_login_ai_schema(): array
+{
+    return [
+        'type' => 'OBJECT',
+        'properties' => [
+            'card_detected'          => ['type' => 'BOOLEAN'],
+            'matches_aaj_template'   => ['type' => 'BOOLEAN'],
+            'same_card_all_frames'   => ['type' => 'BOOLEAN'],
+            'physical_card'          => ['type' => 'BOOLEAN'],
+            'screen_detected'        => ['type' => 'BOOLEAN'],
+            'paper_copy_detected'    => ['type' => 'BOOLEAN'],
+            'reflections_change'     => ['type' => 'BOOLEAN'],
+            'steps_followed'         => ['type' => 'ARRAY', 'items' => ['type' => 'BOOLEAN']],
+            'full_name'              => ['type' => 'STRING'],
+            'matricule'              => ['type' => 'STRING'],
+            'validity'               => ['type' => 'STRING'],
+            'fraud_signals'          => ['type' => 'ARRAY', 'items' => ['type' => 'STRING']],
+            'verdict'                => ['type' => 'STRING', 'enum' => ['genuine', 'uncertain', 'fake']],
+            'confidence'             => ['type' => 'NUMBER'],
+            'explanation'            => ['type' => 'STRING'],
+        ],
+        'required' => [
+            'card_detected', 'matches_aaj_template', 'same_card_all_frames', 'physical_card',
+            'screen_detected', 'paper_copy_detected', 'reflections_change', 'steps_followed',
+            'full_name', 'matricule', 'validity', 'fraud_signals', 'verdict', 'confidence', 'explanation',
+        ],
+    ];
+}
+
+/**
+ * POST a generateContent request.
+ * @return array{0:int,1:string|false} [HTTP status, raw body]
+ */
+function card_login_gemini_post(array $cfg, string $body): array
+{
+    $url = $cfg['base_url'] . '/models/' . rawurlencode($cfg['model']) . ':generateContent';
+    $headers = ['Content-Type: application/json', 'x-goog-api-key: ' . $cfg['api_key']];
+
+    $status = 0;
+    $raw = false;
+    if (function_exists('curl_init')) {
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_POST           => true,
+            CURLOPT_POSTFIELDS     => $body,
+            CURLOPT_HTTPHEADER     => $headers,
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_TIMEOUT        => $cfg['timeout'],
+            CURLOPT_CONNECTTIMEOUT => 10,
+        ]);
+        $raw = curl_exec($ch);
+        $status = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        if ($raw === false) error_log('[card-login] gemini curl: ' . curl_error($ch));
+        curl_close($ch);
+    } else {
+        $ctx = stream_context_create(['http' => [
+            'method'        => 'POST',
+            'header'        => implode("\r\n", $headers),
+            'content'       => $body,
+            'timeout'       => $cfg['timeout'],
+            'ignore_errors' => true,
+        ]]);
+        $raw = @file_get_contents($url, false, $ctx);
+        foreach ($http_response_header ?? [] as $h) {
+            if (preg_match('#^HTTP/\S+\s+(\d{3})#', $h, $m)) $status = (int)$m[1];
+        }
+    }
+    return [$status, $raw];
+}
+
+/**
+ * Quick key check from the settings screen: tiny text-only request.
+ * @return array{ok: bool, message: string}
+ */
+function card_login_gemini_test(): array
+{
+    $cfg = card_login_config()['gemini'];
+    if ($cfg['api_key'] === '') return ['ok' => false, 'message' => 'Aucune clé enregistrée.'];
+    $body = json_encode([
+        'contents' => [['role' => 'user', 'parts' => [['text' => 'Réponds uniquement par OK.']]]],
+        'generationConfig' => ['temperature' => 0, 'maxOutputTokens' => 20],
+    ]);
+    [$status, $raw] = card_login_gemini_post($cfg, (string)$body);
+    if ($status === 200) return ['ok' => true, 'message' => 'Clé valide : Gemini (' . $cfg['model'] . ') répond.'];
+    $msg = json_decode((string)$raw, true)['error']['message'] ?? '';
+    $hint = match (true) {
+        $status === 0                   => 'serveur injoignable depuis l\'hébergement',
+        $status === 400 || $status === 403 => 'clé refusée',
+        $status === 404                 => 'modèle « ' . $cfg['model'] . ' » introuvable',
+        $status === 429                 => 'quota atteint',
+        default                         => 'erreur HTTP ' . $status,
+    };
+    return ['ok' => false, 'message' => 'Échec : ' . $hint . ($msg !== '' ? ' (' . mb_substr((string)$msg, 0, 200) . ')' : '') . '.'];
+}
+
+/**
+ * Sends the frames to Gemini. Returns the parsed analysis, or
+ * ['error' => '...'] when the AI could not be used (no key, quota, network…)
+ * — in that case the request goes to an admin.
+ *
+ * @param string[] $framePaths absolute JPEG paths, in capture order
+ * @param string[] $frameSteps step id of each frame
+ */
+function card_login_ai_analyze(array $framePaths, array $frameSteps): array
+{
+    $cfg = card_login_config()['gemini'];
+    if ($cfg['api_key'] === '') {
+        return ['error' => 'gemini_not_configured'];
+    }
+
+    $parts = [['text' => card_login_ai_prompt($frameSteps)]];
+    foreach ($framePaths as $i => $path) {
+        $data = @file_get_contents($path);
+        if ($data === false) return ['error' => 'frame_unreadable'];
+        $parts[] = ['text' => 'Frame ' . ($i + 1) . ':'];
+        $parts[] = ['inline_data' => ['mime_type' => 'image/jpeg', 'data' => base64_encode($data)]];
+    }
+
+    $body = json_encode([
+        'contents' => [['role' => 'user', 'parts' => $parts]],
+        'generationConfig' => [
+            'temperature'      => 0,
+            'responseMimeType' => 'application/json',
+            'responseSchema'   => card_login_ai_schema(),
+        ],
+    ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+
+    [$status, $raw] = card_login_gemini_post($cfg, $body);
+
+    if ($raw === false || $status !== 200) {
+        error_log('[card-login] gemini HTTP ' . $status . ': ' . substr((string)$raw, 0, 500));
+        return ['error' => $status === 429 ? 'gemini_quota' : 'gemini_unavailable'];
+    }
+
+    $resp = json_decode((string)$raw, true);
+    $text = $resp['candidates'][0]['content']['parts'][0]['text'] ?? null;
+    $result = is_string($text) ? json_decode($text, true) : null;
+    if (!is_array($result) || !isset($result['verdict'])) {
+        error_log('[card-login] gemini unparsable: ' . substr((string)$raw, 0, 500));
+        return ['error' => 'gemini_bad_response'];
+    }
+    $result['model'] = $cfg['model'];
+    return $result;
+}
+
+/**
+ * Turn the AI analysis + database checks into a decision.
+ *
+ * @return array{decision: string, uid: ?string, reason: string, matricule: string}
+ *         decision ∈ approved | review | rejected
+ */
+function card_login_decide(array $ai, int $stepCount): array
+{
+    $cfg = card_login_config();
+    $out = ['decision' => 'review', 'uid' => null, 'reason' => '', 'matricule' => ''];
+
+    if (isset($ai['error'])) {
+        $out['reason'] = 'Analyse automatique indisponible (' . $ai['error'] . ') : validation par un administrateur.';
+        return $out;
+    }
+
+    $matricule = card_login_normalize_matricule((string)($ai['matricule'] ?? ''));
+    $out['matricule'] = $matricule;
+
+    // Who is it? Look up the member by matricule (stored in users.license_number).
+    $user = null;
+    if (preg_match('/^AAJ\d{6}[A-Z]$/', $matricule)) {
+        $stmt = db()->prepare(
+            "SELECT * FROM users
+              WHERE UPPER(REPLACE(REPLACE(license_number, ' ', ''), '-', '')) = ?
+              LIMIT 2"
+        );
+        $stmt->execute([$matricule]);
+        $rows = $stmt->fetchAll();
+        if (count($rows) === 1) $user = $rows[0];
+    }
+    if ($user) $out['uid'] = (string)$user['uid'];
+
+    $verdict = (string)($ai['verdict'] ?? 'uncertain');
+    $confidence = (float)($ai['confidence'] ?? 0);
+    $explanation = trim((string)($ai['explanation'] ?? ''));
+
+    // Clear fraud → refused outright.
+    if ($verdict === 'fake' && $confidence >= $cfg['auto_reject_min_confidence']) {
+        $out['decision'] = 'rejected';
+        $out['reason'] = 'Carte non authentique selon l\'analyse : ' . $explanation;
+        return $out;
+    }
+
+    // Hard database checks: these refuse even with a perfect video.
+    if ($user) {
+        if (($user['status'] ?? '') !== 'active' || !empty($user['archived_at'])) {
+            $out['decision'] = 'rejected';
+            $out['reason'] = 'Compte adhérent inactif.';
+            return $out;
+        }
+        if (!empty($user['card_revoked_at'])) {
+            $out['decision'] = 'rejected';
+            $out['reason'] = 'Cette carte a été désactivée (perte ou remplacement). Contactez l\'administration.';
+            return $out;
+        }
+    }
+
+    $problems = [];
+    if (!$user) $problems[] = 'matricule « ' . ($matricule !== '' ? $matricule : 'illisible') . ' » non reconnu';
+
+    $validity = card_login_parse_validity((string)($ai['validity'] ?? ''));
+    $year = (int)gmdate('Y');
+    if (!$validity) {
+        $problems[] = 'validité illisible';
+    } elseif ($year < $validity[0] || $year > $validity[1]) {
+        $out['decision'] = 'rejected';
+        $out['reason'] = sprintf('Carte expirée ou pas encore valide (validité %d-%d).', $validity[0], $validity[1]);
+        return $out;
+    } elseif ($user && !empty($user['card_validity'])
+        && card_login_parse_validity((string)$user['card_validity']) !== $validity) {
+        $out['decision'] = 'rejected';
+        $out['reason'] = 'Ancienne carte : une carte plus récente a été émise pour ce membre.';
+        return $out;
+    }
+
+    if ($user && !card_login_names_match((string)($ai['full_name'] ?? ''), $user)) {
+        $problems[] = 'nom lu « ' . (string)($ai['full_name'] ?? '') . ' » différent du compte';
+    }
+
+    $steps = is_array($ai['steps_followed'] ?? null) ? $ai['steps_followed'] : [];
+    $allSteps = count($steps) >= $stepCount && !in_array(false, $steps, true);
+
+    $aiOk = $verdict === 'genuine'
+        && $confidence >= $cfg['auto_approve_min_confidence']
+        && !empty($ai['card_detected'])
+        && !empty($ai['matches_aaj_template'])
+        && !empty($ai['same_card_all_frames'])
+        && !empty($ai['physical_card'])
+        && empty($ai['screen_detected'])
+        && empty($ai['paper_copy_detected'])
+        && $allSteps;
+
+    if ($aiOk && !$problems) {
+        $out['decision'] = 'approved';
+        $out['reason'] = 'Carte vérifiée automatiquement. ' . $explanation;
+        return $out;
+    }
+
+    if (!$aiOk) {
+        $problems[] = sprintf('analyse : %s (confiance %.0f %%)%s', $verdict, $confidence * 100,
+            $allSteps ? '' : ', gestes non conformes');
+    }
+    $out['reason'] = 'À vérifier : ' . implode(' ; ', $problems) . '. ' . $explanation;
+    return $out;
+}
+
+/** Session for a card login: JWT + cookie valid `session_days`. */
+function card_login_open_session(array $user): void
+{
+    $ttl = card_login_config()['session_days'] * 86400;
+    $token = jwt_sign([
+        'uid'  => $user['uid'],
+        'email' => $user['email'],
+        'ep'   => (int)($user['session_epoch'] ?? 0),
+        'amr'  => 'card',
+        'exp'  => time() + $ttl,
+    ]);
+    jwt_cookie_set($token, $ttl);
+}

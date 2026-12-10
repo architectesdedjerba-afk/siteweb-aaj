@@ -1,0 +1,100 @@
+name: Android APK (AAJ Adhérents)
+
+# Compile l'application Android et la dépose sur le site
+# (https://architectes-jerba.tn/app/aaj-adherents.apk).
+#
+# L'application affiche l'espace adhérents en ligne : il n'est utile de la
+# recompiler que lorsque le dossier android/ change.
+#
+# Secrets GitHub nécessaires pour la publication :
+#   ANDROID_KEYSTORE_BASE64   clé de signature (fichier .jks encodé en base64)
+#   ANDROID_KEYSTORE_PASSWORD mot de passe de la clé
+#   FTP_HOST / FTP_USERNAME / FTP_PASSWORD (déjà utilisés par deploy.yml)
+
+on:
+  # Toute branche : compilation de vérification. Publication : main seulement.
+  push:
+    paths:
+      - "android/**"
+      - ".github/workflows/android-apk.yml"
+  pull_request:
+    paths:
+      - "android/**"
+      - ".github/workflows/android-apk.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build APK
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    env:
+      APP_VERSION_CODE: ${{ github.run_number }}
+      HAS_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+      PUBLISH: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Check signing key
+        if: env.PUBLISH == 'true' && env.HAS_KEYSTORE != 'true'
+        run: |
+          echo "::error::Le secret ANDROID_KEYSTORE_BASE64 est absent : impossible de publier un APK signé."
+          exit 1
+
+      - name: Decode signing key
+        if: env.HAS_KEYSTORE == 'true'
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/aaj-release.jks"
+          echo "ANDROID_KEYSTORE_FILE=$RUNNER_TEMP/aaj-release.jks" >> "$GITHUB_ENV"
+
+      - name: Build release APK
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: gradle --no-daemon assembleRelease
+
+      - name: Collect APK
+        run: |
+          mkdir -p out/app
+          cp android/app/build/outputs/apk/release/app-release.apk out/app/aaj-adherents.apk
+          ls -la out/app
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: aaj-adherents-apk
+          path: out/app/aaj-adherents.apk
+          retention-days: 30
+
+      - name: Publish APK on the website (FTP)
+        if: env.PUBLISH == 'true'
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+        with:
+          server: ${{ secrets.FTP_HOST }}
+          username: ${{ secrets.FTP_USERNAME }}
+          password: ${{ secrets.FTP_PASSWORD }}
+          protocol: ftps
+          port: 21
+          local-dir: ./out/app/
+          server-dir: ./app/
+          dangerous-clean-slate: false
+          log-level: minimal

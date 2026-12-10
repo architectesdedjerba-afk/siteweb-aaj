@@ -1,0 +1,208 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Computer side of the card login: shows a single-use QR code (90 s) and a
+ * 2-digit code, then waits while the member verifies their card on the phone.
+ */
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import QRCode from 'qrcode';
+import { CheckCircle2, Loader2, RefreshCw, ShieldAlert, Smartphone } from 'lucide-react';
+import { auth } from '../../lib/firebase';
+import {
+  cardLogin,
+  cardLoginScanUrl,
+  type CardLoginStart,
+  type CardLoginStatus,
+} from '../../lib/cardLogin';
+
+const FINAL: CardLoginStatus[] = ['consumed', 'rejected', 'cancelled', 'expired'];
+
+export function CardLoginPanel({ onCancel }: { onCancel?: () => void }) {
+  const [start, setStart] = useState<CardLoginStart | null>(null);
+  const [qr, setQr] = useState<string | null>(null);
+  const [status, setStatus] = useState<CardLoginStatus | 'starting' | 'error'>('starting');
+  const [message, setMessage] = useState('');
+  const [reason, setReason] = useState<string | null>(null);
+  const [secondsLeft, setSecondsLeft] = useState(0);
+  const startRef = useRef<CardLoginStart | null>(null);
+  const statusRef = useRef<string>('starting');
+  statusRef.current = status;
+
+  const begin = useCallback(async () => {
+    setStatus('starting');
+    setReason(null);
+    setQr(null);
+    try {
+      const s = await cardLogin.start();
+      startRef.current = s;
+      setStart(s);
+      setQr(
+        await QRCode.toDataURL(cardLoginScanUrl(s), {
+          errorCorrectionLevel: 'M',
+          margin: 2,
+          width: 280,
+          color: { dark: '#000000', light: '#ffffff' },
+        })
+      );
+      setStatus('pending');
+      setMessage('Scannez ce QR code avec l’appareil photo de votre téléphone.');
+    } catch (err: any) {
+      setStatus('error');
+      setMessage(
+        err?.code === 'rate_limited'
+          ? 'Trop de tentatives. Réessayez dans un moment.'
+          : 'Impossible de lancer la connexion par carte.'
+      );
+    }
+  }, []);
+
+  useEffect(() => {
+    begin();
+    return () => {
+      // Leaving the panel: cancel the pending request so the QR can't be used.
+      const s = startRef.current;
+      if (s && !FINAL.includes(statusRef.current as CardLoginStatus)) {
+        cardLogin.cancel(s.id, s.pcSecret).catch(() => undefined);
+      }
+    };
+  }, [begin]);
+
+  // Countdown of the QR validity (only while not yet scanned).
+  useEffect(() => {
+    if (!start || status !== 'pending') return;
+    const tick = () => {
+      const left = Math.max(0, Math.round((new Date(start.scanExpiresAt).getTime() - Date.now()) / 1000));
+      setSecondsLeft(left);
+    };
+    tick();
+    const t = window.setInterval(tick, 1000);
+    return () => window.clearInterval(t);
+  }, [start, status]);
+
+  // Poll the request status.
+  useEffect(() => {
+    if (!start || FINAL.includes(status as CardLoginStatus) || status === 'starting' || status === 'error') {
+      return;
+    }
+    let stopped = false;
+    const poll = async () => {
+      try {
+        const res = await cardLogin.status(start.id, start.pcSecret);
+        if (stopped) return;
+        setStatus(res.status);
+        setMessage(res.message);
+        if (res.reason) setReason(res.reason);
+        if (res.status === 'consumed' && res.user) {
+          auth.setUser(res.user);
+        }
+      } catch {
+        /* network hiccup: keep polling */
+      }
+    };
+    const t = window.setInterval(poll, 2000);
+    return () => {
+      stopped = true;
+      window.clearInterval(t);
+    };
+  }, [start, status]);
+
+  const box =
+    'rounded border border-aaj-border bg-slate-50 p-6 text-center flex flex-col items-center gap-5';
+
+  if (status === 'starting') {
+    return (
+      <div className={box}>
+        <Loader2 className="animate-spin text-aaj-royal" size={32} />
+        <p className="text-aaj-gray text-sm">Préparation du QR code…</p>
+      </div>
+    );
+  }
+
+  if (status === 'consumed' || status === 'approved') {
+    return (
+      <div className={box}>
+        <CheckCircle2 className="text-aaj-royal" size={40} />
+        <p className="text-aaj-dark font-bold">Carte vérifiée — connexion…</p>
+      </div>
+    );
+  }
+
+  if (status === 'rejected' || status === 'expired' || status === 'cancelled' || status === 'error') {
+    return (
+      <div className={box}>
+        <ShieldAlert className="text-aaj-error" size={36} />
+        <p className="text-aaj-dark font-bold">{message}</p>
+        {reason && <p className="text-aaj-gray text-sm max-w-sm">{reason}</p>}
+        <div className="flex gap-3">
+          <button
+            type="button"
+            onClick={begin}
+            className="bg-aaj-dark text-white px-6 py-3 rounded font-black uppercase tracking-[2px] text-[11px] hover:bg-aaj-royal transition-colors flex items-center gap-2"
+          >
+            <RefreshCw size={14} /> Recommencer
+          </button>
+          {onCancel && (
+            <button
+              type="button"
+              onClick={onCancel}
+              className="text-aaj-gray hover:text-aaj-royal px-4 py-3 text-[11px] font-black uppercase tracking-[2px]"
+            >
+              Retour
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className={box}>
+      {status === 'pending' && qr ? (
+        <>
+          <div className="bg-white rounded border border-aaj-border p-2">
+            <img src={qr} alt="QR code de connexion" width={240} height={240} />
+          </div>
+          <div>
+            <p className="text-[10px] uppercase font-black tracking-[2.5px] text-aaj-gray-light mb-1">
+              Code à saisir sur le téléphone
+            </p>
+            <p className="font-display text-5xl font-bold tracking-[0.3em] text-aaj-royal pl-[0.3em]">
+              {start?.pairCode}
+            </p>
+          </div>
+          <p className="text-aaj-gray text-sm max-w-sm">{message}</p>
+          <p className="text-aaj-gray-light text-[11px] uppercase tracking-[2px]">
+            {secondsLeft > 0 ? `QR valable encore ${secondsLeft} s — usage unique` : 'QR expiré'}
+          </p>
+        </>
+      ) : (
+        <>
+          <Smartphone className="text-aaj-royal" size={40} />
+          {start && (
+            <div>
+              <p className="text-[10px] uppercase font-black tracking-[2.5px] text-aaj-gray-light mb-1">
+                Code à saisir sur le téléphone
+              </p>
+              <p className="font-display text-5xl font-bold tracking-[0.3em] text-aaj-royal pl-[0.3em]">
+                {start.pairCode}
+              </p>
+            </div>
+          )}
+          <p className="text-aaj-dark font-bold max-w-sm">{message}</p>
+          <Loader2 className="animate-spin text-aaj-gray-light" size={20} />
+        </>
+      )}
+      {onCancel && (
+        <button
+          type="button"
+          onClick={onCancel}
+          className="text-aaj-gray-light hover:text-aaj-royal text-[10px] font-black uppercase tracking-[2.5px]"
+        >
+          Annuler
+        </button>
+      )}
+    </div>
+  );
+}
