@@ -27,6 +27,3 @@ export function isIOSDevice(): boolean {
     (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
   );
 }
-
-/** Adresse de téléchargement de l'APK Android (déposé par la CI). */
-export const ANDROID_APK_URL = '/app/aaj-adherents.apk';
