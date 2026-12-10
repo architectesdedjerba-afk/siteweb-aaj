@@ -555,6 +555,8 @@ const TYPE_TARGET_TAB: Record<string, string> = {
   commission_pv: 'commissions',
   unesco_permit_submitted: 'admin-unesco-requests',
   unesco_permit_status: 'unesco',
+  partner_ad_submitted: 'admin-ads',
+  partner_ad_reviewed: 'partner-ads',
 };
 
 const DATA_ID_KEYS = ['applicationId', 'requestId', 'messageId', 'pvId', 'permitId'];
