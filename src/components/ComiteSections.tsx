@@ -8,7 +8,7 @@
  */
 
 import { ChevronDown, Phone } from 'lucide-react';
-import type { PageComiteContent } from '../lib/pageContent';
+import { partialYearsLabel, type PageComiteContent } from '../lib/pageContent';
 
 const tel = (phone: string) => `tel:${phone.replace(/[^0-9+]/g, '')}`;
 
@@ -36,6 +36,11 @@ export const ComiteGrid = ({
           </p>
           {m.city && (
             <p className="text-[10px] uppercase tracking-widest text-aaj-gray font-bold mt-1">{m.city}</p>
+          )}
+          {partialYearsLabel(m, comite.mandate) && (
+            <p className="text-[10px] uppercase tracking-widest text-aaj-gray font-bold mt-1">
+              Mandat : {partialYearsLabel(m, comite.mandate)}
+            </p>
           )}
           {m.phonePublic && m.phone && (
             <a href={tel(m.phone)} className="mt-3 inline-flex items-center gap-1.5 text-sm font-bold text-aaj-royal">
@@ -72,6 +77,11 @@ export const ComiteHistory = ({ comite }: { comite: PageComiteContent }) => {
                 <li key={j}>
                   <span className="text-[10px] uppercase tracking-[3px] text-aaj-royal font-black block">{m.role}</span>
                   <span className="text-sm font-black uppercase tracking-tight text-aaj-dark">{m.name}</span>
+                  {partialYearsLabel(m, h.mandate) && (
+                    <span className="block text-[10px] uppercase tracking-widest text-aaj-gray font-bold">
+                      {partialYearsLabel(m, h.mandate)}
+                    </span>
+                  )}
                 </li>
               ))}
           </ul>

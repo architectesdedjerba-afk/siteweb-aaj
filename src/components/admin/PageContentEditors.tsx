@@ -31,6 +31,7 @@ import {
   type PageComiteContent,
   type ComiteMember,
   type ComitePast,
+  mandateYears,
 } from '../../lib/pageContent';
 
 // ----------------------------------------------------------------------
@@ -834,6 +835,47 @@ const NameCombobox = ({
   );
 };
 
+// Cases « années du mandat » d'un membre. Toutes cochées par défaut ;
+// on décoche une année si la personne n'a siégé qu'une partie du mandat.
+const MandateYearChecks = ({
+  mandate,
+  years,
+  onChange,
+}: {
+  mandate: string;
+  years?: string[];
+  onChange: (years: string[] | undefined) => void;
+}) => {
+  const all = mandateYears(mandate);
+  if (all.length === 0) {
+    return (
+      <p className="text-[10px] font-bold uppercase tracking-widest text-aaj-gray">
+        Années : indiquez le mandat (ex. 2025 – 2026) pour les cocher
+      </p>
+    );
+  }
+  const checked = years ? all.filter((y) => years.includes(y)) : all;
+  return (
+    <div className="flex flex-wrap items-center gap-4" data-testid="mandate-years">
+      <span className="text-[10px] font-black uppercase tracking-widest text-aaj-gray">Années du mandat :</span>
+      {all.map((y) => (
+        <label key={y} className="inline-flex items-center gap-2 text-[11px] font-black text-aaj-dark cursor-pointer">
+          <input
+            type="checkbox"
+            checked={checked.includes(y)}
+            onChange={(e) => {
+              const next = e.target.checked ? [...checked, y] : checked.filter((x) => x !== y);
+              // Toutes cochées = valeur par défaut (pas besoin de stocker).
+              onChange(next.length === all.length ? undefined : all.filter((x) => next.includes(x)));
+            }}
+          />
+          {y}
+        </label>
+      ))}
+    </div>
+  );
+};
+
 export const ComiteEditor = ({ members = [] }: { members?: any[] }) => {
   const candidates = toCandidates(members);
   const [content, setContent] = useState<PageComiteContent | null>(null);
@@ -917,7 +959,7 @@ export const ComiteEditor = ({ members = [] }: { members?: any[] }) => {
     if (!content) return;
     const members = content.members
       .filter((m) => m.name.trim())
-      .map((m) => ({ role: m.role, name: m.name }));
+      .map((m) => ({ role: m.role, name: m.name, ...(m.years ? { years: m.years } : {}) }));
     if (members.length === 0) return;
     if (
       !window.confirm(
@@ -1025,6 +1067,11 @@ export const ComiteEditor = ({ members = [] }: { members?: any[] }) => {
                   Téléphone visible sur la page publique
                 </label>
               </div>
+              <MandateYearChecks
+                mandate={content.mandate}
+                years={m.years}
+                onChange={(years) => setMember(i, { years })}
+              />
             </div>
           ))}
         </div>
@@ -1091,7 +1138,8 @@ export const ComiteEditor = ({ members = [] }: { members?: any[] }) => {
               <div className="p-4 pt-0 space-y-3">
                 <Field label="Mandat (ex. 2021 – 2024)" value={h.mandate} onChange={(v) => setPast(i, { mandate: v })} />
                 {h.members.map((pm, j) => (
-                  <div key={j} className="grid grid-cols-1 md:grid-cols-[1fr_1fr_auto] gap-3 items-end">
+                  <div key={j} className="space-y-2 border-b border-aaj-border/60 pb-3">
+                  <div className="grid grid-cols-1 md:grid-cols-[1fr_1fr_auto] gap-3 items-end">
                     <div>
                       <label className={labelCls}>Rôle</label>
                       <input list="comite-roles" type="text" value={pm.role} className={inputCls}
@@ -1107,6 +1155,14 @@ export const ComiteEditor = ({ members = [] }: { members?: any[] }) => {
                       onClick={() => setPast(i, { members: h.members.filter((_, k) => k !== j) })}>
                       <Trash2 size={14} />
                     </button>
+                  </div>
+                  {mandateYears(h.mandate).length > 0 && (
+                    <MandateYearChecks
+                      mandate={h.mandate}
+                      years={pm.years}
+                      onChange={(years) => { const ms = [...h.members]; ms[j] = { ...pm, years }; setPast(i, { members: ms }); }}
+                    />
+                  )}
                   </div>
                 ))}
                 <button type="button" onClick={() => setPast(i, { members: [...h.members, { role: '', name: '' }] })}
