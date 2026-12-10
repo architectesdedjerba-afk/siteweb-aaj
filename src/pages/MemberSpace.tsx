@@ -5416,7 +5416,14 @@ export const MemberSpacePage = () => {
 
                     {(() => {
                       const searchQuery = adminMembersSearch.trim().toLowerCase();
+                      // Comptes techniques (super-admin, agents d'administration
+                      // type INP) : pas des adhérents, donc pas de cotisation —
+                      // ils sont listés à part, sous le tableau.
+                      const technicalAccounts = allUsers.filter(
+                        (m) => NON_MEMBER_ROLES.includes(m.role) && m.status !== 'archived'
+                      );
                       const filteredMembers = allUsers.filter((m) => {
+                        if (NON_MEMBER_ROLES.includes(m.role)) return false;
                         // Archivés vs actifs (toggle existant)
                         if (showArchivedMembers) {
                           if (m.status !== 'archived') return false;
@@ -5496,10 +5503,12 @@ export const MemberSpacePage = () => {
                         return adminMembersSort.dir === 'asc' ? cmp : -cmp;
                       });
 
-                      const totalForView = allUsers.filter((m) =>
-                        showArchivedMembers
-                          ? m.status === 'archived'
-                          : m.status !== 'archived'
+                      const totalForView = allUsers.filter(
+                        (m) =>
+                          !NON_MEMBER_ROLES.includes(m.role) &&
+                          (showArchivedMembers
+                            ? m.status === 'archived'
+                            : m.status !== 'archived')
                       ).length;
 
                       return (
@@ -5693,6 +5702,40 @@ export const MemberSpacePage = () => {
                               </tbody>
                             </table>
                           </div>
+                          {!showArchivedMembers && technicalAccounts.length > 0 && (
+                            <div className="border border-aaj-border rounded p-4 bg-slate-50/50 space-y-3">
+                              <p className="text-[10px] font-black uppercase tracking-widest text-aaj-gray">
+                                Comptes techniques — non adhérents, sans cotisation (
+                                {technicalAccounts.length})
+                              </p>
+                              <ul className="divide-y divide-aaj-border">
+                                {technicalAccounts.map((acc) => (
+                                  <li
+                                    key={acc.uid}
+                                    className="flex items-center justify-between gap-3 py-2"
+                                  >
+                                    <div className="min-w-0">
+                                      <p className="text-sm font-black uppercase tracking-tight truncate">
+                                        {acc.displayName}
+                                      </p>
+                                      <p className="text-[10px] text-aaj-gray font-bold uppercase tracking-widest truncate">
+                                        {acc.email} ·{' '}
+                                        {acc.role === 'super-admin'
+                                          ? 'Super admin'
+                                          : "Agent d'administration"}
+                                      </p>
+                                    </div>
+                                    <button
+                                      onClick={() => openMemberEditor(acc)}
+                                      className="text-[10px] font-black text-aaj-royal uppercase tracking-widest hover:underline px-3 flex-shrink-0"
+                                    >
+                                      Éditer
+                                    </button>
+                                  </li>
+                                ))}
+                              </ul>
+                            </div>
+                          )}
                         </>
                       );
                     })()}
