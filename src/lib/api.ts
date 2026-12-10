@@ -8,7 +8,7 @@
 
 const API_BASE = '/api';
 
-async function http<T>(path: string, init: RequestInit = {}): Promise<T> {
+export async function http<T>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
     credentials: 'include',
     headers: {

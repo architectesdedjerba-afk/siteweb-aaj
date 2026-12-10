@@ -74,7 +74,15 @@ interface NotificationContextValue {
   ) => Promise<void>;
   setPreference: (type: string, channels: { inApp?: boolean; email?: boolean }) => Promise<void>;
   getPreference: (type: string) => NotificationPreference | undefined;
+  /** État du panneau (tiroir) ouvert depuis la cloche de la navbar. */
+  panelOpen: boolean;
+  panelView: NotificationPanelView;
+  openPanel: (view?: NotificationPanelView) => void;
+  closePanel: () => void;
+  setPanelView: (view: NotificationPanelView) => void;
 }
+
+export type NotificationPanelView = 'list' | 'preferences';
 
 const NotificationContext = createContext<NotificationContextValue | null>(null);
 
@@ -90,6 +98,13 @@ export const NotificationProvider = ({ children }: { children: ReactNode }) => {
   const [loading, setLoading] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const inFlight = useRef(false);
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [panelView, setPanelView] = useState<NotificationPanelView>('list');
+  const openPanel = useCallback((view: NotificationPanelView = 'list') => {
+    setPanelView(view);
+    setPanelOpen(true);
+  }, []);
+  const closePanel = useCallback(() => setPanelOpen(false), []);
 
   const isAuthed = Boolean(user && profile);
 
@@ -367,6 +382,11 @@ export const NotificationProvider = ({ children }: { children: ReactNode }) => {
       bulk,
       setPreference,
       getPreference,
+      panelOpen,
+      panelView,
+      openPanel,
+      closePanel,
+      setPanelView,
     }),
     [
       notifications,
@@ -388,6 +408,10 @@ export const NotificationProvider = ({ children }: { children: ReactNode }) => {
       bulk,
       setPreference,
       getPreference,
+      panelOpen,
+      panelView,
+      openPanel,
+      closePanel,
     ]
   );
 

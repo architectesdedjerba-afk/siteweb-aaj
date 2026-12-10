@@ -6,6 +6,9 @@
 import { useState, useEffect, FormEvent, useRef, Fragment, lazy, Suspense } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useSearchParams } from 'react-router-dom';
+import { CardLoginPanel } from '../components/cardLogin/CardLoginPanel';
+import { CardLoginSettings } from '../components/cardLogin/CardLoginSettings';
+import { cardLogin } from '../lib/cardLogin';
 import {
   UserCircle,
   LogOut,
@@ -49,8 +52,6 @@ import {
   Eye,
   Archive,
   ArchiveRestore,
-  Bell,
-  SlidersHorizontal,
   Briefcase,
   GraduationCap,
   Clock,
@@ -60,6 +61,7 @@ import {
   ArrowDown,
   ArrowUpDown,
   Smartphone,
+  CreditCard,
 } from 'lucide-react';
 import {
   // auth API
@@ -149,6 +151,9 @@ const UnescoAdminRequests = lazy(() =>
     default: m.UnescoAdminRequests,
   }))
 );
+const CardLoginAdmin = lazy(() =>
+  import('../components/cardLogin/CardLoginAdmin').then((m) => ({ default: m.CardLoginAdmin }))
+);
 // Page-content editors (admin only) — tab-gated, also lazy.
 const HomePageEditor = lazy(() =>
   import('../components/admin/PageContentEditors').then((m) => ({ default: m.HomePageEditor }))
@@ -162,16 +167,6 @@ const PartnersPageEditor = lazy(() =>
 import { api as apiClient } from '../lib/api';
 import { isMobileApp } from '../lib/appMode';
 import { useNotifications } from '../lib/NotificationContext';
-const NotificationsList = lazy(() =>
-  import('../components/notifications/NotificationsList').then((m) => ({
-    default: m.NotificationsList,
-  }))
-);
-const NotificationPreferences = lazy(() =>
-  import('../components/notifications/NotificationPreferences').then((m) => ({
-    default: m.NotificationPreferences,
-  }))
-);
 
 /**
  * Petit fallback affiché pendant le chargement async d'un onglet/composant
@@ -248,7 +243,7 @@ export const MemberSpacePage = () => {
   const [userRole, setUserRole] = useState<Role | null>(null);
   const [activeTab, setActiveTab] = useState('dashboard');
   const [searchParams, setSearchParams] = useSearchParams();
-  const { unreadCount: notifUnreadCount } = useNotifications();
+  const { openPanel: openNotifPanel } = useNotifications();
   const [isSaving, setIsSaving] = useState(false);
   const [annuaireViewMode, setAnnuaireViewMode] = useState<'grid' | 'list'>('grid');
   const [editingMember, setEditingMember] = useState<any>(null);
@@ -264,6 +259,12 @@ export const MemberSpacePage = () => {
   const [newRoleForm, setNewRoleForm] = useState({ name: '', description: '' });
   const [resetSent, setResetSent] = useState(false);
   const [isResetMode, setIsResetMode] = useState(false);
+  // Connexion par carte adhérent (QR + vérification de la carte au téléphone).
+  const [cardLoginEnabled, setCardLoginEnabled] = useState(false);
+  const [cardLoginRequired, setCardLoginRequired] = useState(false);
+  const [cardMode, setCardMode] = useState(false);
+  const [showPasswordLogin, setShowPasswordLogin] = useState(false);
+  const [cardReviewCount, setCardReviewCount] = useState(0);
   const [libraryDocs, setLibraryDocs] = useState<any[]>([]);
   const [allUsers, setAllUsers] = useState<any[]>([]);
   const [showArchivedMembers, setShowArchivedMembers] = useState(false);
@@ -503,6 +504,15 @@ export const MemberSpacePage = () => {
     // Backward compat: l'ancien onglet "Instruction UNESCO" a fusionné
     // dans "Demandes UNESCO". Redirige les liens / bookmarks éventuels.
     if (tab === 'admin-unesco-permits') tab = 'admin-unesco-requests';
+    // Les notifications ne sont plus un onglet : elles vivent dans le
+    // panneau de la cloche (navbar). Les anciens liens l'ouvrent.
+    if (tab === 'notifications' || tab === 'notifications-prefs') {
+      openNotifPanel(tab === 'notifications-prefs' ? 'preferences' : 'list');
+      const next = new URLSearchParams(searchParams);
+      next.delete('tab');
+      setSearchParams(next, { replace: true });
+      return;
+    }
     if (tab && tab !== activeTab) setActiveTab(tab);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams]);
@@ -520,8 +530,6 @@ export const MemberSpacePage = () => {
       annuaire: 'annuaire_view',
       jobs: 'jobs_view',
       unesco: 'unesco_view',
-      notifications: null,
-      'notifications-prefs': null,
       settings: null,
     };
     const currentPerm = tabPerm[activeTab];
@@ -536,7 +544,6 @@ export const MemberSpacePage = () => {
       'jobs',
       'unesco',
       'documents',
-      'notifications',
       'settings',
     ];
     const next = fallbackOrder.find((id) => {
@@ -578,6 +585,30 @@ export const MemberSpacePage = () => {
       clearInterval(iv);
     };
   }, [user, canReviewUnesco]);
+
+  // Badge "Connexions carte" : connexions en attente de validation admin.
+  const canReviewCards = !!user && can('members_manage');
+  useEffect(() => {
+    if (!canReviewCards || !cardLoginEnabled) {
+      setCardReviewCount(0);
+      return;
+    }
+    let cancelled = false;
+    const fetchCount = () => {
+      cardLogin
+        .adminRequests('review')
+        .then((r) => {
+          if (!cancelled) setCardReviewCount(r.items.length);
+        })
+        .catch(() => {});
+    };
+    fetchCount();
+    const iv = setInterval(fetchCount, 30_000);
+    return () => {
+      cancelled = true;
+      clearInterval(iv);
+    };
+  }, [canReviewCards, cardLoginEnabled]);
 
   const profileFileInputRef = useRef<HTMLInputElement>(null);
   const libraryFileInputRef = useRef<HTMLInputElement>(null);
@@ -1143,6 +1174,16 @@ export const MemberSpacePage = () => {
     }
   };
 
+  useEffect(() => {
+    cardLogin
+      .config()
+      .then((c) => {
+        setCardLoginEnabled(c.enabled);
+        setCardLoginRequired(c.requiredForMembers);
+      })
+      .catch(() => undefined);
+  }, []);
+
   const handleLogin = async (e: FormEvent) => {
     e.preventDefault();
     setAuthLoading(true);
@@ -1151,7 +1192,10 @@ export const MemberSpacePage = () => {
       await signInWithEmailAndPassword(auth, email, password);
     } catch (err: any) {
       console.error('Login Error:', err);
-      if (err.status === 401 || err.code === 'invalid_credentials') {
+      if (err.code === 'card_login_required') {
+        setError('La connexion se fait avec votre carte adhérent.');
+        setCardMode(true);
+      } else if (err.status === 401 || err.code === 'invalid_credentials') {
         setError('Email ou mot de passe incorrect.');
       } else if (err.status === 503 || err.code === 'server_misconfigured') {
         setError(
@@ -2928,8 +2972,6 @@ export const MemberSpacePage = () => {
             { id: 'annuaire', icon: <Users size={18} />, label: 'Annuaire des Membres', badge: 0, perm: 'annuaire_view' },
             { id: 'jobs', icon: <Briefcase size={18} />, label: 'Emplois & Stages', badge: 0, perm: 'jobs_view' },
             { id: 'unesco', icon: <Landmark size={18} />, label: 'Djerba UNESCO', badge: 0, perm: 'unesco_view' },
-            { id: 'notifications', icon: <Bell size={18} />, label: 'Notifications', badge: notifUnreadCount, perm: null },
-            { id: 'notifications-prefs', icon: <SlidersHorizontal size={18} />, label: 'Préférences notifs', badge: 0, perm: null },
             { id: 'settings', icon: <Settings size={18} />, label: 'Mon Profil', badge: 0, perm: null },
           ].filter((item) => item.perm === null || can(item.perm)).map((item) => (
             <button
@@ -3025,6 +3067,13 @@ export const MemberSpacePage = () => {
               label: 'Demandes UNESCO',
               perm: 'unesco_requests_manage',
               badge: unescoPendingReview,
+            },
+            {
+              id: 'admin-card-logins',
+              icon: <CreditCard size={18} />,
+              label: 'Connexions carte',
+              perm: 'members_manage',
+              badge: cardReviewCount,
             },
           ].filter((item) =>
             // Special-case: the merged Demandes UNESCO tab is also accessible
@@ -4789,52 +4838,6 @@ export const MemberSpacePage = () => {
                   </motion.div>
                 )}
 
-                {activeTab === 'notifications' && (
-                  <motion.div
-                    key="notifications"
-                    initial={{ opacity: 0, x: 10 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    exit={{ opacity: 0, x: -10 }}
-                    className="space-y-6"
-                  >
-                    <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 border-b border-aaj-border pb-6">
-                      <div>
-                        <h2 className="text-2xl font-black uppercase tracking-tighter">Notifications</h2>
-                        <p className="text-sm text-slate-600 mt-1">
-                          Consultez et gérez l’ensemble de vos notifications.
-                        </p>
-                      </div>
-                    </div>
-                    <div className="rounded-lg border border-aaj-border bg-white overflow-hidden">
-                      <Suspense fallback={<TabLoader />}>
-                        <NotificationsList maxHeight="70vh" />
-                      </Suspense>
-                    </div>
-                  </motion.div>
-                )}
-
-                {activeTab === 'notifications-prefs' && (
-                  <motion.div
-                    key="notifications-prefs"
-                    initial={{ opacity: 0, x: 10 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    exit={{ opacity: 0, x: -10 }}
-                    className="space-y-6"
-                  >
-                    <div className="border-b border-aaj-border pb-6">
-                      <h2 className="text-2xl font-black uppercase tracking-tighter">
-                        Préférences de notification
-                      </h2>
-                      <p className="text-sm text-slate-600 mt-1">
-                        Adaptez la fréquence et les canaux pour ne recevoir que ce qui compte.
-                      </p>
-                    </div>
-                    <Suspense fallback={<TabLoader />}>
-                      <NotificationPreferences />
-                    </Suspense>
-                  </motion.div>
-                )}
-
                 {activeTab === 'settings' && (
                   <motion.div
                     key="settings"
@@ -5855,6 +5858,8 @@ export const MemberSpacePage = () => {
                         {configMessage.text}
                       </div>
                     )}
+
+                    {isSuperAdmin && <CardLoginSettings />}
 
                     {/* SMTP diagnostic */}
                     <section className="border border-aaj-border rounded overflow-hidden">
@@ -7788,6 +7793,18 @@ export const MemberSpacePage = () => {
                       </Suspense>
                     </motion.div>
                   )}
+                {activeTab === 'admin-card-logins' && can('members_manage') && (
+                  <motion.div
+                    key="admin-card-logins"
+                    initial={{ opacity: 0, x: 10 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: -10 }}
+                  >
+                    <Suspense fallback={<TabLoader />}>
+                      <CardLoginAdmin />
+                    </Suspense>
+                  </motion.div>
+                )}
               </AnimatePresence>
             </main>
           </div>
@@ -9373,6 +9390,43 @@ export const MemberSpacePage = () => {
           </div>
         )}
 
+        {cardLoginEnabled && !isResetMode && (cardMode || cardLoginRequired) && (
+          <div className="mb-8">
+            <CardLoginPanel onCancel={cardLoginRequired ? undefined : () => setCardMode(false)} />
+          </div>
+        )}
+
+        {cardLoginEnabled && !isResetMode && !cardMode && !cardLoginRequired && (
+          <div className="mb-8 space-y-4">
+            <button
+              type="button"
+              onClick={() => {
+                setError(null);
+                setCardMode(true);
+              }}
+              className="w-full border-2 border-aaj-royal text-aaj-royal py-4 rounded font-black uppercase tracking-[3px] text-xs hover:bg-aaj-royal hover:text-white transition-all flex items-center justify-center gap-3"
+            >
+              <CreditCard size={18} /> Se connecter avec ma carte adhérent
+            </button>
+            <p className="text-center text-aaj-gray text-[10px] font-black uppercase tracking-[2.5px]">
+              ou avec email et mot de passe
+            </p>
+          </div>
+        )}
+
+        {cardLoginEnabled && cardLoginRequired && !isResetMode && !showPasswordLogin && (
+          <div className="text-center">
+            <button
+              type="button"
+              onClick={() => setShowPasswordLogin(true)}
+              className="text-[10px] text-aaj-gray hover:text-aaj-royal font-black uppercase tracking-[2.5px] transition-colors"
+            >
+              Accès administrateurs
+            </button>
+          </div>
+        )}
+
+        {(!cardLoginEnabled || isResetMode || (!cardMode && !cardLoginRequired) || showPasswordLogin) && (
         <form
           className="space-y-6"
           onSubmit={
@@ -9444,6 +9498,7 @@ export const MemberSpacePage = () => {
             )}
           </button>
         </form>
+        )}
 
         <div className="mt-12 pt-8 border-t border-aaj-border text-center">
           <p className="text-aaj-gray text-[11px] font-medium leading-relaxed uppercase tracking-wider">

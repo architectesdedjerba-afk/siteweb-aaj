@@ -58,11 +58,12 @@ function jwt_verify(string $token): ?array
     return $payload;
 }
 
-function jwt_cookie_set(string $token): void
+function jwt_cookie_set(string $token, ?int $ttlSeconds = null): void
 {
     global $CONFIG;
+    $ttl = $ttlSeconds ?? (int)$CONFIG['jwt']['ttl_seconds'];
     setcookie($CONFIG['jwt']['cookie_name'], $token, [
-        'expires'  => time() + (int)$CONFIG['jwt']['ttl_seconds'],
+        'expires'  => time() + $ttl,
         'path'     => '/',
         'secure'   => (bool)$CONFIG['jwt']['cookie_secure'],
         'httponly' => true,

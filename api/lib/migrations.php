@@ -657,6 +657,88 @@ SQL);
     }
 }
 
+/**
+ * Migration 015 — connexion par carte adhérent (QR à usage unique + vérification
+ * vidéo de la carte par IA, validation admin en secours).
+ *
+ *  - table card_login_requests : une ligne par tentative de connexion ;
+ *  - users.session_epoch       : incrémenté pour invalider toutes les sessions
+ *                                d'un membre (carte perdue / révoquée) ;
+ *  - users.card_revoked_at     : carte déclarée perdue ou désactivée ;
+ *  - users.card_validity       : années imprimées sur la carte en cours
+ *                                (ex. "2026-2027"), optionnel.
+ */
+function migration_015_card_login(): void
+{
+    $pdo = db();
+    if (!table_exists('card_login_requests')) {
+        $pdo->exec(<<<'SQL'
+CREATE TABLE IF NOT EXISTS card_login_requests (
+  id                VARCHAR(32)  NOT NULL,
+  pc_secret_hash    CHAR(64)     NOT NULL,
+  scan_token_hash   CHAR(64)     NOT NULL,
+  phone_secret_hash CHAR(64)     NULL,
+  pair_code         CHAR(2)      NOT NULL,
+  challenge         JSON         NULL,
+  status            VARCHAR(16)  NOT NULL DEFAULT 'pending',
+  uid               VARCHAR(64)  NULL,
+  matricule_read    VARCHAR(100) NULL,
+  pc_ip             VARCHAR(64)  NULL,
+  pc_user_agent     VARCHAR(400) NULL,
+  phone_ip          VARCHAR(64)  NULL,
+  phone_user_agent  VARCHAR(400) NULL,
+  ai_verdict        VARCHAR(16)  NULL,
+  ai_result         JSON         NULL,
+  decision_reason   TEXT         NULL,
+  frames_dir        VARCHAR(255) NULL,
+  frame_count       INT          NOT NULL DEFAULT 0,
+  reviewed_by       VARCHAR(64)  NULL,
+  created_at        DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  scan_expires_at   DATETIME     NOT NULL,
+  expires_at        DATETIME     NOT NULL,
+  scanned_at        DATETIME     NULL,
+  submitted_at      DATETIME     NULL,
+  decided_at        DATETIME     NULL,
+  consumed_at       DATETIME     NULL,
+  PRIMARY KEY (id),
+  KEY idx_card_login_status (status),
+  KEY idx_card_login_created (created_at),
+  KEY idx_card_login_pc_ip (pc_ip, created_at),
+  KEY idx_card_login_uid (uid, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+SQL);
+    }
+    if (!column_exists('users', 'session_epoch')) {
+        $pdo->exec('ALTER TABLE `users` ADD COLUMN `session_epoch` INT NOT NULL DEFAULT 0');
+    }
+    if (!column_exists('users', 'card_revoked_at')) {
+        $pdo->exec('ALTER TABLE `users` ADD COLUMN `card_revoked_at` DATETIME NULL');
+    }
+    if (!column_exists('users', 'card_validity')) {
+        $pdo->exec('ALTER TABLE `users` ADD COLUMN `card_validity` VARCHAR(9) NULL');
+    }
+}
+
+/**
+ * Migration 016 — réglages sensibles (clé API Gemini…) modifiables par le
+ * super-admin. Table séparée de `config`, qui est lisible par tout membre
+ * connecté via l'API des collections : `app_secrets` n'est exposée par aucun
+ * endpoint générique.
+ */
+function migration_016_app_secrets(): void
+{
+    if (table_exists('app_secrets')) return;
+    db()->exec(<<<'SQL'
+CREATE TABLE IF NOT EXISTS app_secrets (
+  id         VARCHAR(64) NOT NULL,
+  value      JSON NOT NULL,
+  updated_by VARCHAR(64) NULL,
+  updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  PRIMARY KEY (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+SQL);
+}
+
 function run_auto_migrations(): void
 {
     try {
@@ -728,6 +810,16 @@ function run_auto_migrations(): void
     }
     try {
         migration_014_unesco_permit_statuses();
+    } catch (Throwable $e) {
+        error_log('[migrations] ' . $e->getMessage());
+    }
+    try {
+        migration_015_card_login();
+    } catch (Throwable $e) {
+        error_log('[migrations] ' . $e->getMessage());
+    }
+    try {
+        migration_016_app_secrets();
     } catch (Throwable $e) {
         error_log('[migrations] ' . $e->getMessage());
     }

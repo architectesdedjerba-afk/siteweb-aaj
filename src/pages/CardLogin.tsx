@@ -1,0 +1,382 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Phone side of the card login (/connexion-carte?r=…&t=…), opened by scanning
+ * the QR code displayed on the computer:
+ *   1. shows which computer asked to log in, the member types its 2-digit code;
+ *   2. the camera films the card while the member follows random gestures;
+ *   3. the frames are sent to the server (AI check, admin review as fallback).
+ */
+
+import { useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import {
+  Camera,
+  CheckCircle2,
+  Clock,
+  CreditCard,
+  Loader2,
+  Monitor,
+  ShieldAlert,
+} from 'lucide-react';
+import { cardLogin, type CardLoginStep } from '../lib/cardLogin';
+
+type Phase =
+  | 'claiming'
+  | 'pair'
+  | 'intro'
+  | 'capturing'
+  | 'uploading'
+  | 'review'
+  | 'done'
+  | 'failed';
+
+/** Time given to perform each gesture before the first capture. */
+const STEP_LEAD_MS = 2600;
+/** Gap between the two captures of a step. */
+const STEP_GAP_MS = 900;
+
+const sleep = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
+
+function captureFrame(video: HTMLVideoElement): Promise<Blob> {
+  const max = 1024;
+  const w = video.videoWidth;
+  const h = video.videoHeight;
+  const scale = Math.min(1, max / Math.max(w, h));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.round(w * scale);
+  canvas.height = Math.round(h * scale);
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return Promise.reject(new Error('canvas'));
+  ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+  return new Promise((resolve, reject) =>
+    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('blob'))), 'image/jpeg', 0.85)
+  );
+}
+
+export const CardLoginPage = () => {
+  const [params] = useSearchParams();
+  const requestId = params.get('r') || '';
+  const scanToken = params.get('t') || '';
+
+  const [phase, setPhase] = useState<Phase>('claiming');
+  const [error, setError] = useState<string | null>(null);
+  const [phoneSecret, setPhoneSecret] = useState('');
+  const [device, setDevice] = useState('');
+  const [requestedAt, setRequestedAt] = useState<string | null>(null);
+  const [steps, setSteps] = useState<CardLoginStep[]>([]);
+  const [pairCode, setPairCode] = useState('');
+  const [pairBusy, setPairBusy] = useState(false);
+  const [stepIndex, setStepIndex] = useState(0);
+  const [countdown, setCountdown] = useState(0);
+  const [resultMessage, setResultMessage] = useState('');
+
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const claimedRef = useRef(false);
+
+  const stopCamera = () => {
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+    streamRef.current = null;
+  };
+
+  // 1. Claim the QR code (single use).
+  useEffect(() => {
+    if (claimedRef.current) return; // StrictMode double-invoke guard
+    claimedRef.current = true;
+    if (!requestId || !scanToken) {
+      setError('Lien invalide. Scannez le QR code affiché sur votre ordinateur.');
+      setPhase('failed');
+      return;
+    }
+    cardLogin
+      .claim(requestId, scanToken)
+      .then((res) => {
+        setPhoneSecret(res.phoneSecret);
+        setDevice(res.device);
+        setRequestedAt(res.requestedAt);
+        setSteps(res.steps);
+        setPhase('pair');
+        // Remove the one-time token from the address bar / history.
+        window.history.replaceState(null, '', '/connexion-carte');
+      })
+      .catch((err: any) => {
+        setError(err?.message || 'QR code invalide.');
+        setPhase('failed');
+      });
+    return () => stopCamera();
+  }, [requestId, scanToken]);
+
+  // Poll while an administrator reviews the card.
+  useEffect(() => {
+    if (phase !== 'review') return;
+    const t = window.setInterval(async () => {
+      try {
+        const res = await cardLogin.phoneStatus(requestId, phoneSecret);
+        if (res.status === 'approved' || res.status === 'consumed') {
+          setResultMessage(res.message);
+          setPhase('done');
+        } else if (res.status !== 'review') {
+          setError(res.reason || res.message);
+          setPhase('failed');
+        }
+      } catch {
+        /* keep polling */
+      }
+    }, 3000);
+    return () => window.clearInterval(t);
+  }, [phase, requestId, phoneSecret]);
+
+  const submitPair = async () => {
+    setPairBusy(true);
+    setError(null);
+    try {
+      await cardLogin.pair(requestId, phoneSecret, pairCode);
+      setPhase('intro');
+    } catch (err: any) {
+      setError(err?.message || 'Code incorrect.');
+      setPhase('failed');
+    } finally {
+      setPairBusy(false);
+    }
+  };
+
+  const startCamera = async () => {
+    setError(null);
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: { ideal: 'environment' },
+          width: { ideal: 1920 },
+          height: { ideal: 1080 },
+        },
+        audio: false,
+      });
+      streamRef.current = stream;
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        await videoRef.current.play();
+      }
+      return true;
+    } catch {
+      setError(
+        "Impossible d'accéder à la caméra. Autorisez l'accès à l'appareil photo pour ce site, puis réessayez."
+      );
+      return false;
+    }
+  };
+
+  const run = async () => {
+    setPhase('capturing');
+    // Let React mount the <video> before attaching the stream.
+    await sleep(50);
+    if (!(await startCamera())) {
+      setPhase('intro');
+      return;
+    }
+    const video = videoRef.current!;
+    // Wait for the first real frame.
+    for (let i = 0; i < 40 && video.videoWidth === 0; i++) await sleep(100);
+
+    const frames: Array<{ step: string; blob: Blob }> = [];
+    try {
+      for (let i = 0; i < steps.length; i++) {
+        setStepIndex(i);
+        const lead = i === 0 ? STEP_LEAD_MS + 800 : STEP_LEAD_MS;
+        const end = Date.now() + lead;
+        while (Date.now() < end) {
+          setCountdown(Math.ceil((end - Date.now()) / 1000));
+          await sleep(200);
+        }
+        setCountdown(0);
+        frames.push({ step: steps[i].id, blob: await captureFrame(video) });
+        await sleep(STEP_GAP_MS);
+        frames.push({ step: steps[i].id, blob: await captureFrame(video) });
+      }
+    } catch {
+      stopCamera();
+      setError('La capture a échoué. Réessayez.');
+      setPhase('intro');
+      return;
+    }
+    stopCamera();
+
+    setPhase('uploading');
+    try {
+      const res = await cardLogin.verify(requestId, phoneSecret, pairCode, frames);
+      setResultMessage(res.message);
+      if (res.status === 'approved' || res.status === 'consumed') setPhase('done');
+      else if (res.status === 'review') setPhase('review');
+      else {
+        setError(res.reason || res.message);
+        setPhase('failed');
+      }
+    } catch (err: any) {
+      setError(err?.message || "L'envoi a échoué.");
+      setPhase('failed');
+    }
+  };
+
+  const shell = (children: React.ReactNode) => (
+    <div className="pt-24 pb-16 min-h-screen bg-white text-aaj-dark px-4 flex justify-center">
+      <div className="w-full max-w-md">
+        <div className="flex items-center gap-3 mb-6">
+          <CreditCard className="text-aaj-royal" size={28} />
+          <h1 className="font-display text-2xl font-bold">Connexion avec ma carte</h1>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+
+  const button =
+    'w-full bg-aaj-dark text-white py-4 rounded font-black uppercase tracking-[3px] text-[11px] hover:bg-aaj-royal transition-colors disabled:opacity-50 flex items-center justify-center gap-2';
+
+  if (phase === 'claiming') {
+    return shell(
+      <div className="flex justify-center py-20">
+        <Loader2 className="animate-spin text-aaj-royal" size={40} />
+      </div>
+    );
+  }
+
+  if (phase === 'failed') {
+    return shell(
+      <div className="rounded-2xl border border-red-200 bg-aaj-error-soft p-6 space-y-3">
+        <ShieldAlert className="text-aaj-error" size={32} />
+        <p className="font-bold">{error || 'Connexion refusée.'}</p>
+        <p className="text-aaj-gray text-sm">
+          Pour réessayer, relancez la connexion par carte depuis votre ordinateur et scannez le nouveau
+          QR code.
+        </p>
+      </div>
+    );
+  }
+
+  if (phase === 'pair') {
+    return shell(
+      <div className="space-y-6">
+        <div className="rounded-2xl border border-aaj-border bg-slate-50 p-5 flex gap-4">
+          <Monitor className="text-aaj-royal shrink-0" size={28} />
+          <div className="text-sm">
+            <p className="font-bold">Connexion demandée depuis {device}</p>
+            {requestedAt && (
+              <p className="text-aaj-gray">
+                à {new Date(requestedAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}
+              </p>
+            )}
+            <p className="text-aaj-gray mt-2">
+              Si ce n&apos;est pas vous qui êtes devant cet ordinateur, arrêtez-vous ici.
+            </p>
+          </div>
+        </div>
+        <div className="space-y-2">
+          <label className="text-[10px] uppercase font-black tracking-[2.5px] text-aaj-gray">
+            Code à 2 chiffres affiché sur l&apos;ordinateur
+          </label>
+          <input
+            inputMode="numeric"
+            pattern="[0-9]*"
+            maxLength={2}
+            autoFocus
+            value={pairCode}
+            onChange={(e) => setPairCode(e.target.value.replace(/\D/g, '').slice(0, 2))}
+            className="w-full bg-white border border-aaj-border rounded-xl px-5 py-4 text-center text-4xl tracking-[0.5em] font-bold focus:outline-none focus:border-aaj-royal"
+          />
+          <p className="text-aaj-gray-light text-xs">Attention : un code erroné annule la demande.</p>
+        </div>
+        <button
+          type="button"
+          className={button}
+          disabled={pairCode.length !== 2 || pairBusy}
+          onClick={submitPair}
+        >
+          {pairBusy ? <Loader2 className="animate-spin" size={16} /> : 'Continuer'}
+        </button>
+      </div>
+    );
+  }
+
+  if (phase === 'intro') {
+    return shell(
+      <div className="space-y-6">
+        <div className="rounded-2xl border border-aaj-border bg-slate-50 p-5 space-y-3 text-sm">
+          <p className="font-bold">Préparez votre carte adhérent (la vraie carte, pas une photo).</p>
+          <ul className="list-disc pl-5 text-aaj-gray space-y-1">
+            <li>Placez-vous dans un endroit bien éclairé.</li>
+            <li>Tenez la carte dans la main, recto visible, en entier dans le cadre.</li>
+            <li>
+              Suivez les {steps.length} consignes qui s&apos;afficheront (environ{' '}
+              {Math.round((steps.length * (STEP_LEAD_MS + STEP_GAP_MS)) / 1000) + 1} secondes).
+            </li>
+          </ul>
+        </div>
+        {error && <p className="text-aaj-error text-sm">{error}</p>}
+        <button type="button" className={button} onClick={run}>
+          <Camera size={16} /> Ouvrir la caméra
+        </button>
+      </div>
+    );
+  }
+
+  if (phase === 'capturing') {
+    const step = steps[stepIndex];
+    return (
+      <div className="fixed inset-0 z-[1000] bg-black flex flex-col">
+        <div className="relative flex-1 overflow-hidden">
+          <video
+            ref={videoRef}
+            playsInline
+            muted
+            className="absolute inset-0 w-full h-full object-cover"
+          />
+          {/* Card-shaped guide (portrait, ID-1 ratio 54 × 85.6 mm). */}
+          <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+            <div
+              className="border-2 border-white/90 rounded-2xl shadow-[0_0_0_9999px_rgba(0,0,0,0.45)]"
+              style={{ height: '62%', aspectRatio: '54 / 85.6' }}
+            />
+          </div>
+        </div>
+        <div className="bg-aaj-dark text-white p-5 space-y-2">
+          <p className="text-[10px] uppercase font-black tracking-[2.5px] text-white/60">
+            Étape {stepIndex + 1} / {steps.length}
+          </p>
+          <p className="text-xl font-bold">{step?.instruction}</p>
+          <p className="text-sky-300 text-sm h-5">
+            {countdown > 0 ? `Capture dans ${countdown}…` : 'Ne bougez plus…'}
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  if (phase === 'uploading') {
+    return shell(
+      <div className="flex flex-col items-center gap-4 py-16 text-center">
+        <Loader2 className="animate-spin text-aaj-royal" size={40} />
+        <p className="font-bold">Vérification de votre carte…</p>
+        <p className="text-aaj-gray text-sm">Cela peut prendre jusqu&apos;à 30 secondes.</p>
+      </div>
+    );
+  }
+
+  if (phase === 'review') {
+    return shell(
+      <div className="rounded-2xl border border-aaj-border bg-slate-50 p-6 space-y-3 text-center">
+        <Clock className="text-aaj-royal mx-auto" size={36} />
+        <p className="font-bold">{resultMessage}</p>
+        <Loader2 className="animate-spin text-aaj-gray-light mx-auto" size={20} />
+      </div>
+    );
+  }
+
+  return shell(
+    <div className="rounded-2xl border border-aaj-border bg-aaj-soft p-6 space-y-3 text-center">
+      <CheckCircle2 className="text-aaj-royal mx-auto" size={40} />
+      <p className="font-bold">{resultMessage || 'Carte vérifiée !'}</p>
+      <p className="text-aaj-gray text-sm">Vous pouvez fermer cette page.</p>
+    </div>
+  );
+};

@@ -20,7 +20,7 @@ import { useAuth } from '../../lib/AuthContext';
 
 const KILL_SWITCH_TYPE = 'all';
 
-export const NotificationPreferences = () => {
+export const NotificationPreferences = ({ compact = false }: { compact?: boolean } = {}) => {
   const { getPreference, setPreference, refresh } = useNotifications();
   const { can, isSuperAdmin } = useAuth();
   const [busyKey, setBusyKey] = useState<string | null>(null);
@@ -61,9 +61,13 @@ export const NotificationPreferences = () => {
   };
 
   return (
-    <div className="space-y-6">
-      <header className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
-        <div>
+    <div className={compact ? 'space-y-4 p-4' : 'space-y-6'}>
+      <header
+        className={`flex gap-3 ${
+          compact ? 'flex-col' : 'flex-col md:flex-row md:items-center md:justify-between'
+        }`}
+      >
+        <div className={compact ? 'hidden' : ''}>
           <h2 className="text-lg font-bold text-aaj-dark uppercase tracking-wider">
             Préférences de notification
           </h2>
@@ -75,7 +79,7 @@ export const NotificationPreferences = () => {
           type="button"
           onClick={() => toggleAll(allDisabled ? true : false)}
           disabled={busyKey === 'all'}
-          className={`inline-flex items-center gap-2 px-4 py-2 rounded text-xs font-bold uppercase tracking-widest transition-colors ${
+          className={`${compact ? 'self-start ' : ''}inline-flex items-center gap-2 px-4 py-2 rounded text-xs font-bold uppercase tracking-widest transition-colors ${
             allDisabled
               ? 'bg-aaj-royal text-white hover:bg-aaj-dark'
               : 'border border-red-200 text-red-700 hover:bg-red-50'
@@ -104,8 +108,8 @@ export const NotificationPreferences = () => {
           <thead className="bg-slate-50 text-xs uppercase tracking-widest text-slate-500">
             <tr>
               <th className="text-left font-semibold px-4 py-2.5">Catégorie</th>
-              <th className="text-center font-semibold px-3 py-2.5 w-24">In‑app</th>
-              <th className="text-center font-semibold px-3 py-2.5 w-24">Email</th>
+              <th className={`text-center font-semibold px-3 py-2.5 ${compact ? 'w-16' : 'w-24'}`}>In‑app</th>
+              <th className={`text-center font-semibold px-3 py-2.5 ${compact ? 'w-16' : 'w-24'}`}>Email</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">

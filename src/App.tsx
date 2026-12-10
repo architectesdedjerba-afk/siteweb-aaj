@@ -12,6 +12,7 @@ import { ScrollToTop } from "./components/ScrollToTop";
 import { CookieBanner } from "./components/CookieBanner";
 import { AuthProvider, useAuth } from "./lib/AuthContext";
 import { NotificationProvider } from "./lib/NotificationContext";
+import { NotificationPanel } from "./components/notifications/NotificationBell";
 import { ToastProvider } from "./lib/toast";
 import { I18nProvider } from "./lib/i18n";
 import { pageTransition } from "./lib/motion";
@@ -50,6 +51,9 @@ const LegalNoticePage = lazy(() =>
 );
 const MobileAppPage = lazy(() =>
   import("./pages/MobileApp").then((m) => ({ default: m.MobileAppPage }))
+);
+const CardLoginPage = lazy(() =>
+  import("./pages/CardLogin").then((m) => ({ default: m.CardLoginPage }))
 );
 const NotFoundPage = lazy(() => import("./pages/NotFound").then((m) => ({ default: m.NotFoundPage })));
 
@@ -103,6 +107,7 @@ function AnimatedRoutes() {
             <Route path="/demander-adhesion" element={<MembershipApplicationPage />} />
             <Route path="/devenir-partenaire" element={<PartnerApplicationPage />} />
             <Route path="/reset-password" element={<ResetPasswordPage />} />
+            <Route path="/connexion-carte" element={<CardLoginPage />} />
             <Route path="/mentions-legales" element={<LegalNoticePage />} />
             <Route path="/application" element={<MobileAppPage />} />
             <Route path="*" element={<NotFoundPage />} />
@@ -177,6 +182,7 @@ export default function App() {
                   </a>
                   <div className="flex flex-col min-h-screen selection:bg-aaj-royal selection:text-white bg-white">
                     <Navbar />
+                    <NotificationPanel />
                     <main id="main-content" className="grow" tabIndex={-1}>
                       <AnimatedRoutes />
                     </main>
