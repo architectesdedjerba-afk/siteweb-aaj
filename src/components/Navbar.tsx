@@ -17,8 +17,11 @@ export const Navbar = () => {
   const [scrolled, setScrolled] = useState(false);
   const location = useLocation();
   const { t } = useI18n();
-  const { user, profile } = useAuth();
+  const { user, profile, loading } = useAuth();
   const isAuthed = Boolean(user && profile);
+  // Masqué pendant la vérification de session (évite le flash « Connexion »)
+  // et sur l'espace adhérents lui-même, où il pointerait vers la page courante.
+  const showMemberButton = !loading && !location.pathname.startsWith("/espace-adherents");
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 8);
@@ -78,6 +81,7 @@ export const Navbar = () => {
             })}
             <LanguageSwitcher />
             {isAuthed && <NotificationBell />}
+            {showMemberButton && (
             <Link
               to="/espace-adherents"
               aria-label={t(isAuthed ? "nav.memberSpace" : "nav.members")}
@@ -86,6 +90,7 @@ export const Navbar = () => {
               <UserCircle size={16} className="bg-white rounded-full text-aaj-dark p-0.5" aria-hidden="true" />
               <span>{t(isAuthed ? "nav.memberSpace" : "nav.members")}</span>
             </Link>
+            )}
           </div>
 
           <div className="md:hidden">
@@ -131,6 +136,7 @@ export const Navbar = () => {
                   <NotificationBell variant="mobile" />
                 </div>
               )}
+              {showMemberButton && (
               <Link
                 to="/espace-adherents"
                 onClick={() => setIsOpen(false)}
@@ -139,6 +145,7 @@ export const Navbar = () => {
                 <UserCircle size={24} aria-hidden="true" />
                 <span>{t(isAuthed ? "nav.memberSpace" : "nav.members")}</span>
               </Link>
+              )}
             </div>
           </motion.div>
         )}
