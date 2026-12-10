@@ -133,7 +133,7 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   update: (name: string, id: string, patch: Record<string, any>) =>
-    http<{ item: any }>(`/collections/${encodeURIComponent(name)}/${encodeURIComponent(id)}`, {
+    http<{ item: any; emailSent?: boolean }>(`/collections/${encodeURIComponent(name)}/${encodeURIComponent(id)}`, {
       method: 'PUT',
       body: JSON.stringify(patch),
     }),

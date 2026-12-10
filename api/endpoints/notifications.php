@@ -80,6 +80,8 @@ function notifications_label(string $event): string
     static $labels = [
         'membership_application' => "Demande d'adhésion",
         'partner_application'    => 'Proposition de partenariat',
+        'partner_application_accepted' => 'Partenariat accepté (email au demandeur)',
+        'partner_application_rejected' => 'Partenariat refusé (email au demandeur)',
         'password_reset'         => 'Réinitialisation du mot de passe',
         'account_created'        => 'Compte créé (bienvenue)',
         'unesco_permit_review_requested' => 'UNESCO — nouvelle demande à instruire',

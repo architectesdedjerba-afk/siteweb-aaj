@@ -714,6 +714,19 @@ function build_specs(): array
         'afterInsert' => function (array $row, array $view, array $payload): void {
             notify_partner_application($view);
         },
+        // Email au demandeur quand le statut passe à accepted / rejected.
+        // Le front peut passer notifyApplicant=false pour ne pas l'envoyer,
+        // et decisionMessage pour ajouter un message personnel.
+        'afterUpdate' => function (array $before, array $after, array $view, array $patch): ?array {
+            $old = (string)($before['status'] ?? '');
+            $new = (string)($after['status'] ?? '');
+            if ($old === $new || !in_array($new, ['accepted', 'rejected'], true)) return null;
+            if (array_key_exists('notifyApplicant', $patch) && !$patch['notifyApplicant']) {
+                return ['emailSent' => false];
+            }
+            $msg = isset($patch['decisionMessage']) ? mb_substr((string)$patch['decisionMessage'], 0, 5000) : '';
+            return ['emailSent' => notify_partner_decision($view, $new, $msg)];
+        },
         'canList' => fn(?array $u) => $u && (is_admin($u) || user_has_permission($u, 'partners_manage')),
         'canGet'  => fn(?array $u, array $r) => $u && (is_admin($u) || user_has_permission($u, 'partners_manage')),
         'canCreate' => fn(?array $u, array $p) => true,
@@ -1280,7 +1293,22 @@ function update_one(array $spec, string $id): void
     $stmt->execute();
 
     $get->execute([$id]);
-    json_response(['item' => ($spec['toView'])($get->fetch())]);
+    $freshRow = $get->fetch();
+    $view = ($spec['toView'])($freshRow);
+
+    // Hook optionnel après mise à jour (emails de décision, etc.). Peut
+    // renvoyer un tableau fusionné dans la réponse. Ne bloque jamais.
+    $extra = [];
+    if (isset($spec['afterUpdate'])) {
+        try {
+            $res = ($spec['afterUpdate'])($row, $freshRow, $view, $patch);
+            if (is_array($res)) $extra = $res;
+        } catch (Throwable $e) {
+            error_log('afterUpdate hook failed for ' . $spec['table'] . ': ' . $e->getMessage());
+        }
+    }
+
+    json_response(array_merge(['item' => $view], $extra));
 }
 
 function delete_one(array $spec, string $id): void
