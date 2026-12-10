@@ -1,0 +1,166 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Client for /api/auth/card/* — login with the AAJ membership card.
+ * See api/endpoints/card_login.php for the full flow.
+ */
+
+import { http } from './api';
+
+export type CardLoginStatus =
+  | 'pending'
+  | 'scanned'
+  | 'analyzing'
+  | 'review'
+  | 'approved'
+  | 'consumed'
+  | 'rejected'
+  | 'cancelled'
+  | 'expired';
+
+export interface CardLoginStep {
+  id: string;
+  instruction: string;
+}
+
+export interface CardLoginStart {
+  id: string;
+  pcSecret: string;
+  scanToken: string;
+  pairCode: string;
+  scanExpiresAt: string;
+  expiresAt: string;
+}
+
+export interface CardLoginAdminItem {
+  id: string;
+  status: CardLoginStatus;
+  uid: string | null;
+  memberName: string | null;
+  memberMatricule: string | null;
+  matriculeRead: string | null;
+  aiVerdict: string | null;
+  ai: {
+    verdict?: string;
+    confidence?: number;
+    explanation?: string;
+    full_name?: string;
+    matricule?: string;
+    validity?: string;
+    fraud_signals?: string[];
+    steps_followed?: boolean[];
+    screen_detected?: boolean;
+    paper_copy_detected?: boolean;
+    physical_card?: boolean;
+    reflections_change?: boolean;
+    error?: string;
+  } | null;
+  reason: string | null;
+  device: string;
+  phone: string;
+  pcIp: string | null;
+  phoneIp: string | null;
+  frameCount: number;
+  steps: CardLoginStep[];
+  createdAt: string | null;
+  expiresAt: string | null;
+  decidedAt: string | null;
+  reviewedBy: string | null;
+}
+
+export interface CardMember {
+  uid: string;
+  name: string;
+  email: string;
+  matricule: string | null;
+  status: string;
+  cardRevokedAt: string | null;
+  cardValidity: string | null;
+}
+
+const json = (body: unknown, headers: Record<string, string> = {}): RequestInit => ({
+  method: 'POST',
+  body: JSON.stringify(body),
+  headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...headers },
+});
+
+const pcHeaders = (secret: string) => ({ Accept: 'application/json', 'X-Card-Login': secret });
+const phoneHeaders = (secret: string) => ({ Accept: 'application/json', 'X-Card-Phone': secret });
+
+/** URL encoded in the QR code shown on the computer. */
+export function cardLoginScanUrl(start: CardLoginStart): string {
+  const u = new URL('/connexion-carte', window.location.origin);
+  u.searchParams.set('r', start.id);
+  u.searchParams.set('t', start.scanToken);
+  return u.toString();
+}
+
+export const cardLogin = {
+  config: () =>
+    http<{ enabled: boolean; requiredForMembers: boolean; sessionDays: number }>(
+      '/auth/card/config'
+    ),
+
+  // ---- computer ----
+  start: () => http<CardLoginStart>('/auth/card/start', json({})),
+  status: (id: string, pcSecret: string) =>
+    http<{
+      status: CardLoginStatus;
+      message: string;
+      reason?: string;
+      user?: any;
+      role?: any;
+      sessionDays?: number;
+    }>(`/auth/card/status?id=${encodeURIComponent(id)}`, { headers: pcHeaders(pcSecret) }),
+  cancel: (id: string, pcSecret: string) =>
+    http<{ ok: true }>('/auth/card/cancel', json({ id }, { 'X-Card-Login': pcSecret })),
+
+  // ---- phone ----
+  claim: (id: string, token: string) =>
+    http<{ phoneSecret: string; device: string; requestedAt: string; steps: CardLoginStep[] }>(
+      '/auth/card/claim',
+      json({ id, token })
+    ),
+  pair: (id: string, phoneSecret: string, pairCode: string) =>
+    http<{ ok: true }>('/auth/card/pair', json({ id, pairCode }, { 'X-Card-Phone': phoneSecret })),
+  verify: (
+    id: string,
+    phoneSecret: string,
+    pairCode: string,
+    frames: Array<{ step: string; blob: Blob }>
+  ) => {
+    const fd = new FormData();
+    fd.append('id', id);
+    fd.append('pairCode', pairCode);
+    fd.append('steps', JSON.stringify(frames.map((f) => f.step)));
+    frames.forEach((f, i) => fd.append('frames[]', f.blob, `frame-${i}.jpg`));
+    return http<{ status: CardLoginStatus; message: string; reason: string | null }>(
+      '/auth/card/verify',
+      { method: 'POST', body: fd, headers: phoneHeaders(phoneSecret) }
+    );
+  },
+  phoneStatus: (id: string, phoneSecret: string) =>
+    http<{ status: CardLoginStatus; message: string; reason: string | null }>(
+      `/auth/card/phone-status?id=${encodeURIComponent(id)}`,
+      { headers: phoneHeaders(phoneSecret) }
+    ),
+
+  // ---- admin ----
+  adminRequests: (status: 'review' | 'all') =>
+    http<{ items: CardLoginAdminItem[] }>(`/auth/card/admin/requests?status=${status}`),
+  adminFrameUrl: (id: string, n: number) =>
+    `/api/auth/card/admin/frame/${encodeURIComponent(id)}/${n}`,
+  adminDecide: (id: string, decision: 'approve' | 'reject', matricule?: string) =>
+    http<{ ok: true }>(
+      `/auth/card/admin/requests/${encodeURIComponent(id)}/decision`,
+      json({ decision, matricule })
+    ),
+  adminMembers: (q: string) =>
+    http<{ items: CardMember[] }>(`/auth/card/admin/members?q=${encodeURIComponent(q)}`),
+  adminCard: (
+    uid: string,
+    action: 'revoke' | 'restore' | 'logout' | 'validity',
+    validity?: string
+  ) => http<{ ok: true }>('/auth/card/admin/card', json({ uid, action, validity })),
+};

@@ -1,0 +1,702 @@
+<?php
+declare(strict_types=1);
+
+/**
+ * /api/auth/card/* — connexion par carte adhérent.
+ *
+ * PC (navigateur qui veut se connecter) — authentifié par `X-Card-Login: <pcSecret>` :
+ *   POST /auth/card/start                → crée la demande, renvoie id + secrets du QR
+ *   GET  /auth/card/status?id=…          → état ; quand validée, pose le cookie de session
+ *   POST /auth/card/cancel               → annule
+ *
+ * Téléphone — authentifié par `X-Card-Phone: <phoneSecret>` après le scan :
+ *   POST /auth/card/claim                → { id, token } du QR → appareil demandeur + consignes
+ *   POST /auth/card/pair                 → { id, pairCode } : code à 2 chiffres lu sur le PC
+ *   POST /auth/card/verify               → multipart : pairCode, frames[], steps (JSON)
+ *   GET  /auth/card/phone-status?id=…    → état (attente de validation admin)
+ *
+ * Admin (permission members_manage) :
+ *   GET  /auth/card/admin/requests?status=review|all
+ *   GET  /auth/card/admin/frame/{id}/{n}
+ *   POST /auth/card/admin/requests/{id}/decision   { decision: approve|reject, matricule? }
+ *   GET  /auth/card/admin/members?q=…
+ *   POST /auth/card/admin/card            { uid, action: revoke|restore|logout|validity, validity? }
+ */
+
+function handle_card_login(string $method, array $rest): void
+{
+    $cfg = card_login_config();
+    $sub = $rest[0] ?? '';
+
+    if ($sub === 'config' && $method === 'GET') {
+        json_response([
+            'enabled'           => $cfg['enabled'],
+            'requiredForMembers'=> $cfg['enabled'] && $cfg['require_for_members'],
+            'sessionDays'       => $cfg['session_days'],
+        ]);
+    }
+
+    if ($sub === 'admin') {
+        card_admin_route($method, array_slice($rest, 1));
+        return;
+    }
+
+    if (!$cfg['enabled']) {
+        json_error('card_login_disabled', 'La connexion par carte n\'est pas activée.', 403);
+    }
+
+    if ($sub === 'start' && $method === 'POST') { card_start(); return; }
+    if ($sub === 'status' && $method === 'GET') { card_status(); return; }
+    if ($sub === 'cancel' && $method === 'POST') { card_cancel(); return; }
+    if ($sub === 'claim' && $method === 'POST') { card_claim(); return; }
+    if ($sub === 'pair' && $method === 'POST') { card_pair(); return; }
+    if ($sub === 'verify' && $method === 'POST') { card_verify(); return; }
+    if ($sub === 'phone-status' && $method === 'GET') { card_phone_status(); return; }
+
+    json_error('not_found', 'Endpoint carte inconnu.', 404);
+}
+
+// ----------------------------------------------------------------------
+// Shared helpers
+// ----------------------------------------------------------------------
+
+function card_load(string $id, bool $forUpdate = false): ?array
+{
+    if ($id === '' || !preg_match('/^[A-Za-z0-9]{10,32}$/', $id)) return null;
+    $stmt = db()->prepare('SELECT * FROM card_login_requests WHERE id = ? LIMIT 1' . ($forUpdate ? ' FOR UPDATE' : ''));
+    $stmt->execute([$id]);
+    $row = $stmt->fetch();
+    if (!$row) return null;
+
+    // Lazy expiry.
+    $now = time();
+    $status = (string)$row['status'];
+    $expired = ($status === 'pending' && strtotime($row['scan_expires_at'] . ' UTC') < $now)
+        || (in_array($status, ['scanned', 'analyzing', 'review', 'approved'], true) && strtotime($row['expires_at'] . ' UTC') < $now);
+    if ($expired) {
+        db()->prepare("UPDATE card_login_requests SET status = 'expired' WHERE id = ?")->execute([$id]);
+        $row['status'] = 'expired';
+    }
+    return $row;
+}
+
+function card_require_secret(array $row, string $column, string $header): void
+{
+    $key = 'HTTP_' . strtoupper(str_replace('-', '_', $header));
+    $secret = (string)($_SERVER[$key] ?? '');
+    if ($secret === '' || empty($row[$column]) || !hash_equals((string)$row[$column], card_login_hash($secret))) {
+        json_error('forbidden', 'Demande de connexion invalide.', 403);
+    }
+}
+
+function card_status_message(string $status): string
+{
+    switch ($status) {
+        case 'pending':   return 'Scannez le QR code avec votre téléphone.';
+        case 'scanned':   return 'QR code scanné. Suivez les instructions sur votre téléphone.';
+        case 'analyzing': return 'Vérification de la carte en cours…';
+        case 'review':    return 'Vérification par un administrateur en cours. Merci de patienter.';
+        case 'approved':  return 'Carte vérifiée. Connexion…';
+        case 'consumed':  return 'Connexion effectuée.';
+        case 'rejected':  return 'Connexion refusée.';
+        case 'cancelled': return 'Demande annulée.';
+        case 'expired':   return 'Demande expirée. Recommencez.';
+        default:          return '';
+    }
+}
+
+// ----------------------------------------------------------------------
+// PC side
+// ----------------------------------------------------------------------
+
+function card_start(): void
+{
+    $cfg = card_login_config();
+    card_login_housekeeping();
+
+    $ip = card_login_client_ip();
+    $cnt = db()->prepare(
+        'SELECT COUNT(*) FROM card_login_requests
+          WHERE pc_ip = ? AND created_at > (UTC_TIMESTAMP() - INTERVAL 1 HOUR)'
+    );
+    $cnt->execute([$ip]);
+    if ((int)$cnt->fetchColumn() >= $cfg['max_starts_per_ip_per_hour']) {
+        json_error('rate_limited', 'Trop de tentatives. Réessayez dans un moment.', 429);
+    }
+
+    $id = new_id(24);
+    $pcSecret = new_token(32);
+    $scanToken = new_token(24);
+    $pairCode = str_pad((string)random_int(10, 99), 2, '0', STR_PAD_LEFT);
+    $now = time();
+
+    db()->prepare(
+        'INSERT INTO card_login_requests
+            (id, pc_secret_hash, scan_token_hash, pair_code, challenge, status,
+             pc_ip, pc_user_agent, created_at, scan_expires_at, expires_at)
+         VALUES (?, ?, ?, ?, ?, \'pending\', ?, ?, ?, ?, ?)'
+    )->execute([
+        $id,
+        card_login_hash($pcSecret),
+        card_login_hash($scanToken),
+        $pairCode,
+        json_encode(card_login_new_challenge(), JSON_UNESCAPED_UNICODE),
+        $ip,
+        card_login_user_agent(),
+        gmdate('Y-m-d H:i:s', $now),
+        gmdate('Y-m-d H:i:s', $now + $cfg['scan_ttl_seconds']),
+        gmdate('Y-m-d H:i:s', $now + $cfg['request_ttl_seconds']),
+    ]);
+
+    json_response([
+        'id'            => $id,
+        'pcSecret'      => $pcSecret,
+        'scanToken'     => $scanToken,
+        'pairCode'      => $pairCode,
+        'scanExpiresAt' => gmdate('c', $now + $cfg['scan_ttl_seconds']),
+        'expiresAt'     => gmdate('c', $now + $cfg['request_ttl_seconds']),
+    ]);
+}
+
+function card_status(): void
+{
+    $id = (string)($_GET['id'] ?? '');
+    $row = card_load($id);
+    if (!$row) json_error('not_found', 'Demande introuvable.', 404);
+    card_require_secret($row, 'pc_secret_hash', 'X-Card-Login');
+
+    $status = (string)$row['status'];
+    $payload = [
+        'status'  => $status,
+        'message' => card_status_message($status),
+    ];
+    if ($status === 'rejected') {
+        $payload['reason'] = card_public_reason($row);
+    }
+
+    if ($status === 'approved' && !empty($row['uid'])) {
+        $pdo = db();
+        $pdo->beginTransaction();
+        try {
+            $locked = card_load($id, true);
+            if (!$locked || $locked['status'] !== 'approved') {
+                $pdo->rollBack();
+                json_response(['status' => $locked['status'] ?? 'expired', 'message' => card_status_message($locked['status'] ?? 'expired')]);
+            }
+            $u = $pdo->prepare('SELECT * FROM users WHERE uid = ? LIMIT 1');
+            $u->execute([$locked['uid']]);
+            $user = $u->fetch();
+            if (!$user || ($user['status'] ?? '') !== 'active' || !empty($user['card_revoked_at'])) {
+                $pdo->prepare("UPDATE card_login_requests SET status = 'rejected', decision_reason = 'Compte inactif ou carte désactivée.' WHERE id = ?")
+                    ->execute([$id]);
+                $pdo->commit();
+                json_response(['status' => 'rejected', 'message' => card_status_message('rejected'), 'reason' => 'Compte inactif ou carte désactivée.']);
+            }
+            $pdo->prepare("UPDATE card_login_requests SET status = 'consumed', consumed_at = UTC_TIMESTAMP() WHERE id = ?")
+                ->execute([$id]);
+            $pdo->commit();
+        } catch (Throwable $e) {
+            if ($pdo->inTransaction()) $pdo->rollBack();
+            throw $e;
+        }
+
+        card_login_open_session($user);
+
+        create_notification((string)$user['uid'], [
+            'type'  => 'system',
+            'title' => 'Nouvelle connexion avec votre carte',
+            'body'  => 'Connexion depuis ' . card_login_describe_device($row['pc_user_agent'])
+                     . ' le ' . gmdate('d/m/Y à H:i', time()) . ' (UTC). Si ce n\'est pas vous, prévenez l\'administration.',
+            'icon'  => 'shield',
+        ]);
+
+        json_response([
+            'status'      => 'consumed',
+            'message'     => card_status_message('consumed'),
+            'user'        => user_profile_view($user),
+            'role'        => load_role_for_user($user),
+            'sessionDays' => card_login_config()['session_days'],
+        ]);
+    }
+
+    json_response($payload);
+}
+
+function card_cancel(): void
+{
+    $body = read_json_body();
+    $row = card_load((string)($body['id'] ?? ''));
+    if (!$row) json_response(['ok' => true]);
+    card_require_secret($row, 'pc_secret_hash', 'X-Card-Login');
+    if (in_array($row['status'], ['pending', 'scanned', 'review'], true)) {
+        db()->prepare("UPDATE card_login_requests SET status = 'cancelled' WHERE id = ?")->execute([$row['id']]);
+        card_login_delete_frames((string)$row['id']);
+    }
+    json_response(['ok' => true]);
+}
+
+/** Reason shown to the member: never leak AI internals beyond the summary. */
+function card_public_reason(array $row): string
+{
+    $r = (string)($row['decision_reason'] ?? '');
+    return $r !== '' ? $r : 'La carte n\'a pas pu être vérifiée.';
+}
+
+// ----------------------------------------------------------------------
+// Phone side
+// ----------------------------------------------------------------------
+
+function card_claim(): void
+{
+    $body = read_json_body();
+    $id = (string)($body['id'] ?? '');
+    $token = (string)($body['token'] ?? '');
+
+    $pdo = db();
+    $pdo->beginTransaction();
+    try {
+        $row = card_load($id, true);
+        if (!$row || $token === '' || !hash_equals((string)$row['scan_token_hash'], card_login_hash($token))) {
+            $pdo->rollBack();
+            json_error('invalid_qr', 'QR code invalide.', 404);
+        }
+        if ($row['status'] === 'expired') {
+            $pdo->commit();
+            json_error('expired', 'Ce QR code a expiré. Relancez la connexion sur votre ordinateur.', 410);
+        }
+        if ($row['status'] !== 'pending') {
+            // Single use: a second scan (even by the same phone) is refused.
+            $pdo->rollBack();
+            json_error('already_used', 'Ce QR code a déjà été utilisé.', 409);
+        }
+
+        $phoneSecret = new_token(32);
+        $pdo->prepare(
+            "UPDATE card_login_requests
+                SET status = 'scanned', phone_secret_hash = ?, phone_ip = ?, phone_user_agent = ?,
+                    scanned_at = UTC_TIMESTAMP()
+              WHERE id = ?"
+        )->execute([card_login_hash($phoneSecret), card_login_client_ip(), card_login_user_agent(), $id]);
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        throw $e;
+    }
+
+    json_response([
+        'phoneSecret' => $phoneSecret,
+        'device'      => card_login_describe_device($row['pc_user_agent']),
+        'requestedAt' => iso_datetime((string)$row['created_at']),
+        'steps'       => json_decode((string)$row['challenge'], true) ?: [],
+    ]);
+}
+
+/**
+ * Anti-phishing: the member types the 2-digit code displayed on the computer
+ * that asked to log in. A wrong code kills the request — if someone sent the
+ * member a QR code from *their own* computer, the member cannot know its code.
+ */
+function card_check_pair_code(array $row, string $pair): void
+{
+    if (hash_equals((string)$row['pair_code'], $pair)) return;
+    db()->prepare(
+        "UPDATE card_login_requests SET status = 'rejected', decided_at = UTC_TIMESTAMP(),
+                decision_reason = 'Le code saisi ne correspond pas à celui affiché sur l''ordinateur.'
+          WHERE id = ?"
+    )->execute([$row['id']]);
+    json_error('pair_mismatch',
+        'Le code ne correspond pas. Si vous n\'avez pas lancé cette connexion vous-même sur votre ordinateur, ne continuez pas : quelqu\'un essaie peut-être d\'accéder à votre compte.',
+        403);
+}
+
+function card_pair(): void
+{
+    $body = read_json_body();
+    $row = card_load((string)($body['id'] ?? ''));
+    if (!$row) json_error('not_found', 'Demande introuvable.', 404);
+    card_require_secret($row, 'phone_secret_hash', 'X-Card-Phone');
+    if ($row['status'] === 'expired') json_error('expired', 'Demande expirée. Recommencez depuis votre ordinateur.', 410);
+    if ($row['status'] !== 'scanned') json_error('bad_state', 'Cette demande a déjà été traitée.', 409);
+    card_check_pair_code($row, (string)($body['pairCode'] ?? ''));
+    json_response(['ok' => true]);
+}
+
+function card_verify(): void
+{
+    @set_time_limit(90);
+
+    $id = (string)($_POST['id'] ?? '');
+    $row = card_load($id);
+    if (!$row) json_error('not_found', 'Demande introuvable.', 404);
+    card_require_secret($row, 'phone_secret_hash', 'X-Card-Phone');
+    if ($row['status'] === 'expired') json_error('expired', 'Demande expirée. Recommencez depuis votre ordinateur.', 410);
+    if ($row['status'] !== 'scanned') json_error('bad_state', 'Cette demande a déjà été traitée.', 409);
+
+    $pdo = db();
+    card_check_pair_code($row, (string)($_POST['pairCode'] ?? ''));
+
+    $challenge = json_decode((string)$row['challenge'], true) ?: [];
+    $validSteps = array_map(fn($s) => (string)$s['id'], $challenge);
+    $frameSteps = json_decode((string)($_POST['steps'] ?? '[]'), true);
+    $files = $_FILES['frames'] ?? null;
+    if (!is_array($frameSteps) || !$files || !is_array($files['tmp_name'] ?? null)) {
+        json_error('invalid_input', 'Images manquantes.', 400);
+    }
+    $n = count($files['tmp_name']);
+    if ($n < count($validSteps) || $n > 16 || count($frameSteps) !== $n) {
+        json_error('invalid_input', 'Nombre d\'images invalide.', 400);
+    }
+    // Every step of the challenge must be covered by at least one frame.
+    foreach ($frameSteps as $s) {
+        if (!in_array((string)$s, $validSteps, true)) json_error('invalid_input', 'Étape inconnue.', 400);
+    }
+    foreach ($validSteps as $s) {
+        if (!in_array($s, $frameSteps, true)) json_error('invalid_input', 'Une étape n\'a pas été filmée.', 400);
+    }
+
+    $dir = card_login_frames_dir($id);
+    if (!is_dir($dir) && !@mkdir($dir, 0750, true)) {
+        error_log('[card-login] cannot create ' . $dir);
+        json_error('server_error', 'Stockage indisponible.', 500);
+    }
+    $finfo = new finfo(FILEINFO_MIME_TYPE);
+    $paths = [];
+    for ($i = 0; $i < $n; $i++) {
+        $tmp = (string)$files['tmp_name'][$i];
+        if (($files['error'][$i] ?? UPLOAD_ERR_NO_FILE) !== UPLOAD_ERR_OK || !is_uploaded_file($tmp)) {
+            json_error('invalid_input', 'Image invalide.', 400);
+        }
+        if ((int)$files['size'][$i] > 2 * 1024 * 1024 || $finfo->file($tmp) !== 'image/jpeg') {
+            json_error('invalid_input', 'Image invalide (JPEG, 2 Mo max).', 400);
+        }
+        $dest = $dir . DIRECTORY_SEPARATOR . $i . '.jpg';
+        if (!move_uploaded_file($tmp, $dest)) json_error('server_error', 'Stockage impossible.', 500);
+        $paths[] = $dest;
+    }
+
+    $pdo->prepare(
+        "UPDATE card_login_requests
+            SET status = 'analyzing', frames_dir = ?, frame_count = ?, submitted_at = UTC_TIMESTAMP()
+          WHERE id = ? AND status = 'scanned'"
+    )->execute([basename($dir), $n, $id]);
+
+    $ai = card_login_ai_analyze($paths, array_map('strval', $frameSteps));
+    $decision = card_login_decide($ai, count($validSteps));
+
+    // Repeated refusals for the same member within 24h → always human review.
+    if ($decision['decision'] === 'approved' && $decision['uid']) {
+        $rej = $pdo->prepare(
+            "SELECT COUNT(*) FROM card_login_requests
+              WHERE uid = ? AND status = 'rejected' AND created_at > (UTC_TIMESTAMP() - INTERVAL 1 DAY)"
+        );
+        $rej->execute([$decision['uid']]);
+        if ((int)$rej->fetchColumn() >= 3) {
+            $decision['decision'] = 'review';
+            $decision['reason'] = 'Plusieurs refus récents pour ce membre : validation humaine requise. ' . $decision['reason'];
+        }
+    }
+
+    $pdo->prepare(
+        'UPDATE card_login_requests
+            SET status = ?, uid = ?, matricule_read = ?, ai_verdict = ?, ai_result = ?,
+                decision_reason = ?, decided_at = IF(? = \'review\', NULL, UTC_TIMESTAMP())
+          WHERE id = ?'
+    )->execute([
+        $decision['decision'],
+        $decision['uid'],
+        $decision['matricule'] !== '' ? $decision['matricule'] : null,
+        isset($ai['error']) ? 'error' : (string)($ai['verdict'] ?? ''),
+        json_encode($ai, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+        $decision['reason'],
+        $decision['decision'],
+        $id,
+    ]);
+
+    if ($decision['decision'] === 'approved') {
+        // Nothing left to review: don't keep pictures of the card.
+        card_login_delete_frames($id);
+        $pdo->prepare('UPDATE card_login_requests SET frames_dir = NULL WHERE id = ?')->execute([$id]);
+    } elseif ($decision['decision'] === 'review') {
+        card_notify_admins_review($id, $decision);
+    }
+
+    json_response([
+        'status'  => $decision['decision'],
+        'message' => card_phone_message($decision['decision']),
+        'reason'  => $decision['decision'] === 'rejected' ? $decision['reason'] : null,
+    ]);
+}
+
+function card_phone_message(string $status): string
+{
+    switch ($status) {
+        case 'approved':
+        case 'consumed': return 'Carte vérifiée ! Votre ordinateur est maintenant connecté.';
+        case 'review':   return 'Un administrateur doit confirmer votre carte. Gardez cette page ouverte ; votre ordinateur se connectera automatiquement.';
+        case 'rejected': return 'Connexion refusée.';
+        case 'expired':  return 'Demande expirée. Recommencez depuis votre ordinateur.';
+        case 'cancelled':return 'Demande annulée depuis l\'ordinateur.';
+        case 'analyzing':return 'Vérification de la carte en cours…';
+        default:         return '';
+    }
+}
+
+function card_phone_status(): void
+{
+    $row = card_load((string)($_GET['id'] ?? ''));
+    if (!$row) json_error('not_found', 'Demande introuvable.', 404);
+    card_require_secret($row, 'phone_secret_hash', 'X-Card-Phone');
+    $status = (string)$row['status'];
+    json_response([
+        'status'  => $status,
+        'message' => card_phone_message($status),
+        'reason'  => $status === 'rejected' ? card_public_reason($row) : null,
+    ]);
+}
+
+function card_notify_admins_review(string $id, array $decision): void
+{
+    global $CONFIG;
+    $who = $decision['matricule'] !== '' ? $decision['matricule'] : 'matricule illisible';
+    $link = '/espace-adherents?tab=admin-card-logins';
+    try {
+        push_notifications_to_users(admin_recipient_uids(), [
+            'type'     => 'system',
+            'title'    => 'Connexion par carte à valider',
+            'body'     => "Un membre ($who) attend la validation de sa carte. " . $decision['reason'],
+            'link'     => $link,
+            'icon'     => 'shield',
+            'priority' => 'high',
+        ]);
+        $url = rtrim((string)($CONFIG['site']['url'] ?? ''), '/') . $link;
+        foreach (admin_notify_emails() as $email) {
+            send_mail(
+                $email,
+                '',
+                'AAJ — connexion par carte à valider',
+                '<p>Un membre (' . htmlspecialchars($who) . ') attend la validation de sa carte adhérent pour se connecter.</p>'
+                . '<p>' . htmlspecialchars($decision['reason']) . '</p>'
+                . '<p><a href="' . htmlspecialchars($url) . '">Ouvrir la validation</a> (la demande expire après quelques minutes).</p>'
+            );
+        }
+    } catch (Throwable $e) {
+        error_log('[card-login] notify admins: ' . $e->getMessage());
+    }
+}
+
+// ----------------------------------------------------------------------
+// Admin side
+// ----------------------------------------------------------------------
+
+function card_admin_route(string $method, array $rest): void
+{
+    $actor = require_auth();
+    require_permission($actor, 'members_manage');
+    $sub = $rest[0] ?? '';
+
+    if ($sub === 'requests' && $method === 'GET' && !isset($rest[1])) { card_admin_list(); return; }
+    if ($sub === 'requests' && $method === 'POST' && ($rest[2] ?? '') === 'decision') {
+        card_admin_decide($actor, (string)$rest[1]); return;
+    }
+    if ($sub === 'frame' && $method === 'GET') { card_admin_frame((string)($rest[1] ?? ''), (string)($rest[2] ?? '')); return; }
+    if ($sub === 'members' && $method === 'GET') { card_admin_members(); return; }
+    if ($sub === 'card' && $method === 'POST') { card_admin_card($actor); return; }
+
+    json_error('not_found', 'Endpoint admin carte inconnu.', 404);
+}
+
+function card_admin_view(array $r): array
+{
+    $ai = json_decode((string)($r['ai_result'] ?? ''), true);
+    return [
+        'id'            => $r['id'],
+        'status'        => $r['status'],
+        'uid'           => $r['uid'],
+        'memberName'    => $r['member_name'] ?? null,
+        'memberMatricule' => $r['member_matricule'] ?? null,
+        'matriculeRead' => $r['matricule_read'],
+        'aiVerdict'     => $r['ai_verdict'],
+        'ai'            => is_array($ai) ? $ai : null,
+        'reason'        => $r['decision_reason'],
+        'device'        => card_login_describe_device($r['pc_user_agent']),
+        'phone'         => card_login_describe_device($r['phone_user_agent']),
+        'pcIp'          => $r['pc_ip'],
+        'phoneIp'       => $r['phone_ip'],
+        'frameCount'    => $r['frames_dir'] ? (int)$r['frame_count'] : 0,
+        'steps'         => json_decode((string)$r['challenge'], true) ?: [],
+        'createdAt'     => iso_datetime($r['created_at']),
+        'expiresAt'     => iso_datetime($r['expires_at']),
+        'decidedAt'     => iso_datetime($r['decided_at']),
+        'reviewedBy'    => $r['reviewed_by'],
+    ];
+}
+
+function card_admin_list(): void
+{
+    card_login_housekeeping();
+    $status = (string)($_GET['status'] ?? 'review');
+    $where = $status === 'all'
+        ? "r.status NOT IN ('pending')"
+        : "r.status = 'review'";
+    $rows = db()->query(
+        "SELECT r.*, u.display_name AS member_name, u.license_number AS member_matricule
+           FROM card_login_requests r
+           LEFT JOIN users u ON u.uid = r.uid
+          WHERE $where
+          ORDER BY r.created_at DESC
+          LIMIT 100"
+    )->fetchAll();
+    json_response(['items' => array_map('card_admin_view', $rows)]);
+}
+
+function card_admin_frame(string $id, string $n): void
+{
+    $row = card_load($id);
+    if (!$row || !$row['frames_dir'] || !ctype_digit($n) || (int)$n >= (int)$row['frame_count']) {
+        json_error('not_found', 'Image introuvable.', 404);
+    }
+    $path = card_login_frames_dir($id) . DIRECTORY_SEPARATOR . (int)$n . '.jpg';
+    if (!is_file($path)) json_error('not_found', 'Image introuvable.', 404);
+    header('Content-Type: image/jpeg');
+    header('Cache-Control: private, no-store');
+    header('Content-Length: ' . filesize($path));
+    readfile($path);
+    exit;
+}
+
+function card_admin_decide(array $actor, string $id): void
+{
+    $body = read_json_body();
+    $decision = (string)($body['decision'] ?? '');
+    if (!in_array($decision, ['approve', 'reject'], true)) {
+        json_error('invalid_input', 'Décision invalide.', 400);
+    }
+
+    $pdo = db();
+    $pdo->beginTransaction();
+    try {
+        $row = card_load($id, true);
+        if (!$row) { $pdo->rollBack(); json_error('not_found', 'Demande introuvable.', 404); }
+        if ($row['status'] !== 'review') {
+            $pdo->rollBack();
+            json_error('bad_state', $row['status'] === 'expired'
+                ? 'La demande a expiré : le membre doit recommencer.'
+                : 'Cette demande a déjà été traitée.', 409);
+        }
+
+        $uid = $row['uid'];
+        if ($decision === 'approve') {
+            // The admin may correct a matricule the AI misread.
+            $mat = card_login_normalize_matricule((string)($body['matricule'] ?? ''));
+            if ($mat !== '') {
+                $s = $pdo->prepare(
+                    "SELECT uid FROM users WHERE UPPER(REPLACE(REPLACE(license_number, ' ', ''), '-', '')) = ? LIMIT 2"
+                );
+                $s->execute([$mat]);
+                $found = $s->fetchAll();
+                if (count($found) !== 1) {
+                    $pdo->rollBack();
+                    json_error('unknown_member', 'Aucun membre unique avec ce matricule.', 404);
+                }
+                $uid = (string)$found[0]['uid'];
+            }
+            if (!$uid) {
+                $pdo->rollBack();
+                json_error('unknown_member', 'Indiquez le matricule du membre pour valider.', 400);
+            }
+            $u = $pdo->prepare('SELECT status, card_revoked_at, archived_at FROM users WHERE uid = ? LIMIT 1');
+            $u->execute([$uid]);
+            $user = $u->fetch();
+            if (!$user || $user['status'] !== 'active' || !empty($user['archived_at']) || !empty($user['card_revoked_at'])) {
+                $pdo->rollBack();
+                json_error('inactive_member', 'Compte inactif ou carte désactivée.', 409);
+            }
+        }
+
+        $who = (string)($actor['display_name'] ?: $actor['email']);
+        $pdo->prepare(
+            'UPDATE card_login_requests
+                SET status = ?, uid = ?, reviewed_by = ?, decided_at = UTC_TIMESTAMP(),
+                    decision_reason = CONCAT(COALESCE(decision_reason, \'\'), ?)
+              WHERE id = ?'
+        )->execute([
+            $decision === 'approve' ? 'approved' : 'rejected',
+            $uid,
+            (string)$actor['uid'],
+            $decision === 'approve' ? " — Validée par $who." : " — Refusée par $who.",
+            $id,
+        ]);
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        throw $e;
+    }
+
+    json_response(['ok' => true]);
+}
+
+function card_admin_members(): void
+{
+    $q = trim((string)($_GET['q'] ?? ''));
+    if (mb_strlen($q) < 2) json_response(['items' => []]);
+    $like = '%' . str_replace(['%', '_'], ['\\%', '\\_'], $q) . '%';
+    $stmt = db()->prepare(
+        'SELECT uid, display_name, first_name, last_name, email, license_number, status,
+                card_revoked_at, card_validity
+           FROM users
+          WHERE display_name LIKE ? OR email LIKE ? OR license_number LIKE ?
+             OR CONCAT(COALESCE(first_name, \'\'), \' \', COALESCE(last_name, \'\')) LIKE ?
+          ORDER BY display_name
+          LIMIT 20'
+    );
+    $stmt->execute([$like, $like, $like, $like]);
+    $items = array_map(fn($r) => [
+        'uid'          => $r['uid'],
+        'name'         => $r['display_name'] ?: trim(($r['first_name'] ?? '') . ' ' . ($r['last_name'] ?? '')),
+        'email'        => $r['email'],
+        'matricule'    => $r['license_number'],
+        'status'       => $r['status'],
+        'cardRevokedAt'=> iso_datetime($r['card_revoked_at']),
+        'cardValidity' => $r['card_validity'],
+    ], $stmt->fetchAll());
+    json_response(['items' => $items]);
+}
+
+function card_admin_card(array $actor): void
+{
+    $body = read_json_body();
+    $uid = (string)($body['uid'] ?? '');
+    $action = (string)($body['action'] ?? '');
+    $pdo = db();
+    $exists = $pdo->prepare('SELECT 1 FROM users WHERE uid = ? LIMIT 1');
+    $exists->execute([$uid]);
+    if (!$exists->fetch()) json_error('not_found', 'Membre introuvable.', 404);
+
+    switch ($action) {
+        case 'revoke':
+            // Card lost: refuse it and log the member out everywhere.
+            $pdo->prepare('UPDATE users SET card_revoked_at = UTC_TIMESTAMP(), session_epoch = session_epoch + 1 WHERE uid = ?')
+                ->execute([$uid]);
+            break;
+        case 'restore':
+            $pdo->prepare('UPDATE users SET card_revoked_at = NULL WHERE uid = ?')->execute([$uid]);
+            break;
+        case 'logout':
+            $pdo->prepare('UPDATE users SET session_epoch = session_epoch + 1 WHERE uid = ?')->execute([$uid]);
+            break;
+        case 'validity':
+            $v = trim((string)($body['validity'] ?? ''));
+            if ($v === '') {
+                $pdo->prepare('UPDATE users SET card_validity = NULL WHERE uid = ?')->execute([$uid]);
+            } else {
+                $p = card_login_parse_validity($v);
+                if (!$p) json_error('invalid_input', 'Format attendu : 2026-2027.', 400);
+                $pdo->prepare('UPDATE users SET card_validity = ? WHERE uid = ?')
+                    ->execute([$p[0] . '-' . $p[1], $uid]);
+            }
+            break;
+        default:
+            json_error('invalid_input', 'Action inconnue.', 400);
+    }
+    json_response(['ok' => true]);
+}

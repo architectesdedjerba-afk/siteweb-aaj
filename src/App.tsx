@@ -48,6 +48,9 @@ const ResetPasswordPage = lazy(() =>
 const LegalNoticePage = lazy(() =>
   import("./pages/LegalNotice").then((m) => ({ default: m.LegalNoticePage }))
 );
+const CardLoginPage = lazy(() =>
+  import("./pages/CardLogin").then((m) => ({ default: m.CardLoginPage }))
+);
 const NotFoundPage = lazy(() => import("./pages/NotFound").then((m) => ({ default: m.NotFoundPage })));
 
 /**
@@ -97,6 +100,7 @@ function AnimatedRoutes() {
             <Route path="/demander-adhesion" element={<MembershipApplicationPage />} />
             <Route path="/devenir-partenaire" element={<PartnerApplicationPage />} />
             <Route path="/reset-password" element={<ResetPasswordPage />} />
+            <Route path="/connexion-carte" element={<CardLoginPage />} />
             <Route path="/mentions-legales" element={<LegalNoticePage />} />
             <Route path="*" element={<NotFoundPage />} />
           </Routes>

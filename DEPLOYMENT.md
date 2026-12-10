@@ -122,6 +122,49 @@ appliqués automatiquement au premier appel API après déploiement
 (runner idempotent dans `api/lib/migrations.php`, basé sur
 `information_schema`). Pas d'action manuelle requise en prod.
 
+## 6 bis. Connexion par carte adhérent
+
+Parcours :
+
+1. Sur l'ordinateur, « Se connecter avec ma carte adhérent » affiche un QR
+   code **à usage unique, valable 90 s**, et un **code à 2 chiffres**.
+2. Le membre scanne le QR avec son téléphone, vérifie l'appareil indiqué
+   (« Chrome sur Windows ») et **tape le code à 2 chiffres** vu sur
+   l'ordinateur. Un code erroné annule la demande (protection contre
+   l'envoi d'un QR piégé).
+3. Le téléphone filme la carte pendant que le membre fait 3 gestes tirés au
+   hasard (une inclinaison + deux gestes du doigt). 8 images sont envoyées.
+4. Le serveur demande à **Gemini** si c'est une vraie carte AAJ tenue en main
+   (pas un écran, pas une photocopie), lit le nom, le matricule et la validité,
+   puis vérifie en base : matricule connu (`users.license_number`), compte
+   actif, carte non désactivée, année en cours dans la validité, nom cohérent.
+5. Décision : validée automatiquement, refusée (fraude nette, carte expirée,
+   compte inactif), ou **envoyée à un admin** (doute, Gemini indisponible,
+   3 refus en 24 h). Les admins sont notifiés (cloche + email) et valident
+   dans l'onglet **Connexions carte**.
+6. L'ordinateur reçoit une session de **7 jours**.
+
+Configuration : section `card_login` de `api/config.php` (voir
+`config.example.php`), dont la clé Gemini. Sans clé, toutes les connexions
+par carte passent par un admin. Mettre `require_for_members` à `true` pour
+interdire le mot de passe aux membres (les admins le gardent).
+
+Onglet admin **Connexions carte** :
+- **À valider** : images, gestes demandés, avis de l'IA, boutons Valider /
+  Refuser (le matricule peut être corrigé avant validation) ;
+- **Cartes des membres** : « Carte perdue » (refuse la carte et déconnecte
+  le membre partout), « Déconnecter partout », « Validité » (années de la
+  carte en cours, pour refuser les anciennes cartes après réémission).
+
+Limite connue : une carte imprimée ne contient aucun secret. L'analyse vidéo
+avec gestes aléatoires rend la fraude difficile (il faut une reproduction
+physique convaincante de la carte), mais ne la rend pas impossible.
+
+Images : supprimées immédiatement après une validation automatique ; gardées
+`frames_retention_days` jours (30 par défaut) pour les cas validés par un
+admin ou refusés, dans `uploads-storage/card-login/` (accès HTTP interdit,
+consultables seulement par les admins via l'API).
+
 ## 7. Dépannage
 
 - **500 au premier appel** : `api/config.php` manquant ou droits MySQL.
