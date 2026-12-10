@@ -151,8 +151,12 @@ par carte adhérent**.
    La clé est chiffrée en base (table `app_secrets`, clé dérivée de
    `jwt.secret`) et n'est jamais renvoyée au navigateur. Si `jwt.secret`
    change, il faut la saisir à nouveau.
-3. Après la phase de test, cocher « Carte obligatoire pour les membres »
-   (les admins gardent le mot de passe).
+3. Si le test indique « modèle introuvable » (Google retire régulièrement
+   des modèles), cliquer sur un des modèles proposés puis tester à nouveau.
+4. Après un premier essai réussi, cocher « Carte obligatoire pour les
+   membres », puis éventuellement « Carte obligatoire aussi pour les
+   administrateurs ». Le super-admin garde toujours son mot de passe (accès
+   de secours) ; personne ne peut valider sa propre connexion.
 
 Sans clé, toutes les connexions par carte passent par un admin. La section
 `card_login` de `api/config.php` reste possible (voir `config.example.php`),

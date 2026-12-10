@@ -99,6 +99,7 @@ export function cardLoginScanUrl(start: CardLoginStart): string {
 export interface CardLoginSettings {
   enabled: boolean;
   requireForMembers: boolean;
+  requireForAdmins: boolean;
   model: string;
   hasKey: boolean;
   keyHint: string | null;
@@ -182,7 +183,8 @@ export const cardLogin = {
     model?: string;
     enabled?: boolean;
     requireForMembers?: boolean;
+    requireForAdmins?: boolean;
   }) => http<CardLoginSettings>('/auth/card/admin/settings', json(patch)),
   testSettings: () =>
-    http<{ ok: boolean; message: string }>('/auth/card/admin/settings/test', json({})),
+    http<{ ok: boolean; message: string; models?: string[] }>('/auth/card/admin/settings/test', json({})),
 };

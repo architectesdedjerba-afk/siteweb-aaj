@@ -16,6 +16,7 @@ export function CardLoginSettings() {
   const [model, setModel] = useState('');
   const [busy, setBusy] = useState<string | null>(null);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [models, setModels] = useState<string[]>([]);
 
   useEffect(() => {
     cardLogin
@@ -51,9 +52,11 @@ export function CardLoginSettings() {
   const test = async () => {
     setBusy('test');
     setMsg(null);
+    setModels([]);
     try {
       const r = await cardLogin.testSettings();
       setMsg({ ok: r.ok, text: r.message });
+      setModels(r.models || []);
     } catch (e: any) {
       setMsg({ ok: false, text: e?.message || 'Test impossible.' });
     } finally {
@@ -231,7 +234,35 @@ export function CardLoginSettings() {
                 <b>Carte obligatoire pour les membres</b>
                 <br />
                 <span className="text-aaj-gray">
-                  À activer après la phase de test. Les administrateurs gardent leur mot de passe.
+                  Le formulaire email / mot de passe disparaît pour les membres, et le serveur
+                  refuse leur mot de passe. À activer après un premier essai réussi.
+                </span>
+              </span>
+            </label>
+            <label className="flex items-start gap-3 text-sm cursor-pointer">
+              <input
+                type="checkbox"
+                checked={s.requireForAdmins}
+                disabled={busy !== null || !s.enabled}
+                onChange={(e) => {
+                  if (
+                    e.target.checked &&
+                    !window.confirm(
+                      'Les administrateurs devront aussi se connecter avec leur carte. Seul le super-admin garde son mot de passe (accès de secours). Une connexion d’administrateur à vérifier devra être validée par un autre administrateur ou par le super-admin. Continuer ?'
+                    )
+                  )
+                    return;
+                  save({ requireForAdmins: e.target.checked }, 'admins', 'Enregistré.');
+                }}
+                className="mt-1"
+              />
+              <span>
+                <b>Carte obligatoire aussi pour les administrateurs</b>
+                <br />
+                <span className="text-aaj-gray">
+                  Seul le super-admin garde un mot de passe, comme accès de secours (par exemple si
+                  Gemini ou l&apos;hébergement tombe en panne). Personne ne peut valider sa propre
+                  connexion.
                 </span>
               </span>
             </label>
@@ -239,6 +270,30 @@ export function CardLoginSettings() {
 
           {msg && (
             <p className={`text-sm font-bold ${msg.ok ? 'text-emerald-700' : 'text-red-700'}`}>{msg.text}</p>
+          )}
+          {models.length > 0 && (
+            <div className="space-y-2">
+              <p className="text-xs text-aaj-gray">
+                Modèles disponibles avec cette clé (cliquez pour l&apos;utiliser, puis testez à
+                nouveau) :
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {models.map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    disabled={busy !== null}
+                    onClick={async () => {
+                      if (await save({ model: m }, 'model', `Modèle « ${m} » enregistré. Cliquez sur « Tester la clé ».`))
+                        setModels([]);
+                    }}
+                    className="px-3 py-2 border border-aaj-border rounded text-xs font-mono hover:bg-aaj-soft hover:border-aaj-royal"
+                  >
+                    {m}
+                  </button>
+                ))}
+              </div>
+            </div>
           )}
         </div>
       )}

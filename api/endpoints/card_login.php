@@ -599,6 +599,11 @@ function card_admin_decide(array $actor, string $id): void
 
         $uid = $row['uid'];
         if ($decision === 'approve') {
+            // Nobody validates their own card login (admins included).
+            if ($uid !== null && $uid === (string)$actor['uid']) {
+                $pdo->rollBack();
+                json_error('self_review', 'Vous ne pouvez pas valider votre propre connexion : un autre administrateur doit le faire.', 403);
+            }
             // The admin may correct a matricule the AI misread.
             $mat = card_login_normalize_matricule((string)($body['matricule'] ?? ''));
             if ($mat !== '') {
@@ -612,6 +617,10 @@ function card_admin_decide(array $actor, string $id): void
                     json_error('unknown_member', 'Aucun membre unique avec ce matricule.', 404);
                 }
                 $uid = (string)$found[0]['uid'];
+                if ($uid === (string)$actor['uid']) {
+                    $pdo->rollBack();
+                    json_error('self_review', 'Vous ne pouvez pas valider votre propre connexion : un autre administrateur doit le faire.', 403);
+                }
             }
             if (!$uid) {
                 $pdo->rollBack();
@@ -726,6 +735,7 @@ function card_settings_view(): void
     json_response([
         'enabled'           => $cfg['enabled'],
         'requireForMembers' => $cfg['require_for_members'],
+        'requireForAdmins'  => $cfg['require_for_admins'],
         'model'             => $cfg['gemini']['model'],
         'hasKey'            => $key !== '',
         // Only the last 4 characters, to recognise which key is in place.
@@ -761,6 +771,7 @@ function card_settings_save(array $actor): void
     }
     if (array_key_exists('enabled', $body)) $db['enabled'] = (bool)$body['enabled'];
     if (array_key_exists('requireForMembers', $body)) $db['require_for_members'] = (bool)$body['requireForMembers'];
+    if (array_key_exists('requireForAdmins', $body)) $db['require_for_admins'] = (bool)$body['requireForAdmins'];
 
     card_login_save_db_settings($db, (string)$actor['uid']);
     card_settings_view();

@@ -100,6 +100,7 @@ function card_login_config(): array
     return [
         'enabled'                     => (bool)($db['enabled'] ?? $c['enabled'] ?? true),
         'require_for_members'         => (bool)($db['require_for_members'] ?? $c['require_for_members'] ?? false),
+        'require_for_admins'          => (bool)($db['require_for_admins'] ?? $c['require_for_admins'] ?? false),
         'session_days'                => max(1, (int)($c['session_days'] ?? 7)),
         'scan_ttl_seconds'            => max(30, (int)($c['scan_ttl_seconds'] ?? 90)),
         'request_ttl_seconds'         => max(120, (int)($c['request_ttl_seconds'] ?? 900)),
@@ -110,19 +111,30 @@ function card_login_config(): array
         'gemini' => [
             'api_key'    => $apiKey,
             'key_source' => $keySource,
-            'model'      => (string)(($db['gemini_model'] ?? '') !== '' ? $db['gemini_model'] : ($g['model'] ?? 'gemini-2.5-flash')),
+            'model'      => (string)(($db['gemini_model'] ?? '') !== '' ? $db['gemini_model'] : ($g['model'] ?? CARD_LOGIN_DEFAULT_MODEL)),
             'base_url'   => rtrim((string)($g['base_url'] ?? 'https://generativelanguage.googleapis.com/v1beta'), '/'),
             'timeout'    => max(5, (int)($g['timeout'] ?? 40)),
         ],
     ];
 }
 
+/**
+ * Default model. Google retires models regularly (gemini-2.5-flash was closed
+ * to new accounts in 2026); the super-admin can change it in the settings,
+ * and « Tester la clé » lists the models available to the key.
+ */
+const CARD_LOGIN_DEFAULT_MODEL = 'gemini-3.5-flash-lite';
+
 /** True when this user must use the card (password login refused). */
 function card_login_required_for(array $user): bool
 {
     $cfg = card_login_config();
-    if (!$cfg['enabled'] || !$cfg['require_for_members']) return false;
-    return !is_admin($user);
+    if (!$cfg['enabled']) return false;
+    // The super-admin always keeps a password: emergency access, and the
+    // person who can switch the card login off if Gemini or the host fails.
+    if (is_super_admin($user)) return false;
+    if (is_admin($user)) return $cfg['require_for_admins'];
+    return $cfg['require_for_members'];
 }
 
 function card_login_hash(string $secret): string
@@ -465,6 +477,45 @@ function card_login_explain_transport_error(string $err): string
 }
 
 /**
+ * Models usable with this key for image analysis (Flash family first: fast,
+ * cheap, free tier). Empty list on any error.
+ * @return string[]
+ */
+function card_login_gemini_list_models(array $cfg): array
+{
+    $url = $cfg['base_url'] . '/models?pageSize=200';
+    $raw = false;
+    if (function_exists('curl_init')) {
+        $ch = curl_init($url);
+        curl_setopt_array($ch, [
+            CURLOPT_HTTPHEADER     => ['x-goog-api-key: ' . $cfg['api_key']],
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_TIMEOUT        => 15,
+            CURLOPT_IPRESOLVE      => CURL_IPRESOLVE_V4,
+        ]);
+        $raw = curl_exec($ch);
+        curl_close($ch);
+    }
+    $data = is_string($raw) ? json_decode($raw, true) : null;
+    $names = [];
+    foreach (($data['models'] ?? []) as $m) {
+        $name = preg_replace('#^models/#', '', (string)($m['name'] ?? ''));
+        $methods = $m['supportedGenerationMethods'] ?? [];
+        if (!in_array('generateContent', $methods, true)) continue;
+        if (!str_starts_with($name, 'gemini')) continue;
+        if (preg_match('/tts|image|audio|live|embedding|thinking-exp|robotics|computer-use/i', $name)) continue;
+        $names[] = $name;
+    }
+    // Flash first, then the rest; newest versions first.
+    usort($names, function ($a, $b) {
+        $fa = str_contains($a, 'flash') ? 0 : 1;
+        $fb = str_contains($b, 'flash') ? 0 : 1;
+        return $fa <=> $fb ?: strnatcmp($b, $a);
+    });
+    return array_slice(array_values(array_unique($names)), 0, 12);
+}
+
+/**
  * Quick key check from the settings screen: tiny text-only request.
  * @return array{ok: bool, message: string}
  */
@@ -481,14 +532,25 @@ function card_login_gemini_test(): array
     if ($status === 0) {
         return ['ok' => false, 'message' => card_login_explain_transport_error($transportError)];
     }
-    $msg = json_decode((string)$raw, true)['error']['message'] ?? '';
+    $msg = (string)(json_decode((string)$raw, true)['error']['message'] ?? '');
     $hint = match (true) {
         $status === 400 || $status === 403 => 'clé refusée',
         $status === 404                 => 'modèle « ' . $cfg['model'] . ' » introuvable',
         $status === 429                 => 'quota atteint',
         default                         => 'erreur HTTP ' . $status,
     };
-    return ['ok' => false, 'message' => 'Échec : ' . $hint . ($msg !== '' ? ' (' . mb_substr((string)$msg, 0, 200) . ')' : '') . '.'];
+    $out = [
+        'ok' => false,
+        'message' => 'Échec : ' . $hint . ($msg !== '' ? ' (' . mb_substr($msg, 0, 600) . ')' : '') . '.',
+    ];
+    if ($status === 404) {
+        $models = card_login_gemini_list_models($cfg);
+        if ($models) {
+            $out['models'] = $models;
+            $out['message'] .= ' Choisissez un des modèles disponibles ci-dessous.';
+        }
+    }
+    return $out;
 }
 
 /**
