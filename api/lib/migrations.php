@@ -739,6 +739,13 @@ CREATE TABLE IF NOT EXISTS app_secrets (
 SQL);
 }
 
+/** Nombre d'essais de capture par demande (bouton « Refaire un essai »). */
+function migration_017_card_login_attempts(): void
+{
+    if (!table_exists('card_login_requests') || column_exists('card_login_requests', 'attempts')) return;
+    db()->exec('ALTER TABLE card_login_requests ADD COLUMN attempts TINYINT UNSIGNED NOT NULL DEFAULT 0');
+}
+
 function run_auto_migrations(): void
 {
     try {
@@ -820,6 +827,11 @@ function run_auto_migrations(): void
     }
     try {
         migration_016_app_secrets();
+    } catch (Throwable $e) {
+        error_log('[migrations] ' . $e->getMessage());
+    }
+    try {
+        migration_017_card_login_attempts();
     } catch (Throwable $e) {
         error_log('[migrations] ' . $e->getMessage());
     }
