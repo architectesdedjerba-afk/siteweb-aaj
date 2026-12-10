@@ -1,0 +1,17 @@
+{
+  "name": "AAJ Adhérents",
+  "short_name": "AAJ",
+  "description": "Espace adhérents de l'Association des Architectes de Jerba",
+  "lang": "fr",
+  "start_url": "/espace-adherents",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#FFFFFF",
+  "theme_color": "#0A192F",
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

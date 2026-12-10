@@ -60,6 +60,7 @@ import {
   ArrowUp,
   ArrowDown,
   ArrowUpDown,
+  Smartphone,
   CreditCard,
 } from 'lucide-react';
 import {
@@ -164,6 +165,7 @@ const PartnersPageEditor = lazy(() =>
   import('../components/admin/PageContentEditors').then((m) => ({ default: m.PartnersPageEditor }))
 );
 import { api as apiClient } from '../lib/api';
+import { isMobileApp } from '../lib/appMode';
 import { useNotifications } from '../lib/NotificationContext';
 
 /**
@@ -9505,6 +9507,15 @@ export const MemberSpacePage = () => {
               Demander une adhésion
             </Link>
           </p>
+          {!isMobileApp() && (
+            <Link
+              to="/application"
+              className="mt-6 inline-flex items-center gap-2 border border-aaj-border px-4 py-3 text-[11px] font-black uppercase tracking-[2px] text-aaj-dark hover:border-aaj-royal hover:text-aaj-royal transition-colors"
+            >
+              <Smartphone size={16} aria-hidden="true" />
+              Installer l&apos;application mobile
+            </Link>
+          )}
         </div>
       </motion.div>
     </div>

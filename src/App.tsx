@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { BrowserRouter, Routes, Route, useLocation } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { MotionConfig, AnimatePresence, motion } from "motion/react";
 import { Navbar } from "./components/Navbar";
 import { Footer } from "./components/Footer";
@@ -16,6 +16,7 @@ import { NotificationPanel } from "./components/notifications/NotificationBell";
 import { ToastProvider } from "./lib/toast";
 import { I18nProvider } from "./lib/i18n";
 import { pageTransition } from "./lib/motion";
+import { isMobileApp } from "./lib/appMode";
 import { ArrowUp, Loader2 } from "lucide-react";
 import { Suspense, lazy, useState, useEffect } from "react";
 
@@ -47,6 +48,9 @@ const ResetPasswordPage = lazy(() =>
 );
 const LegalNoticePage = lazy(() =>
   import("./pages/LegalNotice").then((m) => ({ default: m.LegalNoticePage }))
+);
+const MobileAppPage = lazy(() =>
+  import("./pages/MobileApp").then((m) => ({ default: m.MobileAppPage }))
 );
 const CardLoginPage = lazy(() =>
   import("./pages/CardLogin").then((m) => ({ default: m.CardLoginPage }))
@@ -90,7 +94,10 @@ function AnimatedRoutes() {
       >
         <Suspense fallback={<RouteLoader />}>
           <Routes location={location}>
-            <Route path="/" element={<HomePage />} />
+            <Route
+              path="/"
+              element={isMobileApp() ? <Navigate to="/espace-adherents" replace /> : <HomePage />}
+            />
             <Route path="/aaj" element={<AboutPage />} />
             <Route path="/evennements" element={<NewsPage />} />
             <Route path="/partenaires" element={<PartnersPage />} />
@@ -102,6 +109,7 @@ function AnimatedRoutes() {
             <Route path="/reset-password" element={<ResetPasswordPage />} />
             <Route path="/connexion-carte" element={<CardLoginPage />} />
             <Route path="/mentions-legales" element={<LegalNoticePage />} />
+            <Route path="/application" element={<MobileAppPage />} />
             <Route path="*" element={<NotFoundPage />} />
           </Routes>
         </Suspense>
@@ -178,8 +186,8 @@ export default function App() {
                     <main id="main-content" className="grow" tabIndex={-1}>
                       <AnimatedRoutes />
                     </main>
-                    <Footer />
-                    <CookieBanner />
+                    {!isMobileApp() && <Footer />}
+                    {!isMobileApp() && <CookieBanner />}
                     <BackToTopButton />
                   </div>
                 </BrowserRouter>
