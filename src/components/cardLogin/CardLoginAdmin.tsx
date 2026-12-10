@@ -336,7 +336,7 @@ export function CardLoginAdmin() {
         <p className="mt-3 text-sm text-aaj-gray max-w-3xl leading-relaxed">
           Quand l&apos;analyse automatique a un doute (ou est indisponible), la connexion attend votre
           validation. Vérifiez sur les images que c&apos;est une vraie carte tenue en main (pas un écran
-          ni une photocopie), que les gestes demandés sont faits et que la carte correspond au membre.
+          ni une photocopie), que le geste demandé est fait et que la carte correspond au membre.
         </p>
       </div>
 
