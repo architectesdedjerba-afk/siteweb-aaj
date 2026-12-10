@@ -88,6 +88,7 @@ Schéma complet dans [`api/schema.sql`](api/schema.sql). Les migrations incréme
 
 - Un admin (ou un rôle avec `ads_manage`) crée un **accès partenaire** depuis *Publicités Partenaires → Accès partenaires* : compte au rôle `partner` relié à la fiche partenaire (`partners.account_uid`).
 - Le partenaire se connecte sur `/espace-adherents` et ne voit que *Mes publicités* + *Mon profil*. Il dépose un visuel (recadré en 16:10, 1200 × 750), un titre, un lien cliquable, un code promo et une période de diffusion.
+- **Quota par niveau** : Platine 3, Or 2, Argent 1 publicité(s) active(s) (en ligne ou en validation, non expirées ; 1 si pas de niveau). Les pubs en pause, refusées ou expirées ne comptent pas ; les gestionnaires ne sont pas limités. Valeurs : `PARTNER_AD_QUOTAS` (API) et `AD_QUOTAS` (front).
 - Chaque dépôt ou modification passe en `pending` et doit être validé (notifications aux gestionnaires, puis au partenaire).
 - Diffusion aux adhérents actifs : bannière carrousel (Vue d'ensemble), encart « Partenaires » sous le menu, vitrine dans *Nos Partenaires*. Ordre Platine → Or → Argent. Clics comptés (`POST /api/collections/partner_ads/{id}/click`).
 - Côté API, les comptes `partner` n'ont accès ni aux avis, ni à la bibliothèque, ni aux canaux de discussion, ni aux fichiers réservés aux membres.
