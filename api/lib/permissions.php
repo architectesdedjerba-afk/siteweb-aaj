@@ -18,6 +18,8 @@ const ALL_PERMISSION_KEYS = [
     'chat_create_channel',
     'unesco_view',
     'unesco_permits_submit',
+    'calls_view',
+    'calls_apply',
     'commissions_create',
     'members_manage',
     'partners_manage',
@@ -29,6 +31,7 @@ const ALL_PERMISSION_KEYS = [
     'unesco_manage',
     'unesco_permits_review',
     'unesco_requests_manage',
+    'calls_manage',
     'accounts_create',
     'roles_manage',
     'config_manage',
@@ -75,6 +78,7 @@ function default_roles(): array
                 'chat_use', 'chat_create_channel', 'chat_manage',
                 'unesco_view', 'unesco_permits_submit',
                 'unesco_manage', 'unesco_permits_review', 'unesco_requests_manage',
+                'calls_view', 'calls_apply', 'calls_manage',
             ]),
         ],
         [
@@ -99,6 +103,7 @@ function default_roles(): array
                 'partners_view', 'messages_send', 'profile_edit', 'commissions_create',
                 'chat_use', 'chat_create_channel',
                 'unesco_view', 'unesco_permits_submit',
+                'calls_view', 'calls_apply',
             ]),
         ],
         [
@@ -112,6 +117,7 @@ function default_roles(): array
                 'partners_view', 'messages_send', 'profile_edit',
                 'chat_use', 'chat_create_channel',
                 'unesco_view', 'unesco_permits_submit',
+                'calls_view', 'calls_apply',
             ]),
         ],
     ];

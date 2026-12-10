@@ -502,6 +502,27 @@ export const NOTIFICATION_TYPES: NotificationTypeMeta[] = [
     requiresAnyPermission: ['unesco_permits_submit'],
   },
   {
+    type: 'call',
+    label: 'Appels \u00e0 candidatures',
+    description: 'Nouvel appel \u00e0 candidatures publi\u00e9 par l\u2019association.',
+    icon: 'megaphone',
+    requiresAnyPermission: ['calls_view'],
+  },
+  {
+    type: 'call_application_status',
+    label: 'Suivi de mes candidatures',
+    description: 'R\u00e9ponse \u00e0 une candidature que vous avez d\u00e9pos\u00e9e.',
+    icon: 'check-circle',
+    requiresAnyPermission: ['calls_apply'],
+  },
+  {
+    type: 'call_application',
+    label: 'Candidatures re\u00e7ues',
+    description: 'Nouvelle candidature d\u2019un adh\u00e9rent (gestionnaires).',
+    icon: 'file-check',
+    requiresAnyPermission: ['calls_manage'],
+  },
+  {
     type: 'broadcast',
     label: 'Annonces de l\u2019\u00e9quipe',
     description: 'Diffusions ponctuelles de l\u2019\u00e9quipe AAJ.',
@@ -555,9 +576,12 @@ const TYPE_TARGET_TAB: Record<string, string> = {
   commission_pv: 'commissions',
   unesco_permit_submitted: 'admin-unesco-requests',
   unesco_permit_status: 'unesco',
+  call: 'calls',
+  call_application: 'admin-calls',
+  call_application_status: 'calls',
 };
 
-const DATA_ID_KEYS = ['applicationId', 'requestId', 'messageId', 'pvId', 'permitId'];
+const DATA_ID_KEYS = ['applicationId', 'requestId', 'messageId', 'pvId', 'permitId', 'callId'];
 
 export const resolveNotificationLink = (
   n: Pick<Notification, 'type' | 'link' | 'data'>

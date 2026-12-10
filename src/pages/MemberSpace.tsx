@@ -62,6 +62,8 @@ import {
   ArrowUpDown,
   Smartphone,
   CreditCard,
+  Megaphone,
+  Inbox,
 } from 'lucide-react';
 import {
   // auth API
@@ -134,6 +136,10 @@ import { LibraryAdmin } from '../components/library/LibraryAdmin';
 import { JobsView } from '../components/jobs/JobsView';
 import { JobPublishForm } from '../components/jobs/JobPublishForm';
 import { JobsAdmin } from '../components/jobs/JobsAdmin';
+import { CallsView } from '../components/calls/CallsView';
+import { CallsAdmin } from '../components/calls/CallsAdmin';
+import { useCallsData } from '../components/calls/useCallsData';
+import { isCallAcceptingApplications } from '../components/calls/callsShared';
 import { uploadFile, deleteFile } from '../lib/storage';
 import { SearchableSelect } from '../components/SearchableSelect';
 import { PhotoCropperModal } from '../components/PhotoCropperModal';
@@ -513,6 +519,22 @@ export const MemberSpacePage = () => {
     return userRole?.permissions?.[key] === true;
   };
 
+  // Appels à candidatures — le serveur filtre selon les droits (un adhérent
+  // ne reçoit que les appels publiés et ses propres candidatures).
+  const callsEnabled = !!user && (can('calls_view') || can('calls_manage'));
+  const {
+    calls: callItems,
+    applications: callApplications,
+    refresh: refreshCalls,
+  } = useCallsData(callsEnabled);
+  const callsToDiscover = callItems.filter(
+    (c) =>
+      isCallAcceptingApplications(c) &&
+      !callApplications.some(
+        (a) => a.callId === c.id && a.applicantUid === user?.uid && a.status !== 'withdrawn'
+      )
+  ).length;
+
   const chatModerator = isAdmin || userRole?.permissions?.chat_manage === true;
   // Only the admin "Modération Discussions" tab badge is needed here; the
   // floating widget computes its own unread count for members.
@@ -640,6 +662,7 @@ export const MemberSpacePage = () => {
       'member-partners': 'partners_view',
       annuaire: 'annuaire_view',
       jobs: 'jobs_view',
+      calls: 'calls_view',
       unesco: 'unesco_view',
       settings: null,
     };
@@ -653,6 +676,7 @@ export const MemberSpacePage = () => {
       'annuaire',
       'member-partners',
       'jobs',
+      'calls',
       'unesco',
       'documents',
       'settings',
@@ -2732,13 +2756,14 @@ export const MemberSpacePage = () => {
             { id: 'member-partners', icon: <Shield size={18} />, label: 'Nos Partenaires', badge: 0, perm: 'partners_view' },
             { id: 'annuaire', icon: <Users size={18} />, label: 'Annuaire des Membres', badge: 0, perm: 'annuaire_view' },
             { id: 'jobs', icon: <Briefcase size={18} />, label: 'Emplois & Stages', badge: 0, perm: 'jobs_view' },
+            { id: 'calls', icon: <Megaphone size={18} />, label: 'Appels à candidatures', badge: callsToDiscover, perm: 'calls_view' },
             { id: 'unesco', icon: <Landmark size={18} />, label: 'Djerba UNESCO', badge: 0, perm: 'unesco_view' },
             { id: 'settings', icon: <Settings size={18} />, label: 'Mon Profil', badge: 0, perm: null },
           ].filter((item) => item.perm === null || can(item.perm)).map((item) => (
             <button
               key={item.id}
               onClick={() => selectTab(item.id)}
-              className={`w-full flex items-center justify-between px-6 py-4 rounded text-[11px] font-black uppercase tracking-[2px] transition-all ${
+              className={`w-full flex items-center justify-between text-left px-6 py-4 rounded text-[11px] font-black uppercase tracking-[2px] transition-all ${
                 activeTab === item.id
                   ? 'bg-aaj-dark text-white shadow-lg'
                   : 'text-aaj-gray hover:bg-slate-50 border border-transparent hover:border-aaj-border'
@@ -2802,6 +2827,13 @@ export const MemberSpacePage = () => {
               label: 'Modérer Emplois',
               perm: 'jobs_manage',
               badge: jobItems.filter((j) => (j.status || 'pending') === 'pending').length,
+            },
+            {
+              id: 'admin-calls',
+              icon: <Inbox size={18} />,
+              label: 'Gérer les appels',
+              perm: 'calls_manage',
+              badge: callApplications.filter((a) => a.status === 'submitted').length,
             },
             { id: 'admin-news', icon: <FileText size={18} />, label: 'Actions & Infos', perm: 'news_manage' },
             { id: 'admin-page-home', icon: <LayoutDashboard size={18} />, label: "Page d'Accueil", perm: 'config_manage' },
@@ -6230,6 +6262,44 @@ export const MemberSpacePage = () => {
                     className="space-y-8"
                   >
                     <JobsAdmin jobs={jobItems} can={can} />
+                  </motion.div>
+                )}
+
+                {activeTab === 'calls' && can('calls_view') && (
+                  <motion.div
+                    key="calls"
+                    initial={{ opacity: 0, x: 10 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: -10 }}
+                    className="space-y-8"
+                  >
+                    <CallsView
+                      calls={callItems}
+                      applications={callApplications}
+                      can={can}
+                      user={user}
+                      userProfile={userProfile}
+                      onChanged={refreshCalls}
+                      initialOpenId={notifOpenId}
+                    />
+                  </motion.div>
+                )}
+
+                {activeTab === 'admin-calls' && can('calls_manage') && (
+                  <motion.div
+                    key="admin-calls"
+                    initial={{ opacity: 0, x: 10 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: -10 }}
+                    className="space-y-8"
+                  >
+                    <CallsAdmin
+                      calls={callItems}
+                      applications={callApplications}
+                      user={user}
+                      userProfile={userProfile}
+                      onChanged={refreshCalls}
+                    />
                   </motion.div>
                 )}
 
