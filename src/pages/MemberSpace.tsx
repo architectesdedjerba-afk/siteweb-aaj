@@ -3174,7 +3174,7 @@ export const MemberSpacePage = () => {
                 Bienvenue, {userProfile?.displayName || 'Cher Confrère'}
               </h1>
             </div>
-            <div className="mt-4 md:mt-0 flex items-center gap-4">
+            <div className="mt-4 md:mt-0 flex flex-wrap items-center gap-3 sm:gap-4">
               <div className="text-right">
                 <span className="block text-[10px] uppercase font-black tracking-widest text-aaj-gray">
                   Statut Adhérent
@@ -3187,6 +3187,15 @@ export const MemberSpacePage = () => {
                       : 'Membre Actif 2026'}
                 </span>
               </div>
+              {!isMobileApp() && (
+                <Link
+                  to="/application"
+                  className="h-10 inline-flex items-center gap-2 bg-aaj-dark text-white px-4 rounded text-[11px] font-black uppercase tracking-[2px] hover:bg-aaj-royal transition-colors"
+                >
+                  <Smartphone size={16} aria-hidden="true" />
+                  <span>Application mobile</span>
+                </Link>
+              )}
               <button
                 onClick={handleLogout}
                 className="w-10 h-10 border border-aaj-border flex items-center justify-center text-red-500 hover:bg-red-50 transition-colors rounded"

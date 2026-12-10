@@ -57,7 +57,7 @@ de déploiement.
    # Puis éditer api/config.php :
    #  - db : identifiants MySQL
    #  - jwt.secret : openssl rand -base64 48
-   #  - site.url : https://architectes-jerba.tn
+   #  - site.url : https://aaj-web.com
    #  - smtp : identifiants du compte no-reply
    ```
 
