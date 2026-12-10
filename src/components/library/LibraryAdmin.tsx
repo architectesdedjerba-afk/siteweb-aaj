@@ -21,6 +21,7 @@ import {
   db,
 } from '../../lib/firebase';
 import { uploadFile, deleteFile } from '../../lib/storage';
+import { PauAdmin } from './pau/PauAdmin';
 
 interface LibraryAdminProps {
   docs: any[];
@@ -340,6 +341,8 @@ export const LibraryAdmin = ({ docs: libraryDocs, can }: LibraryAdminProps) => {
           Ajoutez, organisez et supprimez les documents techniques et légaux mis à
           disposition des membres.
         </p>
+
+        <PauAdmin docs={libraryDocs} />
 
         <form
           onSubmit={handleAddDocument}

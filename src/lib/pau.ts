@@ -1,0 +1,391 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Cartes PAU (plans d'aménagement urbain) — outils partagés par la carte de
+ * la Bibliothèque et l'écran d'administration. Logique reprise du module
+ * « Cartes PAU » de la plateforme Cortoba :
+ *   - normalisation des zones (code, libellé, couleur, périmètre) ;
+ *   - calage (décalage en mètres, rotation, échelle autour du centre du plan) ;
+ *   - lecture des fichiers GeoJSON, KML et KMZ (export Google Earth ou
+ *     « Exporter en KMZ » de la plateforme Cortoba).
+ */
+
+import { http } from './api';
+
+export type PauLayerPart = 'zones' | 'voirie' | 'textes';
+
+export const PAU_PART_LABELS: Record<PauLayerPart, string> = {
+  zones: 'Zones et périmètre',
+  voirie: 'Voirie projetée',
+  textes: 'Textes du plan',
+};
+
+export interface PauCalage {
+  dx: number;
+  dy: number;
+  rot: number;
+  sc: number;
+}
+
+export interface PauZoneRule {
+  nom?: string;
+  page?: number | string;
+  caractere?: string;
+  typologie?: string;
+  parcelle?: string;
+  cos?: string;
+  cuf?: string;
+  hauteur?: string;
+  retrait_voie?: string;
+  retrait_limites?: string;
+  activites?: string;
+  stationnement?: string;
+  [k: string]: unknown;
+}
+
+export interface PauReglement {
+  titre?: string;
+  date?: string;
+  source?: string;
+  avertissement?: string;
+  communes?: { titre: string; texte: string }[];
+  zones?: Record<string, PauZoneRule>;
+}
+
+export interface PauCarte {
+  id: string;
+  nom: string;
+  commune: string;
+  actif: boolean;
+  ordre: number;
+  reglement: PauReglement | null;
+  docIds: string[];
+  calage: PauCalage;
+  layers: Partial<Record<PauLayerPart, { size: number; version: string }>>;
+  updatedAt: string | null;
+}
+
+export const PAU_REG_CHAMPS: [keyof PauZoneRule, string][] = [
+  ['caractere', 'Caractère de la zone'],
+  ['typologie', 'Typologie'],
+  ['parcelle', 'Parcelle minimale'],
+  ['cos', 'COS'],
+  ['cuf', 'CUF'],
+  ['hauteur', 'Hauteur maximale'],
+  ['retrait_voie', 'Retrait / voie'],
+  ['retrait_limites', 'Retrait / limites séparatives'],
+  ['activites', 'Activités'],
+  ['stationnement', 'Stationnement'],
+];
+
+export const pauApi = {
+  list: () => http<{ items: PauCarte[] }>('/pau'),
+  create: (body: Partial<PauCarte>) =>
+    http<{ item: PauCarte }>('/pau', { method: 'POST', body: JSON.stringify(body) }),
+  update: (id: string, body: Partial<PauCarte>) =>
+    http<{ item: PauCarte }>(`/pau/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    }),
+  remove: (id: string) =>
+    http<{ ok: true }>(`/pau/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  putLayer: (id: string, part: PauLayerPart, gj: GeoJSON.GeoJSON) =>
+    http<{ item: PauCarte }>(`/pau/${encodeURIComponent(id)}/layers/${part}`, {
+      method: 'PUT',
+      body: JSON.stringify(gj),
+    }),
+  deleteLayer: (id: string, part: PauLayerPart) =>
+    http<{ item: PauCarte }>(`/pau/${encodeURIComponent(id)}/layers/${part}`, {
+      method: 'DELETE',
+    }),
+};
+
+// ---------------------------------------------------------------------------
+// Chargement des couches (cache mémoire par version)
+// ---------------------------------------------------------------------------
+
+const layerCache = new Map<string, Promise<any>>();
+
+export function fetchPauLayer(carte: PauCarte, part: PauLayerPart): Promise<any> | null {
+  const meta = carte.layers[part];
+  if (!meta) return null;
+  const url = `/pau/${encodeURIComponent(carte.id)}/layers/${part}?v=${meta.version}`;
+  let p = layerCache.get(url);
+  if (!p) {
+    p = http<any>(url).catch((e) => {
+      layerCache.delete(url);
+      throw e;
+    });
+    layerCache.set(url, p);
+  }
+  return p;
+}
+
+// ---------------------------------------------------------------------------
+// Zones
+// ---------------------------------------------------------------------------
+
+export const PAU_PALETTE = [
+  '#ffe79e', '#ffcf9e', '#ff7f7f', '#ffa3ff', '#ffc2ff', '#ffe6d6',
+  '#9a72cb', '#92c992', '#00b85c', '#e0f6e2', '#9ecbff', '#c9a26e',
+];
+
+export interface PauZoneProps {
+  zone: string;
+  libelle: string;
+  famille: string;
+  couleur: string;
+  surface_m2: number | null;
+}
+
+export interface PauZoneFeature {
+  type: 'Feature';
+  properties: PauZoneProps;
+  geometry: { type: 'Polygon'; coordinates: number[][][] };
+  bbox: [number, number, number, number];
+}
+
+export interface PauZones {
+  features: PauZoneFeature[];
+  bbox: [number, number, number, number];
+  pivot: [number, number];
+}
+
+/** Éclate les MultiPolygon, normalise les propriétés et calcule les emprises. */
+export function normalizePauZones(gj: any): PauZones {
+  const features: PauZoneFeature[] = [];
+  const B: [number, number, number, number] = [180, 90, -180, -90];
+  const list = gj?.type === 'Feature' ? [gj] : gj?.features || [];
+  for (const f of list) {
+    if (!f?.geometry) continue;
+    const p = f.properties || {};
+    let z = String(p.zone ?? p.code ?? p.ZONE ?? p.Zone ?? p.name ?? p.Name ?? '?').trim();
+    if (/^p[ée]rim[eè]tre/i.test(z)) z = 'PERIMETRE';
+    let hash = 0;
+    for (let k = 0; k < z.length; k++) hash = (hash * 31 + z.charCodeAt(k)) >>> 0;
+    const props: PauZoneProps = {
+      zone: z,
+      libelle: p.libelle || p.nom || p.label || '',
+      famille: p.famille || '',
+      couleur: p.couleur || p.color || p.fill || PAU_PALETTE[hash % PAU_PALETTE.length],
+      surface_m2: p.surface_m2 ? Number(p.surface_m2) : null,
+    };
+    const g = f.geometry;
+    const polys: number[][][][] =
+      g.type === 'Polygon' ? [g.coordinates] : g.type === 'MultiPolygon' ? g.coordinates : [];
+    for (const rings of polys) {
+      if (!rings?.[0] || rings[0].length < 3) continue;
+      const bb: [number, number, number, number] = [180, 90, -180, -90];
+      for (const c of rings[0]) {
+        if (c[0] < bb[0]) bb[0] = c[0];
+        if (c[1] < bb[1]) bb[1] = c[1];
+        if (c[0] > bb[2]) bb[2] = c[0];
+        if (c[1] > bb[3]) bb[3] = c[1];
+      }
+      if (bb[0] < B[0]) B[0] = bb[0];
+      if (bb[1] < B[1]) B[1] = bb[1];
+      if (bb[2] > B[2]) B[2] = bb[2];
+      if (bb[3] > B[3]) B[3] = bb[3];
+      features.push({
+        type: 'Feature',
+        properties: props,
+        geometry: { type: 'Polygon', coordinates: rings },
+        bbox: bb,
+      });
+    }
+  }
+  const pivot: [number, number] = features.length
+    ? [(B[0] + B[2]) / 2, (B[1] + B[3]) / 2]
+    : [10.9, 33.8];
+  return { features, bbox: B, pivot };
+}
+
+// ---------------------------------------------------------------------------
+// Calage
+// ---------------------------------------------------------------------------
+
+/**
+ * Transformation (plan d'origine -> carte) en mètres autour du pivot.
+ * Renvoie une fonction [lng, lat] -> [lng, lat]. Identique à Cortoba
+ * (paramètre « pau_calage ») pour que les valeurs puissent être reprises.
+ */
+export function pauTransform(
+  calage: PauCalage | undefined,
+  pivot: [number, number],
+  inverse = false
+): (lng: number, lat: number) => [number, number] {
+  const c = calage || { dx: 0, dy: 0, rot: 0, sc: 1 };
+  if (!c.dx && !c.dy && !c.rot && (c.sc || 1) === 1) return (lng, lat) => [lng, lat];
+  const [P0, P1] = pivot;
+  const kx = 111320 * Math.cos((P1 * Math.PI) / 180);
+  const ky = 110540;
+  const a = ((inverse ? -c.rot : c.rot) * Math.PI) / 180;
+  const s = inverse ? 1 / (c.sc || 1) : c.sc || 1;
+  const ca = Math.cos(a) * s;
+  const sa = Math.sin(a) * s;
+  return (lng, lat) => {
+    let x = (lng - P0) * kx;
+    let y = (lat - P1) * ky;
+    if (inverse) {
+      x -= c.dx;
+      y -= c.dy;
+    }
+    let X = ca * x - sa * y;
+    let Y = sa * x + ca * y;
+    if (!inverse) {
+      X += c.dx;
+      Y += c.dy;
+    }
+    return [P0 + X / kx, P1 + Y / ky];
+  };
+}
+
+/** Point dans un polygone (anneau extérieur moins les trous). */
+export function pauPolygonContains(rings: number[][][], x: number, y: number): boolean {
+  const inRing = (r: number[][]) => {
+    let inside = false;
+    for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+      const xi = r[i][0], yi = r[i][1], xj = r[j][0], yj = r[j][1];
+      if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+    }
+    return inside;
+  };
+  if (!inRing(rings[0])) return false;
+  for (let k = 1; k < rings.length; k++) if (inRing(rings[k])) return false;
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// Import de fichiers (GeoJSON, KML, KMZ)
+// ---------------------------------------------------------------------------
+
+async function readZipKml(buf: ArrayBuffer): Promise<string> {
+  const dv = new DataView(buf);
+  const u8 = new Uint8Array(buf);
+  let eocd = -1;
+  for (let i = buf.byteLength - 22; i >= 0 && i > buf.byteLength - 70000; i--) {
+    if (dv.getUint32(i, true) === 0x06054b50) {
+      eocd = i;
+      break;
+    }
+  }
+  if (eocd < 0) throw new Error('Archive KMZ illisible');
+  const n = dv.getUint16(eocd + 10, true);
+  let p = dv.getUint32(eocd + 16, true);
+  for (let k = 0; k < n; k++) {
+    const method = dv.getUint16(p + 10, true);
+    const csize = dv.getUint32(p + 20, true);
+    const nl = dv.getUint16(p + 28, true);
+    const xl = dv.getUint16(p + 30, true);
+    const cl = dv.getUint16(p + 32, true);
+    const lo = dv.getUint32(p + 42, true);
+    const name = new TextDecoder().decode(u8.subarray(p + 46, p + 46 + nl));
+    if (/\.kml$/i.test(name)) {
+      const start = lo + 30 + dv.getUint16(lo + 26, true) + dv.getUint16(lo + 28, true);
+      const data = u8.subarray(start, start + csize);
+      if (method === 0) return new TextDecoder().decode(data);
+      if (method === 8 && typeof DecompressionStream !== 'undefined') {
+        return new Response(
+          new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))
+        ).text();
+      }
+      throw new Error('Compression KMZ non prise en charge par ce navigateur');
+    }
+    p += 46 + nl + xl + cl;
+  }
+  throw new Error('Aucun fichier KML dans le KMZ');
+}
+
+function kmlToGeoJSON(text: string): { zones: any; lignes: any } {
+  const doc = new DOMParser().parseFromString(text, 'text/xml');
+  const styles: Record<string, string | null> = {};
+  const hexOf = (kc: string) => {
+    kc = (kc || '').trim();
+    return kc.length === 8 ? '#' + kc.substr(6, 2) + kc.substr(4, 2) + kc.substr(2, 2) : null;
+  };
+  Array.from(doc.getElementsByTagName('Style')).forEach((s) => {
+    const pc = s.getElementsByTagName('PolyStyle')[0];
+    const lc = s.getElementsByTagName('LineStyle')[0];
+    const c = pc?.getElementsByTagName('color')[0] || lc?.getElementsByTagName('color')[0];
+    if (s.getAttribute('id') && c) styles['#' + s.getAttribute('id')] = hexOf(c.textContent || '');
+  });
+  Array.from(doc.getElementsByTagName('StyleMap')).forEach((sm) => {
+    for (const pair of Array.from(sm.getElementsByTagName('Pair'))) {
+      const key = pair.getElementsByTagName('key')[0];
+      const u = pair.getElementsByTagName('styleUrl')[0];
+      if (key && key.textContent?.trim() === 'normal' && u) {
+        styles['#' + sm.getAttribute('id')] = styles[u.textContent?.trim() || ''];
+      }
+    }
+  });
+  const coords = (el: Element | undefined) =>
+    (el?.textContent || '')
+      .trim()
+      .split(/\s+/)
+      .map((t) => {
+        const a = t.split(',');
+        return [parseFloat(a[0]), parseFloat(a[1])];
+      })
+      .filter((c) => !isNaN(c[0]) && !isNaN(c[1]));
+  const features: any[] = [];
+  const lines: number[][][] = [];
+  Array.from(doc.getElementsByTagName('Placemark')).forEach((pm) => {
+    const props: Record<string, string> = {};
+    const nm = pm.getElementsByTagName('name')[0];
+    const su = pm.getElementsByTagName('styleUrl')[0];
+    Array.from(pm.getElementsByTagName('Data')).forEach((d) => {
+      const v = d.getElementsByTagName('value')[0];
+      props[d.getAttribute('name') || ''] = v ? v.textContent || '' : '';
+    });
+    Array.from(pm.getElementsByTagName('SimpleData')).forEach((d) => {
+      props[d.getAttribute('name') || ''] = d.textContent || '';
+    });
+    if (!props.zone && nm) props.zone = (nm.textContent || '').trim();
+    const sk = su?.textContent?.trim() || '';
+    if (!props.couleur && styles[sk]) props.couleur = styles[sk] as string;
+    if (/p[ée]rim[eè]tre/i.test(props.zone || '')) props.zone = 'PERIMETRE';
+    Array.from(pm.getElementsByTagName('Polygon')).forEach((pg) => {
+      const ob = pg.getElementsByTagName('outerBoundaryIs')[0];
+      if (!ob) return;
+      const rings = [coords(ob.getElementsByTagName('coordinates')[0])];
+      Array.from(pg.getElementsByTagName('innerBoundaryIs')).forEach((ib) =>
+        rings.push(coords(ib.getElementsByTagName('coordinates')[0]))
+      );
+      features.push({ type: 'Feature', properties: props, geometry: { type: 'Polygon', coordinates: rings } });
+    });
+    Array.from(pm.getElementsByTagName('LineString')).forEach((ls) =>
+      lines.push(coords(ls.getElementsByTagName('coordinates')[0]))
+    );
+  });
+  return {
+    zones: { type: 'FeatureCollection', features },
+    lignes: { type: 'Feature', properties: {}, geometry: { type: 'MultiLineString', coordinates: lines } },
+  };
+}
+
+/**
+ * Lit un fichier importé et renvoie le GeoJSON de la couche demandée.
+ * Pour un KMZ / KML : polygones -> zones (ou textes), lignes -> voirie.
+ */
+export async function readPauLayerFile(file: File, part: PauLayerPart): Promise<any> {
+  const name = file.name.toLowerCase();
+  const fromKml = (t: string) => {
+    const g = kmlToGeoJSON(t);
+    return part === 'voirie' ? g.lignes : g.zones;
+  };
+  if (name.endsWith('.kmz')) return fromKml(await readZipKml(await file.arrayBuffer()));
+  if (name.endsWith('.kml')) return fromKml(await file.text());
+  const g = JSON.parse(await file.text());
+  if (!g || !g.type) throw new Error('GeoJSON invalide');
+  return g;
+}
+
+/** Nombre d'éléments d'une couche (affichage dans l'administration). */
+export function countPauFeatures(gj: any): number {
+  if (!gj) return 0;
+  if (gj.type === 'FeatureCollection') return (gj.features || []).length;
+  const g = gj.geometry;
+  if (g?.type?.startsWith('Multi')) return (g.coordinates || []).length;
+  return 1;
+}
