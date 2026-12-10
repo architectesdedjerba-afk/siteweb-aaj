@@ -122,7 +122,6 @@ import {
 // fallback={<TabLoader />}> au point d'utilisation.
 const CommissionCalendar = lazy(() => import('../components/CommissionCalendar'));
 import FilePreview, { type PreviewFile } from '../components/FilePreview';
-import { imagesToPdfBlob } from '../lib/imagesToPdf';
 import { NewsPostCard } from '../components/NewsPostCard';
 import { PasswordInput } from '../components/PasswordInput';
 import { NotificationSettingsPanel } from '../components/NotificationSettingsPanel';
@@ -1689,6 +1688,7 @@ export const MemberSpacePage = () => {
 
       if (allImages) {
         try {
+          const { imagesToPdfBlob } = await import('../lib/imagesToPdf');
           const blob = await imagesToPdfBlob(
             newPV.files.map((f) => ({ src: f.url, name: f.name, type: f.type }))
           );
