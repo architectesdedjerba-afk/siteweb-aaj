@@ -112,6 +112,13 @@ export const api = {
       body: JSON.stringify({ to }),
     }),
 
+  /** Relance manuelle de cotisation (e-mail + notification in-app). */
+  sendCotisationReminder: (uids: string[], year: number) =>
+    http<{ ok: true; sent: number; failed: number; skipped: number; year: number }>(
+      '/notifications/cotisation-reminder',
+      { method: 'POST', body: JSON.stringify({ uids, year }) }
+    ),
+
   // ---- collections ----
   list: (
     name: string,
