@@ -335,6 +335,8 @@ export interface ComiteMember {
   treasurer: boolean;
   /** Afficher le téléphone sur la page publique « À propos ». */
   phonePublic: boolean;
+  /** Adhérent du site dont la fiche a servi à remplir ce membre (facultatif). */
+  uid?: string;
 }
 
 export interface PageComiteContent {
@@ -383,6 +385,7 @@ export async function loadPageComite(): Promise<PageComiteContent> {
       phone: String(m?.phone ?? ''),
       treasurer: !!m?.treasurer,
       phonePublic: !!m?.phonePublic,
+      ...(m?.uid ? { uid: String(m.uid) } : {}),
     })),
   };
 }

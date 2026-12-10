@@ -705,7 +705,34 @@ const EMPTY_MEMBER: ComiteMember = {
   phonePublic: false,
 };
 
-export const ComiteEditor = () => {
+// Adhérent du site proposé dans la liste de sélection du comité.
+type ComiteCandidate = { uid: string; label: string; name: string; city: string; phone: string };
+
+const toCandidates = (members: any[]): ComiteCandidate[] =>
+  members
+    .filter(
+      (u) =>
+        u &&
+        u.status !== 'archived' &&
+        !['super-admin', 'agent-administration'].includes(u.role) &&
+        (u.displayName || u.firstName || u.lastName)
+    )
+    .map((u) => {
+      const name =
+        String(u.displayName || `${u.firstName ?? ''} ${u.lastName ?? ''}`).trim();
+      const ref = u.licenseNumber || u.email || '';
+      return {
+        uid: String(u.uid ?? u.id),
+        label: ref ? `${name} — ${ref}` : name,
+        name,
+        city: String(u.address ?? ''),
+        phone: String(u.mobile ?? ''),
+      };
+    })
+    .sort((a, b) => a.name.localeCompare(b.name, 'fr'));
+
+export const ComiteEditor = ({ members = [] }: { members?: any[] }) => {
+  const candidates = toCandidates(members);
   const [content, setContent] = useState<PageComiteContent | null>(null);
   const [saving, setSaving] = useState(false);
   const [banner, setBanner] = useState<Banner>(null);
@@ -802,6 +829,11 @@ export const ComiteEditor = () => {
               <Plus size={14} /> Ajouter un membre
             </button>
           </div>
+          <datalist id="comite-adherents">
+            {candidates.map((c) => (
+              <option key={c.uid} value={c.label} />
+            ))}
+          </datalist>
           <datalist id="comite-roles">
             {COMITE_ROLE_SUGGESTIONS.map((r) => (
               <option key={r} value={r} />
@@ -833,12 +865,41 @@ export const ComiteEditor = () => {
                   </button>
                 </div>
               </div>
+              {candidates.length > 0 && (
+                <div>
+                  <label className={labelCls}>Remplir depuis la liste des adhérents</label>
+                  <input
+                    list="comite-adherents"
+                    type="search"
+                    defaultValue=""
+                    placeholder="Tapez un nom, puis choisissez dans la liste…"
+                    className={inputCls}
+                    data-testid="comite-picker"
+                    onChange={(e) => {
+                      const c = candidates.find((x) => x.label === e.target.value);
+                      if (!c) return;
+                      setMember(i, {
+                        name: c.name,
+                        city: c.city || m.city,
+                        phone: c.phone || m.phone,
+                        uid: c.uid,
+                      });
+                      e.target.value = '';
+                    }}
+                  />
+                  {m.uid && (
+                    <p className="mt-1 text-[10px] font-bold uppercase tracking-widest text-aaj-gray">
+                      Rempli depuis la fiche adhérent — modifiable ci-dessous
+                    </p>
+                  )}
+                </div>
+              )}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                 <div>
                   <label className={labelCls}>Rôle</label>
                   <input list="comite-roles" type="text" value={m.role} onChange={(e) => setMember(i, { role: e.target.value })} className={inputCls} placeholder="Président(e)…" />
                 </div>
-                <Field label="Nom" value={m.name} onChange={(v) => setMember(i, { name: v })} />
+                <Field label="Nom" value={m.name} onChange={(v) => setMember(i, { name: v, uid: undefined })} />
                 <Field label="Ville" value={m.city} onChange={(v) => setMember(i, { city: v })} />
                 <Field label="Téléphone" value={m.phone} onChange={(v) => setMember(i, { phone: v })} />
               </div>
