@@ -11,6 +11,7 @@ import { useI18n } from "../lib/i18n";
 import { useAuth } from "../lib/AuthContext";
 import { LanguageSwitcher } from "./LanguageSwitcher";
 import { NotificationBell } from "./notifications/NotificationBell";
+import { isMobileApp } from "../lib/appMode";
 
 export const Navbar = () => {
   const [isOpen, setIsOpen] = useState(false);
@@ -38,6 +39,29 @@ export const Navbar = () => {
     { name: t("nav.partners"), path: "/partenaires" },
     { name: t("nav.jobs"), path: "/emplois" },
   ];
+
+  // Application mobile : barre réduite au logo (+ notifications), sans les
+  // liens du site public.
+  if (isMobileApp()) {
+    return (
+      <nav
+        className="fixed top-0 left-0 right-0 z-50 h-16 border-b border-aaj-border bg-white"
+        aria-label="Navigation principale"
+      >
+        <div className="h-full w-full px-4 flex justify-between items-center">
+          <Link to="/espace-adherents" className="flex items-center gap-2" aria-label="Espace adhérents">
+            <span className="font-display font-extrabold text-xl tracking-widest text-aaj-dark">
+              AA<span className="text-aaj-royal">J</span>
+            </span>
+            <span className="text-[11px] font-black uppercase tracking-[2px] text-aaj-gray">
+              Adhérents
+            </span>
+          </Link>
+          {isAuthed && <NotificationBell variant="mobile" />}
+        </div>
+      </nav>
+    );
+  }
 
   return (
     <nav

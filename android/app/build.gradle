@@ -1,0 +1,46 @@
+plugins {
+    id 'com.android.application'
+}
+
+// Numéro de version : fourni par la CI (numéro d'exécution GitHub),
+// 1 en local.
+def ciVersionCode = (System.getenv("APP_VERSION_CODE") ?: "1").toInteger()
+
+android {
+    namespace 'tn.architectesjerba.adherents'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'tn.architectesjerba.adherents'
+        minSdk 24
+        targetSdk 35
+        versionCode ciVersionCode
+        versionName "1.0.${ciVersionCode}"
+    }
+
+    signingConfigs {
+        release {
+            def ks = System.getenv("ANDROID_KEYSTORE_FILE")
+            if (ks) {
+                storeFile file(ks)
+                storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("ANDROID_KEY_ALIAS") ?: "aaj"
+                keyPassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            // Sans clé fournie (ex. build de vérification d'une PR), on signe
+            // avec la clé de debug pour que l'APK reste installable.
+            signingConfig System.getenv("ANDROID_KEYSTORE_FILE") ? signingConfigs.release : signingConfigs.debug
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
