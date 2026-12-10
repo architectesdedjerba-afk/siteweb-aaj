@@ -49,8 +49,6 @@ import {
   Eye,
   Archive,
   ArchiveRestore,
-  Bell,
-  SlidersHorizontal,
   Briefcase,
   GraduationCap,
   Clock,
@@ -160,16 +158,6 @@ const PartnersPageEditor = lazy(() =>
 );
 import { api as apiClient } from '../lib/api';
 import { useNotifications } from '../lib/NotificationContext';
-const NotificationsList = lazy(() =>
-  import('../components/notifications/NotificationsList').then((m) => ({
-    default: m.NotificationsList,
-  }))
-);
-const NotificationPreferences = lazy(() =>
-  import('../components/notifications/NotificationPreferences').then((m) => ({
-    default: m.NotificationPreferences,
-  }))
-);
 
 /**
  * Petit fallback affiché pendant le chargement async d'un onglet/composant
@@ -246,7 +234,7 @@ export const MemberSpacePage = () => {
   const [userRole, setUserRole] = useState<Role | null>(null);
   const [activeTab, setActiveTab] = useState('dashboard');
   const [searchParams, setSearchParams] = useSearchParams();
-  const { unreadCount: notifUnreadCount } = useNotifications();
+  const { openPanel: openNotifPanel } = useNotifications();
   const [isSaving, setIsSaving] = useState(false);
   const [annuaireViewMode, setAnnuaireViewMode] = useState<'grid' | 'list'>('grid');
   const [editingMember, setEditingMember] = useState<any>(null);
@@ -501,6 +489,15 @@ export const MemberSpacePage = () => {
     // Backward compat: l'ancien onglet "Instruction UNESCO" a fusionné
     // dans "Demandes UNESCO". Redirige les liens / bookmarks éventuels.
     if (tab === 'admin-unesco-permits') tab = 'admin-unesco-requests';
+    // Les notifications ne sont plus un onglet : elles vivent dans le
+    // panneau de la cloche (navbar). Les anciens liens l'ouvrent.
+    if (tab === 'notifications' || tab === 'notifications-prefs') {
+      openNotifPanel(tab === 'notifications-prefs' ? 'preferences' : 'list');
+      const next = new URLSearchParams(searchParams);
+      next.delete('tab');
+      setSearchParams(next, { replace: true });
+      return;
+    }
     if (tab && tab !== activeTab) setActiveTab(tab);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [searchParams]);
@@ -518,8 +515,6 @@ export const MemberSpacePage = () => {
       annuaire: 'annuaire_view',
       jobs: 'jobs_view',
       unesco: 'unesco_view',
-      notifications: null,
-      'notifications-prefs': null,
       settings: null,
     };
     const currentPerm = tabPerm[activeTab];
@@ -534,7 +529,6 @@ export const MemberSpacePage = () => {
       'jobs',
       'unesco',
       'documents',
-      'notifications',
       'settings',
     ];
     const next = fallbackOrder.find((id) => {
@@ -2926,8 +2920,6 @@ export const MemberSpacePage = () => {
             { id: 'annuaire', icon: <Users size={18} />, label: 'Annuaire des Membres', badge: 0, perm: 'annuaire_view' },
             { id: 'jobs', icon: <Briefcase size={18} />, label: 'Emplois & Stages', badge: 0, perm: 'jobs_view' },
             { id: 'unesco', icon: <Landmark size={18} />, label: 'Djerba UNESCO', badge: 0, perm: 'unesco_view' },
-            { id: 'notifications', icon: <Bell size={18} />, label: 'Notifications', badge: notifUnreadCount, perm: null },
-            { id: 'notifications-prefs', icon: <SlidersHorizontal size={18} />, label: 'Préférences notifs', badge: 0, perm: null },
             { id: 'settings', icon: <Settings size={18} />, label: 'Mon Profil', badge: 0, perm: null },
           ].filter((item) => item.perm === null || can(item.perm)).map((item) => (
             <button
@@ -4784,52 +4776,6 @@ export const MemberSpacePage = () => {
                         )}
                       </div>
                     </div>
-                  </motion.div>
-                )}
-
-                {activeTab === 'notifications' && (
-                  <motion.div
-                    key="notifications"
-                    initial={{ opacity: 0, x: 10 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    exit={{ opacity: 0, x: -10 }}
-                    className="space-y-6"
-                  >
-                    <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 border-b border-aaj-border pb-6">
-                      <div>
-                        <h2 className="text-2xl font-black uppercase tracking-tighter">Notifications</h2>
-                        <p className="text-sm text-slate-600 mt-1">
-                          Consultez et gérez l’ensemble de vos notifications.
-                        </p>
-                      </div>
-                    </div>
-                    <div className="rounded-lg border border-aaj-border bg-white overflow-hidden">
-                      <Suspense fallback={<TabLoader />}>
-                        <NotificationsList maxHeight="70vh" />
-                      </Suspense>
-                    </div>
-                  </motion.div>
-                )}
-
-                {activeTab === 'notifications-prefs' && (
-                  <motion.div
-                    key="notifications-prefs"
-                    initial={{ opacity: 0, x: 10 }}
-                    animate={{ opacity: 1, x: 0 }}
-                    exit={{ opacity: 0, x: -10 }}
-                    className="space-y-6"
-                  >
-                    <div className="border-b border-aaj-border pb-6">
-                      <h2 className="text-2xl font-black uppercase tracking-tighter">
-                        Préférences de notification
-                      </h2>
-                      <p className="text-sm text-slate-600 mt-1">
-                        Adaptez la fréquence et les canaux pour ne recevoir que ce qui compte.
-                      </p>
-                    </div>
-                    <Suspense fallback={<TabLoader />}>
-                      <NotificationPreferences />
-                    </Suspense>
                   </motion.div>
                 )}
 

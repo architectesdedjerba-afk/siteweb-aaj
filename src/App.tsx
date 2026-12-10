@@ -12,6 +12,7 @@ import { ScrollToTop } from "./components/ScrollToTop";
 import { CookieBanner } from "./components/CookieBanner";
 import { AuthProvider, useAuth } from "./lib/AuthContext";
 import { NotificationProvider } from "./lib/NotificationContext";
+import { NotificationPanel } from "./components/notifications/NotificationBell";
 import { ToastProvider } from "./lib/toast";
 import { I18nProvider } from "./lib/i18n";
 import { pageTransition } from "./lib/motion";
@@ -169,6 +170,7 @@ export default function App() {
                   </a>
                   <div className="flex flex-col min-h-screen selection:bg-aaj-royal selection:text-white bg-white">
                     <Navbar />
+                    <NotificationPanel />
                     <main id="main-content" className="grow" tabIndex={-1}>
                       <AnimatedRoutes />
                     </main>

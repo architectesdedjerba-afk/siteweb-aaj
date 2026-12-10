@@ -14,7 +14,7 @@
  *   - S\u00e9lection multiple : checkbox + actions de masse
  */
 
-import { useMemo, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import {
   Bell,
   CheckCheck,
@@ -100,6 +100,21 @@ function formatRelative(iso: string | null): string {
   return date.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
+function dateGroupLabel(iso: string | null): string {
+  if (!iso) return 'Plus ancien';
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return 'Plus ancien';
+  const startOfToday = new Date();
+  startOfToday.setHours(0, 0, 0, 0);
+  const t = d.getTime();
+  const day = 86_400_000;
+  if (t >= startOfToday.getTime()) return 'Aujourd\u2019hui';
+  if (t >= startOfToday.getTime() - day) return 'Hier';
+  if (t >= startOfToday.getTime() - 6 * day) return 'Cette semaine';
+  if (t >= startOfToday.getTime() - 29 * day) return 'Ce mois-ci';
+  return 'Plus ancien';
+}
+
 export const NotificationsList = ({
   compact = false,
   onItemNavigate,
@@ -134,6 +149,19 @@ export const NotificationsList = ({
     const set = new Set<string>();
     notifications.forEach((n) => set.add(n.type));
     return Array.from(set).sort();
+  }, [notifications]);
+
+  const statusCounts = useMemo(() => {
+    const c = { all: 0, unread: 0, read: 0, archived: 0 };
+    for (const n of notifications) {
+      if (n.archivedAt) c.archived += 1;
+      else {
+        c.all += 1;
+        if (n.readAt) c.read += 1;
+        else c.unread += 1;
+      }
+    }
+    return c;
   }, [notifications]);
 
   const filtered = useMemo(() => {
@@ -228,7 +256,11 @@ export const NotificationsList = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-md border border-slate-200 overflow-hidden text-xs">
+          <div
+            className={`${
+              compact ? 'grid grid-cols-4 w-full' : 'inline-flex'
+            } rounded-md border border-slate-200 overflow-hidden text-xs`}
+          >
             {(
               [
                 ['all', 'Toutes'],
@@ -241,7 +273,7 @@ export const NotificationsList = ({
                 key={key}
                 type="button"
                 onClick={() => setStatusFilter(key)}
-                className={`px-3 py-1.5 font-semibold transition-colors ${
+                className={`px-2.5 py-1.5 font-semibold transition-colors inline-flex items-center justify-center gap-1.5 ${
                   statusFilter === key
                     ? 'bg-aaj-royal text-white'
                     : 'bg-white text-slate-600 hover:bg-slate-50'
@@ -249,6 +281,19 @@ export const NotificationsList = ({
                 aria-pressed={statusFilter === key}
               >
                 {label}
+                {statusCounts[key] > 0 && (
+                  <span
+                    className={`min-w-[16px] h-4 px-1 rounded-full text-[10px] leading-4 ${
+                      statusFilter === key
+                        ? 'bg-white/25 text-white'
+                        : key === 'unread'
+                          ? 'bg-red-500 text-white'
+                          : 'bg-slate-100 text-slate-500'
+                    }`}
+                  >
+                    {statusCounts[key]}
+                  </span>
+                )}
               </button>
             ))}
           </div>
@@ -288,15 +333,17 @@ export const NotificationsList = ({
             </select>
           </label>
 
-          <button
-            type="button"
-            onClick={refresh}
-            disabled={refreshing}
-            className="ml-auto text-xs text-slate-500 hover:text-aaj-royal disabled:opacity-50"
-            aria-label="Rafraîchir"
-          >
-            {refreshing ? 'Actualisation…' : 'Actualiser'}
-          </button>
+          {!compact && (
+            <button
+              type="button"
+              onClick={refresh}
+              disabled={refreshing}
+              className="ml-auto text-xs text-slate-500 hover:text-aaj-royal disabled:opacity-50"
+              aria-label="Rafraîchir"
+            >
+              {refreshing ? 'Actualisation…' : 'Actualiser'}
+            </button>
+          )}
         </div>
 
         {/* Actions globales / actions de s\u00e9lection */}
@@ -360,14 +407,16 @@ export const NotificationsList = ({
             <button
               type="button"
               onClick={markAllRead}
-              className="inline-flex items-center gap-1 hover:text-aaj-royal"
+              disabled={statusCounts.unread === 0}
+              className="inline-flex items-center gap-1 hover:text-aaj-royal disabled:opacity-40 disabled:pointer-events-none"
             >
               <CheckCheck size={12} aria-hidden="true" /> Tout marquer lu
             </button>
             <button
               type="button"
               onClick={archiveAllRead}
-              className="inline-flex items-center gap-1 hover:text-aaj-royal"
+              disabled={statusCounts.read === 0}
+              className="inline-flex items-center gap-1 hover:text-aaj-royal disabled:opacity-40 disabled:pointer-events-none"
             >
               <Archive size={12} aria-hidden="true" /> Archiver les lues
             </button>
@@ -411,9 +460,21 @@ export const NotificationsList = ({
               <span>{filtered.length} résultat(s)</span>
             </label>
             <ul className="divide-y divide-slate-100">
-              {filtered.map((n) => (
+              {filtered.map((n, idx) => {
+                const group = sortBy === 'priority' ? null : dateGroupLabel(n.createdAt);
+                const prevGroup =
+                  idx > 0 && sortBy !== 'priority' ? dateGroupLabel(filtered[idx - 1].createdAt) : null;
+                return (
+                <Fragment key={n.id}>
+                {group && group !== prevGroup && (
+                  <li
+                    className="px-4 py-1.5 bg-slate-50 text-[10px] font-bold uppercase tracking-widest text-slate-500"
+                    role="presentation"
+                  >
+                    {group}
+                  </li>
+                )}
                 <li
-                  key={n.id}
                   className={`group flex items-start gap-3 px-4 py-3 transition-colors ${
                     n.readAt ? 'bg-white' : 'bg-aaj-soft/30'
                   } hover:bg-slate-50`}
@@ -524,7 +585,9 @@ export const NotificationsList = ({
                     </button>
                   </div>
                 </li>
-              ))}
+                </Fragment>
+                );
+              })}
             </ul>
           </>
         )}

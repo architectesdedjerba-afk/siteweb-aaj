@@ -133,7 +133,7 @@ export const Navbar = () => {
               </div>
               {isAuthed && (
                 <div className="pt-2 border-t border-slate-100">
-                  <NotificationBell variant="mobile" />
+                  <NotificationBell variant="mobile" onOpen={() => setIsOpen(false)} />
                 </div>
               )}
               {showMemberButton && (
