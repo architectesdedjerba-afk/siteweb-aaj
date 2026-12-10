@@ -54,11 +54,51 @@ function current_user(): ?array
         $cache = false;
         return null;
     }
+    // Cotisation de l'année non réglée (hors délai de grâce) : même traitement
+    // que l'essai expiré — seules les routes de l'écran « Cotisation requise »
+    // restent accessibles ; partout ailleurs le compte est vu comme anonyme.
+    if (cotisation_required($user) && !trial_route_allowed((string)$user['uid'])) {
+        $cache = false;
+        return null;
+    }
     $cache = $user;
     return $user;
 }
 
 const TRIAL_DURATION_SECONDS = 86400;
+
+/** Rôles qui ne paient pas de cotisation (et ne sont jamais bloqués). */
+const COTISATION_EXEMPT_ROLES = ['admin', 'super-admin', 'representative', 'agent-administration', 'partner'];
+
+/** Dernier mois (1 = janvier) du délai de grâce — miroir de src/lib/cotisation.ts. */
+const COTISATION_GRACE_LAST_MONTH = 3;
+
+/**
+ * Le compte doit-il être bloqué faute de cotisation ? Vrai pour un simple
+ * membre actif dont la cotisation de l'année en cours n'est pas payée, sauf
+ * pendant le délai de grâce (1er janvier → 31 mars) si l'année précédente
+ * l'est. Les comptes en essai 24h sont gérés par trial_applies/trial_expired.
+ */
+function cotisation_required(array $user, ?DateTimeImmutable $now = null): bool
+{
+    if (($user['status'] ?? '') !== 'active') return false;
+    if (in_array((string)($user['role'] ?? 'member'), COTISATION_EXEMPT_ROLES, true)) return false;
+    if (function_exists('load_role_for_user')) {
+        $role = load_role_for_user($user);
+        if ($role && !empty($role['isAllAccess'])) return false;
+    }
+    if (trial_applies($user)) return false;
+
+    $now = $now ?? new DateTimeImmutable('now', new DateTimeZone('Africa/Tunis'));
+    $year = (int)$now->format('Y');
+    $cot = !empty($user['cotisations']) ? json_decode((string)$user['cotisations'], true) : null;
+    if (!is_array($cot)) $cot = [];
+    if (!empty($cot[(string)$year]['paid'])) return false;
+    if ((int)$now->format('n') <= COTISATION_GRACE_LAST_MONTH && !empty($cot[(string)($year - 1)]['paid'])) {
+        return false;
+    }
+    return true;
+}
 
 /** L'essai 24h concerne-t-il ce compte (essai accordé, aucune cotisation payée, simple membre) ? */
 function trial_applies(array $user): bool
