@@ -1,0 +1,643 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * Administration des cartes PAU interactives (onglet « Gérer Bibliothèque »).
+ * Pour chaque carte : couches (KMZ / KML / GeoJSON), règlement résumé par
+ * zone (import / export JSON compatible avec la plateforme Cortoba),
+ * documents de la Bibliothèque associés et calage.
+ */
+
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Download, Loader2, Map as MapIcon, Pencil, PlusCircle, Save, Trash2, Upload, X } from 'lucide-react';
+import { useToast } from '../../../lib/toast';
+import {
+  PAU_PART_LABELS,
+  PAU_REG_CHAMPS,
+  countPauFeatures,
+  pauApi,
+  readPauLayerFile,
+  type PauCalage,
+  type PauCarte,
+  type PauLayerPart,
+  type PauReglement,
+  type PauZoneRule,
+} from '../../../lib/pau';
+
+const PARTS: PauLayerPart[] = ['zones', 'voirie', 'textes'];
+
+const PART_HELP: Record<PauLayerPart, string> = {
+  zones:
+    'Polygones portant le code de zone (propriété « zone » ou nom du repère KML) et sa couleur. Un polygone nommé « PERIMETRE » définit le périmètre.',
+  voirie: 'Lignes de la voirie projetée.',
+  textes: 'Textes du plan vectorisés (affichés à partir du zoom 15).',
+};
+
+const inputCls =
+  'w-full bg-white border border-aaj-border rounded px-3 py-2 text-xs font-bold focus:ring-1 focus:ring-aaj-royal focus:border-aaj-royal outline-none';
+const labelCls = 'text-[10px] uppercase font-black tracking-widest text-aaj-gray';
+
+function fmtSize(n: number): string {
+  if (n > 1024 * 1024) return `${(n / 1024 / 1024).toFixed(1)} Mo`;
+  return `${Math.max(1, Math.round(n / 1024))} Ko`;
+}
+
+export const PauAdmin = ({ docs }: { docs: any[] }) => {
+  const toast = useToast();
+  const [cartes, setCartes] = useState<PauCarte[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [editing, setEditing] = useState<PauCarte | null>(null);
+  const [newName, setNewName] = useState('');
+  const [creating, setCreating] = useState(false);
+
+  const reload = () =>
+    pauApi
+      .list()
+      .then((r) => setCartes(r.items))
+      .catch((e) => toast.error(e?.message || 'Chargement des cartes PAU impossible'))
+      .finally(() => setLoading(false));
+
+  useEffect(() => {
+    reload();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const replace = (c: PauCarte) => setCartes((l) => l.map((x) => (x.id === c.id ? c : x)));
+
+  const create = async () => {
+    const nom = newName.trim();
+    if (!nom) return;
+    setCreating(true);
+    try {
+      const { item } = await pauApi.create({ nom, actif: true, ordre: cartes.length });
+      setCartes((l) => [...l, item]);
+      setNewName('');
+      setEditing(item);
+    } catch (e: any) {
+      toast.error(e?.message || 'Création impossible');
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const remove = async (c: PauCarte) => {
+    if (!window.confirm(`Supprimer la carte « ${c.nom} » et toutes ses couches ?`)) return;
+    try {
+      await pauApi.remove(c.id);
+      setCartes((l) => l.filter((x) => x.id !== c.id));
+      toast.success('Carte supprimée');
+    } catch (e: any) {
+      toast.error(e?.message || 'Suppression impossible');
+    }
+  };
+
+  return (
+    <section className="mb-12">
+      <h3 className="text-xl font-black uppercase tracking-tighter mb-2 flex items-center gap-2">
+        <MapIcon size={20} className="text-aaj-royal" /> Cartes PAU interactives
+      </h3>
+      <p className="text-[11px] text-aaj-gray max-w-3xl mb-6 leading-relaxed">
+        Plans d&apos;aménagement affichés sur la carte de la Bibliothèque. Importez les couches en
+        KMZ, KML ou GeoJSON (par exemple avec « Exporter en KMZ » de la plateforme Cortoba, qui
+        applique déjà le calage), le règlement en JSON (« Exporter JSON »), puis liez les documents
+        PDF correspondants.
+      </p>
+
+      <div className="border border-aaj-border rounded overflow-x-auto mb-4">
+        <table className="w-full text-[11px]">
+          <thead className="bg-slate-50 text-[9px] uppercase tracking-widest text-aaj-gray">
+            <tr>
+              <th className="text-left px-4 py-3">Carte</th>
+              <th className="text-left px-4 py-3">État</th>
+              <th className="text-left px-4 py-3">Couches</th>
+              <th className="text-left px-4 py-3">Règlement</th>
+              <th className="text-left px-4 py-3">Documents</th>
+              <th className="px-4 py-3" />
+            </tr>
+          </thead>
+          <tbody>
+            {loading && (
+              <tr>
+                <td colSpan={6} className="px-4 py-6 text-center text-aaj-gray">
+                  Chargement…
+                </td>
+              </tr>
+            )}
+            {!loading && cartes.length === 0 && (
+              <tr>
+                <td colSpan={6} className="px-4 py-6 text-center text-aaj-gray">
+                  Aucune carte.
+                </td>
+              </tr>
+            )}
+            {cartes.map((c) => {
+              const nz = Object.keys(c.reglement?.zones || {}).length;
+              return (
+                <tr key={c.id} className="border-t border-aaj-border">
+                  <td className="px-4 py-3">
+                    <div className="font-black uppercase tracking-wider">{c.nom}</div>
+                    <div className="text-aaj-gray-light font-mono">{c.id}</div>
+                  </td>
+                  <td className="px-4 py-3">
+                    <span className={c.actif ? 'text-green-700 font-bold' : 'text-aaj-gray'}>
+                      ● {c.actif ? 'Active' : 'Masquée'}
+                    </span>
+                  </td>
+                  <td className="px-4 py-3">
+                    <div className="flex flex-wrap gap-1">
+                      {PARTS.map((p) => (
+                        <span
+                          key={p}
+                          className={`px-2 py-0.5 rounded border text-[10px] ${
+                            c.layers[p] ? 'border-aaj-royal text-aaj-royal' : 'border-aaj-border text-aaj-gray-light'
+                          }`}
+                        >
+                          {PAU_PART_LABELS[p]}
+                        </span>
+                      ))}
+                    </div>
+                  </td>
+                  <td className="px-4 py-3">{nz ? `${nz} zones` : 'Aucun'}</td>
+                  <td className="px-4 py-3">{c.docIds.length || '—'}</td>
+                  <td className="px-4 py-3 whitespace-nowrap text-right">
+                    <button
+                      type="button"
+                      onClick={() => setEditing(c)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-aaj-border rounded text-[10px] font-black uppercase tracking-widest hover:border-aaj-royal hover:text-aaj-royal mr-2"
+                    >
+                      <Pencil size={12} /> Modifier
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => remove(c)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-red-200 text-red-600 rounded text-[10px] font-black uppercase tracking-widest hover:bg-red-50"
+                    >
+                      <Trash2 size={12} /> Supprimer
+                    </button>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+
+      <div className="flex gap-2 max-w-xl">
+        <input
+          value={newName}
+          onChange={(e) => setNewName(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && create()}
+          placeholder="Nom de la nouvelle carte (ex. PAU Djerba Ajim)"
+          className={inputCls}
+        />
+        <button
+          type="button"
+          onClick={create}
+          disabled={creating || !newName.trim()}
+          className="shrink-0 inline-flex items-center gap-2 bg-aaj-dark text-white px-4 rounded text-[10px] font-black uppercase tracking-widest hover:bg-aaj-royal disabled:bg-aaj-gray"
+        >
+          {creating ? <Loader2 size={14} className="animate-spin" /> : <PlusCircle size={14} />}
+          Ajouter une carte
+        </button>
+      </div>
+
+      {editing &&
+        createPortal(
+          <PauEditModal
+            carte={editing}
+            docs={docs}
+            onClose={() => setEditing(null)}
+            onSaved={(c) => {
+              replace(c);
+              setEditing(c);
+            }}
+          />,
+          document.body
+        )}
+    </section>
+  );
+};
+
+const PauEditModal = ({
+  carte,
+  docs,
+  onClose,
+  onSaved,
+}: {
+  carte: PauCarte;
+  docs: any[];
+  onClose: () => void;
+  onSaved: (c: PauCarte) => void;
+}) => {
+  const toast = useToast();
+  const [nom, setNom] = useState(carte.nom);
+  const [commune, setCommune] = useState(carte.commune);
+  const [ordre, setOrdre] = useState(carte.ordre);
+  const [actif, setActif] = useState(carte.actif);
+  const [docIds, setDocIds] = useState<string[]>(carte.docIds);
+  const [calage, setCalage] = useState<PauCalage>(carte.calage);
+  const [reglement, setReglement] = useState<PauReglement | null>(carte.reglement);
+  const [newZone, setNewZone] = useState('');
+  const [openZone, setOpenZone] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [busyPart, setBusyPart] = useState<PauLayerPart | null>(null);
+  const regInput = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    document.addEventListener('keydown', k);
+    return () => document.removeEventListener('keydown', k);
+  }, [onClose]);
+
+  const planDocs = docs.filter((d) => d.category === "Plan d'Aménagement");
+
+  const uploadLayer = async (part: PauLayerPart, file: File) => {
+    setBusyPart(part);
+    try {
+      const gj = await readPauLayerFile(file, part);
+      const n = countPauFeatures(gj);
+      if (!n) throw new Error('Aucun élément trouvé dans ce fichier pour cette couche');
+      const { item } = await pauApi.putLayer(carte.id, part, gj);
+      onSaved(item);
+      toast.success(`${PAU_PART_LABELS[part]} : ${n} élément${n > 1 ? 's' : ''} importé${n > 1 ? 's' : ''}`);
+    } catch (e: any) {
+      toast.error(e?.message || 'Import impossible');
+    } finally {
+      setBusyPart(null);
+    }
+  };
+
+  const deleteLayer = async (part: PauLayerPart) => {
+    if (!window.confirm(`Retirer la couche « ${PAU_PART_LABELS[part]} » ?`)) return;
+    setBusyPart(part);
+    try {
+      const { item } = await pauApi.deleteLayer(carte.id, part);
+      onSaved(item);
+    } catch (e: any) {
+      toast.error(e?.message || 'Suppression impossible');
+    } finally {
+      setBusyPart(null);
+    }
+  };
+
+  const importReglement = async (file: File) => {
+    try {
+      const r = JSON.parse(await file.text());
+      if (!r || typeof r !== 'object' || (r.zones && typeof r.zones !== 'object')) {
+        throw new Error('Fichier de règlement invalide');
+      }
+      setReglement(r);
+      toast.success(`Règlement importé (${Object.keys(r.zones || {}).length} zones) — pensez à enregistrer`);
+    } catch (e: any) {
+      toast.error(e?.message || 'JSON invalide');
+    }
+  };
+
+  const exportReglement = () => {
+    const blob = new Blob([JSON.stringify(reglement || {}, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `reglement-${carte.id}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+
+  const setRegField = (k: keyof PauReglement, v: string) =>
+    setReglement((r) => ({ ...(r || {}), [k]: v }));
+  const setZoneField = (zone: string, k: keyof PauZoneRule, v: string) =>
+    setReglement((r) => {
+      const zones = { ...(r?.zones || {}) };
+      zones[zone] = { ...(zones[zone] || {}), [k]: v };
+      return { ...(r || {}), zones };
+    });
+  const addZone = () => {
+    const z = newZone.trim();
+    if (!z) return;
+    setReglement((r) => ({ ...(r || {}), zones: { ...(r?.zones || {}), [z]: r?.zones?.[z] || {} } }));
+    setOpenZone(z);
+    setNewZone('');
+  };
+  const removeZone = (z: string) => {
+    if (!window.confirm(`Retirer les règles de la zone ${z} ?`)) return;
+    setReglement((r) => {
+      const zones = { ...(r?.zones || {}) };
+      delete zones[z];
+      return { ...(r || {}), zones };
+    });
+  };
+
+  const save = async () => {
+    if (!nom.trim()) return toast.error('Nom de la carte manquant');
+    setSaving(true);
+    try {
+      const { item } = await pauApi.update(carte.id, {
+        nom,
+        commune,
+        ordre,
+        actif,
+        docIds,
+        calage,
+        reglement,
+      });
+      onSaved(item);
+      toast.success('Carte enregistrée');
+      onClose();
+    } catch (e: any) {
+      toast.error(e?.message || 'Enregistrement impossible');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const zoneCodes = Object.keys(reglement?.zones || {}).sort((a, b) =>
+    a.localeCompare(b, 'fr', { numeric: true })
+  );
+
+  return (
+    <div
+      className="fixed inset-0 z-[150] bg-aaj-dark/60 flex items-start justify-center p-4 md:p-8 overflow-auto"
+      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
+    >
+      <div className="bg-white rounded shadow-2xl w-full max-w-4xl">
+        <div className="flex items-center justify-between px-6 py-4 border-b border-aaj-border">
+          <h3 className="text-lg font-black uppercase tracking-tight">{carte.nom}</h3>
+          <button type="button" onClick={onClose} aria-label="Fermer" className="text-aaj-gray hover:text-aaj-dark">
+            <X size={20} />
+          </button>
+        </div>
+
+        <div className="p-6 space-y-8">
+          {/* Identité */}
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+            <label className="md:col-span-2 space-y-1.5">
+              <span className={labelCls}>Nom de la carte</span>
+              <input value={nom} onChange={(e) => setNom(e.target.value)} className={inputCls} />
+            </label>
+            <label className="space-y-1.5">
+              <span className={labelCls}>Commune</span>
+              <input value={commune} onChange={(e) => setCommune(e.target.value)} className={inputCls} />
+            </label>
+            <label className="space-y-1.5">
+              <span className={labelCls}>Ordre</span>
+              <input
+                type="number"
+                value={ordre}
+                onChange={(e) => setOrdre(parseInt(e.target.value, 10) || 0)}
+                className={inputCls}
+              />
+            </label>
+            <label className="flex items-center gap-2 text-xs font-bold md:col-span-4">
+              <input type="checkbox" checked={actif} onChange={(e) => setActif(e.target.checked)} />
+              Visible sur la carte de la Bibliothèque
+            </label>
+          </div>
+
+          {/* Couches */}
+          <div>
+            <div className={`${labelCls} mb-2`}>Couches</div>
+            <div className="border border-aaj-border rounded divide-y divide-aaj-border">
+              {PARTS.map((part) => {
+                const meta = carte.layers[part];
+                return (
+                  <div key={part} className="flex flex-wrap items-center gap-3 px-4 py-3">
+                    <div className="flex-1 min-w-[220px]">
+                      <div className="text-xs font-black">{PAU_PART_LABELS[part]}</div>
+                      <div className="text-[10px] text-aaj-gray">
+                        {meta ? `Importée · ${fmtSize(meta.size)}` : 'Absente'} — {PART_HELP[part]}
+                      </div>
+                    </div>
+                    <label className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-aaj-border rounded text-[10px] font-black uppercase tracking-widest cursor-pointer hover:border-aaj-royal hover:text-aaj-royal">
+                      {busyPart === part ? <Loader2 size={12} className="animate-spin" /> : <Upload size={12} />}
+                      {meta ? 'Remplacer' : 'Importer'}
+                      <input
+                        type="file"
+                        accept=".kmz,.kml,.geojson,.json"
+                        className="hidden"
+                        disabled={busyPart !== null}
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          e.target.value = '';
+                          if (f) uploadLayer(part, f);
+                        }}
+                      />
+                    </label>
+                    {meta && (
+                      <button
+                        type="button"
+                        disabled={busyPart !== null}
+                        onClick={() => deleteLayer(part)}
+                        className="p-1.5 border border-red-200 text-red-600 rounded hover:bg-red-50"
+                        title="Retirer la couche"
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Documents liés */}
+          <div>
+            <div className={`${labelCls} mb-2`}>Documents de la Bibliothèque liés à cette carte</div>
+            {planDocs.length === 0 ? (
+              <p className="text-[11px] text-aaj-gray">Aucun document « Plan d&apos;Aménagement ».</p>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-1.5 max-h-56 overflow-auto border border-aaj-border rounded p-3">
+                {planDocs.map((d) => (
+                  <label key={d.id} className="flex items-center gap-2 text-[11px] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={docIds.includes(d.id)}
+                      onChange={(e) =>
+                        setDocIds((l) => (e.target.checked ? [...l, d.id] : l.filter((x) => x !== d.id)))
+                      }
+                    />
+                    <span className={`truncate ${d.archived ? 'text-aaj-gray-light line-through' : ''}`}>{d.name}</span>
+                  </label>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Règlement */}
+          <div>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+              <div className={labelCls}>Règlement d&apos;urbanisme (résumé par zone)</div>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => regInput.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-aaj-border rounded text-[10px] font-black uppercase tracking-widest hover:border-aaj-royal hover:text-aaj-royal"
+                >
+                  <Upload size={12} /> Importer JSON
+                </button>
+                <button
+                  type="button"
+                  onClick={exportReglement}
+                  disabled={!reglement}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-aaj-border rounded text-[10px] font-black uppercase tracking-widest hover:border-aaj-royal hover:text-aaj-royal disabled:opacity-40"
+                >
+                  <Download size={12} /> Exporter JSON
+                </button>
+                <input
+                  ref={regInput}
+                  type="file"
+                  accept=".json"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    e.target.value = '';
+                    if (f) importReglement(f);
+                  }}
+                />
+              </div>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mb-3">
+              <input
+                value={reglement?.titre || ''}
+                onChange={(e) => setRegField('titre', e.target.value)}
+                placeholder="Titre (ex. Règlement d'urbanisme du PAU de Midoun)"
+                className={inputCls}
+              />
+              <input
+                value={reglement?.date || ''}
+                onChange={(e) => setRegField('date', e.target.value)}
+                placeholder="Date d'approbation"
+                className={inputCls}
+              />
+              <input
+                value={reglement?.avertissement || ''}
+                onChange={(e) => setRegField('avertissement', e.target.value)}
+                placeholder="Résumé indicatif extrait du règlement. Seul le texte officiel fait foi."
+                className={`${inputCls} md:col-span-2`}
+              />
+            </div>
+            <div className="border border-aaj-border rounded divide-y divide-aaj-border">
+              {zoneCodes.length === 0 && (
+                <p className="px-4 py-3 text-[11px] text-aaj-gray">Aucune zone. Importez un JSON ou ajoutez un code.</p>
+              )}
+              {zoneCodes.map((z) => {
+                const rule = reglement?.zones?.[z] || {};
+                const open = openZone === z;
+                return (
+                  <div key={z}>
+                    <div className="flex items-center gap-3 px-4 py-2">
+                      <button
+                        type="button"
+                        onClick={() => setOpenZone(open ? null : z)}
+                        className="flex-1 text-left text-[11px]"
+                      >
+                        <b className="mr-2">{z}</b>
+                        <span className="text-aaj-gray">{rule.nom || ''}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => removeZone(z)}
+                        className="text-red-500 hover:text-red-700"
+                        title="Retirer la zone"
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    </div>
+                    {open && (
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 px-4 pb-4">
+                        <label className="space-y-1 md:col-span-2">
+                          <span className={labelCls}>Intitulé</span>
+                          <input
+                            value={String(rule.nom || '')}
+                            onChange={(e) => setZoneField(z, 'nom', e.target.value)}
+                            className={inputCls}
+                          />
+                        </label>
+                        {PAU_REG_CHAMPS.map(([k, label]) => (
+                          <label key={k as string} className="space-y-1">
+                            <span className={labelCls}>{label}</span>
+                            <textarea
+                              rows={2}
+                              value={String(rule[k] || '')}
+                              onChange={(e) => setZoneField(z, k, e.target.value)}
+                              className={`${inputCls} font-medium`}
+                            />
+                          </label>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+              <div className="flex gap-2 px-4 py-2">
+                <input
+                  value={newZone}
+                  onChange={(e) => setNewZone(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && addZone()}
+                  placeholder="Code (ex. UAa1)"
+                  className={`${inputCls} max-w-[200px]`}
+                />
+                <button
+                  type="button"
+                  onClick={addZone}
+                  className="px-3 border border-aaj-border rounded text-[10px] font-black uppercase tracking-widest hover:border-aaj-royal hover:text-aaj-royal"
+                >
+                  + Zone
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Calage */}
+          <div>
+            <div className={`${labelCls} mb-1`}>Calage</div>
+            <p className="text-[10px] text-aaj-gray mb-2">
+              Laisser à 0 si les couches sont déjà calées (export KMZ Cortoba). Mêmes valeurs que le
+              calage de la plateforme Cortoba : décalage en mètres (Est / Nord), rotation en degrés,
+              échelle autour du centre du plan.
+            </p>
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+              {(
+                [
+                  ['dx', 'Décalage Est (m)', 0.5],
+                  ['dy', 'Décalage Nord (m)', 0.5],
+                  ['rot', 'Rotation (°)', 0.05],
+                  ['sc', 'Échelle', 0.0005],
+                ] as [keyof PauCalage, string, number][]
+              ).map(([k, label, step]) => (
+                <label key={k} className="space-y-1">
+                  <span className={labelCls}>{label}</span>
+                  <input
+                    type="number"
+                    step={step}
+                    value={calage[k]}
+                    onChange={(e) => setCalage((c) => ({ ...c, [k]: parseFloat(e.target.value) || (k === 'sc' ? 1 : 0) }))}
+                    className={inputCls}
+                  />
+                </label>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex justify-end gap-3 px-6 py-4 border-t border-aaj-border">
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-6 py-3 border border-aaj-border rounded font-black uppercase tracking-widest text-[11px] text-aaj-gray hover:bg-slate-50"
+          >
+            Annuler
+          </button>
+          <button
+            type="button"
+            onClick={save}
+            disabled={saving}
+            className="bg-aaj-dark text-white px-8 py-3 rounded font-black uppercase tracking-widest text-[11px] hover:bg-aaj-royal flex items-center gap-2 disabled:bg-aaj-gray"
+          >
+            {saving ? <Loader2 size={14} className="animate-spin" /> : <Save size={14} />}
+            Enregistrer
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

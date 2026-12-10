@@ -12,8 +12,8 @@ RewriteEngine On
 # Block access to /uploads-storage (served only through /api/files/{id})
 RewriteRule ^uploads-storage/ - [F,L]
 
-# Block access to /lib and /endpoints (only reached via index.php)
-RewriteRule ^(lib|endpoints)/ - [F,L]
+# Block access to /lib, /endpoints and /data (only reached via index.php)
+RewriteRule ^(lib|endpoints|data)/ - [F,L]
 
 # Let existing files (e.g. static error pages) be served as-is
 RewriteCond %{REQUEST_FILENAME} -f
