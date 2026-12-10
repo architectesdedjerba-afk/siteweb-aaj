@@ -167,6 +167,7 @@ import { api as apiClient } from '../lib/api';
 import { isMobileApp } from '../lib/appMode';
 import { useNotifications } from '../lib/NotificationContext';
 import { useToast } from '../lib/toast';
+import { PartnerApplicationsPanel } from '../components/PartnerApplicationsPanel';
 
 /**
  * Petit fallback affiché pendant le chargement async d'un onglet/composant
@@ -6452,6 +6453,9 @@ export const MemberSpacePage = () => {
                         <Plus size={14} /> Nouveau Partenaire
                       </button>
                     </div>
+
+                    {/* Demandes reçues via le formulaire « Devenir partenaire » */}
+                    <PartnerApplicationsPanel focusId={notifOpenId} />
 
                     <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                       {partnersList.map((partner) => (
