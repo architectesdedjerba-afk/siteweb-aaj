@@ -1944,6 +1944,17 @@ export const MemberSpacePage = () => {
 
   const currentYearLabel = String(new Date().getFullYear());
 
+  // Annuaire : uniquement les adhérents actifs à jour de leur cotisation de
+  // l'année en cours. Les comptes techniques (super-admin, agents
+  // d'administration externes type INP) ne sont pas des adhérents.
+  const NON_MEMBER_ROLES = ['super-admin', 'agent-administration'];
+  const annuaireMembers = allUsers.filter(
+    (m) =>
+      m.status === 'active' &&
+      !NON_MEMBER_ROLES.includes(m.role) &&
+      !!m.cotisations?.[currentYearLabel]?.paid
+  );
+
   const openMemberEditor = (member: any) => {
     setEditingMember({
       ...member,
@@ -3596,15 +3607,14 @@ export const MemberSpacePage = () => {
                           </button>
                         </div>
                         <div className="text-[10px] font-black uppercase tracking-widest text-aaj-gray">
-                          {allUsers.filter((m) => m.status !== 'archived').length} Architectes
+                          {annuaireMembers.length} Architectes
                         </div>
                       </div>
                     </div>
 
                     {annuaireViewMode === 'grid' ? (
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-                        {allUsers
-                          .filter((m) => m.status !== 'suspended' && m.status !== 'archived')
+                        {annuaireMembers
                           .map((member) => (
                             <div
                               key={member.uid}
@@ -3666,8 +3676,7 @@ export const MemberSpacePage = () => {
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-aaj-border">
-                            {allUsers
-                              .filter((m) => m.status !== 'suspended' && m.status !== 'archived')
+                            {annuaireMembers
                               .map((member) => (
                                 <tr
                                   key={member.uid}
