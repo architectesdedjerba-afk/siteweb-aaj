@@ -81,6 +81,8 @@ function notifications_label(string $event): string
     static $labels = [
         'membership_application' => "Demande d'adhésion",
         'partner_application'    => 'Proposition de partenariat',
+        'partner_application_accepted' => 'Partenariat accepté (email au demandeur)',
+        'partner_application_rejected' => 'Partenariat refusé (email au demandeur)',
         'password_reset'         => 'Réinitialisation du mot de passe',
         'account_created'        => 'Compte créé (bienvenue)',
         'unesco_permit_review_requested' => 'UNESCO — nouvelle demande à instruire',
@@ -88,6 +90,7 @@ function notifications_label(string $event): string
         'call_published'                 => 'Appels — nouvel appel publié (adhérents)',
         'call_application_received'      => 'Appels — candidature reçue',
         'call_application_status_changed' => 'Appels — décision sur une candidature',
+        'call_deadline_reminder'         => 'Appels — rappel avant la date limite',
     ];
     return $labels[$event] ?? $event;
 }

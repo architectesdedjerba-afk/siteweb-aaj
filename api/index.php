@@ -67,6 +67,12 @@ try {
     } catch (Throwable $e) {
         error_log('[cotisation_reminders] ' . $e->getMessage());
     }
+    // Rappels avant la date limite des appels à candidatures (idempotent).
+    try {
+        run_call_deadline_reminders();
+    } catch (Throwable $e) {
+        error_log('[call_reminders] ' . $e->getMessage());
+    }
 
     $root = $segments[0] ?? '';
 

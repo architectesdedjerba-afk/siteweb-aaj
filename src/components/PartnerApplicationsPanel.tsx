@@ -13,6 +13,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Briefcase,
   CheckCircle2,
@@ -22,6 +23,7 @@ import {
   Phone,
   RotateCcw,
   Loader2,
+  X,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { useToast } from '../lib/toast';
@@ -66,6 +68,16 @@ export const PartnerApplicationsPanel = ({ focusId }: { focusId?: string | null 
   const [loading, setLoading] = useState(true);
   const [showProcessed, setShowProcessed] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
+  // Fenêtre de décision (accepter / refuser) avec email au demandeur.
+  const [deciding, setDeciding] = useState<{ app: PartnerApplication; status: 'accepted' | 'rejected' } | null>(null);
+  const [decisionMsg, setDecisionMsg] = useState('');
+  const [notifyApplicant, setNotifyApplicant] = useState(true);
+
+  const openDecision = (app: PartnerApplication, status: 'accepted' | 'rejected') => {
+    setDecisionMsg('');
+    setNotifyApplicant(true);
+    setDeciding({ app, status });
+  };
 
   const load = useCallback(async () => {
     try {
@@ -95,18 +107,32 @@ export const PartnerApplicationsPanel = ({ focusId }: { focusId?: string | null 
   );
   const visible = showProcessed ? items : pending;
 
-  const setStatus = async (app: PartnerApplication, status: string) => {
+  const setStatus = async (
+    app: PartnerApplication,
+    status: string,
+    opts: { notify?: boolean; message?: string } = {}
+  ) => {
     setBusyId(app.id);
     try {
-      await api.update('partner_applications', app.id, { status });
+      const payload: Record<string, unknown> = { status };
+      if (status === 'accepted' || status === 'rejected') {
+        payload.notifyApplicant = opts.notify ?? false;
+        if (opts.message?.trim()) payload.decisionMessage = opts.message.trim();
+      }
+      const res = await api.update('partner_applications', app.id, payload);
       setItems((prev) => prev.map((a) => (a.id === app.id ? { ...a, status } : a)));
-      toast.success(
+      const base =
         status === 'accepted'
           ? 'Demande acceptée.'
           : status === 'rejected'
             ? 'Demande refusée.'
-            : 'Demande remise en attente.'
-      );
+            : 'Demande remise en attente.';
+      if ((status === 'accepted' || status === 'rejected') && opts.notify) {
+        if (res?.emailSent) toast.success(`${base} Email envoyé à ${app.email}.`);
+        else toast.error(`${base} L’email n’a pas pu être envoyé (modèle désactivé ou erreur d’envoi).`);
+      } else {
+        toast.success(base);
+      }
     } catch (err: any) {
       toast.error(err?.message || 'Action impossible.');
     } finally {
@@ -205,7 +231,7 @@ export const PartnerApplicationsPanel = ({ focusId }: { focusId?: string | null 
                         <button
                           type="button"
                           disabled={busy}
-                          onClick={() => setStatus(app, 'accepted')}
+                          onClick={() => openDecision(app, 'accepted')}
                           className="inline-flex items-center gap-1.5 bg-emerald-600 text-white px-3 py-2 rounded text-[10px] font-black uppercase tracking-widest hover:bg-emerald-700 disabled:opacity-50"
                         >
                           <CheckCircle2 size={12} /> Accepter
@@ -213,7 +239,7 @@ export const PartnerApplicationsPanel = ({ focusId }: { focusId?: string | null 
                         <button
                           type="button"
                           disabled={busy}
-                          onClick={() => setStatus(app, 'rejected')}
+                          onClick={() => openDecision(app, 'rejected')}
                           className="inline-flex items-center gap-1.5 border border-aaj-border bg-white px-3 py-2 rounded text-[10px] font-black uppercase tracking-widest text-aaj-dark hover:border-red-300 hover:text-red-700 disabled:opacity-50"
                         >
                           <XCircle size={12} /> Refuser
@@ -251,6 +277,107 @@ export const PartnerApplicationsPanel = ({ focusId }: { focusId?: string | null 
           })}
         </ul>
       )}
+
+      {deciding &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[130] bg-black/40 flex items-center justify-center p-4"
+            onClick={() => busyId === null && setDeciding(null)}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="partner-decision-title"
+              className="w-full max-w-lg bg-white rounded shadow-2xl"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between px-5 py-4 border-b border-aaj-border">
+                <h3
+                  id="partner-decision-title"
+                  className="text-sm font-black uppercase tracking-widest text-aaj-dark"
+                >
+                  {deciding.status === 'accepted' ? 'Accepter' : 'Refuser'} la demande —{' '}
+                  {deciding.app.companyName}
+                </h3>
+                <button
+                  type="button"
+                  onClick={() => setDeciding(null)}
+                  className="p-1 text-aaj-gray hover:text-aaj-dark"
+                  aria-label="Fermer"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+              <div className="p-5 space-y-4">
+                <label className="flex items-start gap-3 text-sm text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={notifyApplicant}
+                    onChange={(e) => setNotifyApplicant(e.target.checked)}
+                    className="mt-0.5 rounded border-slate-300 text-aaj-royal focus:ring-aaj-royal"
+                  />
+                  <span>
+                    Envoyer un email à <strong>{deciding.app.contactName}</strong> ({deciding.app.email})
+                  </span>
+                </label>
+                {notifyApplicant && (
+                  <div>
+                    <label
+                      htmlFor="partner-decision-msg"
+                      className="block text-[10px] font-black uppercase tracking-widest text-aaj-gray mb-1.5"
+                    >
+                      Message personnel (facultatif)
+                    </label>
+                    <textarea
+                      id="partner-decision-msg"
+                      value={decisionMsg}
+                      onChange={(e) => setDecisionMsg(e.target.value)}
+                      rows={4}
+                      placeholder={
+                        deciding.status === 'accepted'
+                          ? 'Ex. : nous vous appellerons la semaine prochaine pour fixer un rendez-vous.'
+                          : 'Ex. : nos partenariats 2027 sont déjà complets.'
+                      }
+                      className="w-full border border-aaj-border rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-aaj-royal/30"
+                    />
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      Ajouté au modèle d’email « Partenariat{' '}
+                      {deciding.status === 'accepted' ? 'accepté' : 'refusé'} », modifiable dans
+                      Paramètres → Mails de notifications.
+                    </p>
+                  </div>
+                )}
+              </div>
+              <div className="flex justify-end gap-2 px-5 py-4 border-t border-aaj-border bg-slate-50">
+                <button
+                  type="button"
+                  onClick={() => setDeciding(null)}
+                  className="px-4 py-2 rounded border border-aaj-border bg-white text-[10px] font-black uppercase tracking-widest text-aaj-dark"
+                >
+                  Annuler
+                </button>
+                <button
+                  type="button"
+                  disabled={busyId !== null}
+                  onClick={async () => {
+                    const { app, status } = deciding;
+                    await setStatus(app, status, { notify: notifyApplicant, message: decisionMsg });
+                    setDeciding(null);
+                  }}
+                  className={`inline-flex items-center gap-1.5 px-4 py-2 rounded text-white text-[10px] font-black uppercase tracking-widest disabled:opacity-50 ${
+                    deciding.status === 'accepted'
+                      ? 'bg-emerald-600 hover:bg-emerald-700'
+                      : 'bg-red-600 hover:bg-red-700'
+                  }`}
+                >
+                  {busyId !== null && <Loader2 size={12} className="animate-spin" />}
+                  {deciding.status === 'accepted' ? 'Confirmer l’acceptation' : 'Confirmer le refus'}
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

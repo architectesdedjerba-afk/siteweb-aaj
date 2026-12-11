@@ -729,6 +729,12 @@ function build_specs(): array
                 $spec = collection_spec('calls');
                 calls_notify_published(($spec['toView'])($new));
             }
+            // Date limite repoussée ou appel rouvert : les rappels repartent.
+            if (($old['deadline'] ?? null) !== ($new['deadline'] ?? null)
+                || (($old['status'] ?? '') !== 'open' && ($new['status'] ?? '') === 'open')) {
+                db()->prepare('UPDATE calls SET reminder_7_sent_at = NULL, reminder_1_sent_at = NULL WHERE id = ?')
+                    ->execute([$new['id']]);
+            }
         },
         'listFilter' => function (array $u, array $qs): array {
             if (calls_can_manage($u)) return [];
@@ -1193,6 +1199,19 @@ function build_specs(): array
         'afterInsert' => function (array $row, array $view, array $payload): void {
             notify_partner_application($view);
         },
+        // Email au demandeur quand le statut passe à accepted / rejected.
+        // Le front peut passer notifyApplicant=false pour ne pas l'envoyer,
+        // et decisionMessage pour ajouter un message personnel.
+        'afterUpdate' => function (array $u, array $before, array $after, array $view, array $patch): ?array {
+            $old = (string)($before['status'] ?? '');
+            $new = (string)($after['status'] ?? '');
+            if ($old === $new || !in_array($new, ['accepted', 'rejected'], true)) return null;
+            if (array_key_exists('notifyApplicant', $patch) && !$patch['notifyApplicant']) {
+                return ['emailSent' => false];
+            }
+            $msg = isset($patch['decisionMessage']) ? mb_substr((string)$patch['decisionMessage'], 0, 5000) : '';
+            return ['emailSent' => notify_partner_decision($view, $new, $msg)];
+        },
         'canList' => fn(?array $u) => $u && (is_admin($u) || user_has_permission($u, 'partners_manage')),
         'canGet'  => fn(?array $u, array $r) => $u && (is_admin($u) || user_has_permission($u, 'partners_manage')),
         'canCreate' => fn(?array $u, array $p) => true,
@@ -1539,192 +1558,6 @@ function build_specs(): array
 }
 
 /**
- * Helpers des appels à candidatures.
- */
-const CALL_APPLICATION_STATUSES = ['submitted', 'shortlisted', 'accepted', 'rejected', 'withdrawn'];
-
-function calls_can_manage(array $u): bool
-{
-    return is_admin($u) || user_has_permission($u, 'calls_manage');
-}
-
-/**
- * Adhérents actifs dont le rôle accorde $perm (admins et rôles « accès
- * total » inclus). Retourne uid, email, display_name, first_name.
- */
-function calls_users_with_permission(string $perm): array
-{
-    try {
-        $roleIds = ['admin', 'super-admin'];
-        foreach (db()->query('SELECT id, permissions, is_all_access FROM roles')->fetchAll() as $r) {
-            $perms = is_string($r['permissions']) ? (json_decode((string)$r['permissions'], true) ?: []) : (array)$r['permissions'];
-            if ((int)$r['is_all_access'] === 1 || (($perms[$perm] ?? false) === true)) $roleIds[] = (string)$r['id'];
-        }
-        $roleIds = array_values(array_unique($roleIds));
-        $in = implode(',', array_fill(0, count($roleIds), '?'));
-        $stmt = db()->prepare(
-            "SELECT uid, email, display_name, first_name FROM users
-              WHERE status = 'active' AND archived_at IS NULL AND role IN ($in)"
-        );
-        try {
-            $stmt->execute($roleIds);
-        } catch (Throwable $e) {
-            // Colonne archived_at absente sur une ancienne base.
-            $stmt = db()->prepare("SELECT uid, email, display_name, first_name FROM users WHERE status = 'active' AND role IN ($in)");
-            $stmt->execute($roleIds);
-        }
-        return $stmt->fetchAll();
-    } catch (Throwable $e) {
-        error_log('calls_users_with_permission: ' . $e->getMessage());
-        return [];
-    }
-}
-
-/** Uids des gestionnaires (admins + rôles personnalisés avec calls_manage). */
-function calls_manager_uids(): array
-{
-    $uids = admin_recipient_uids();
-    foreach (calls_users_with_permission('calls_manage') as $u) $uids[] = (string)$u['uid'];
-    return array_values(array_unique($uids));
-}
-
-function calls_site_url(string $path): string
-{
-    global $CONFIG;
-    return rtrim((string)($CONFIG['site']['url'] ?? ''), '/') . $path;
-}
-
-function calls_format_date(?string $date): string
-{
-    if (!$date) return 'sans date limite';
-    $ts = strtotime($date);
-    return $ts ? date('d/m/Y', $ts) : $date;
-}
-
-function calls_user_display_name(array $u): string
-{
-    return trim((string)($u['first_name'] ?? '')) ?: trim((string)($u['display_name'] ?? ''));
-}
-
-/** Email « nouvel appel » à tous les adhérents concernés (via la file). */
-function calls_email_published(array $view): void
-{
-    if (!notification_event_enabled('call_published')) return;
-    $summary = trim((string)($view['description'] ?? ''));
-    if (mb_strlen($summary) > 600) $summary = rtrim(mb_substr($summary, 0, 600)) . '…';
-    $vars = [
-        'title'     => (string)($view['title'] ?? ''),
-        'category'  => (string)($view['category'] ?? '—'),
-        'organizer' => (string)($view['organizer'] ?? 'AAJ'),
-        'deadline'  => calls_format_date($view['deadline'] ?? null),
-        'summary'   => $summary,
-        'callUrl'   => calls_site_url('/espace-adherents?tab=calls&open=' . rawurlencode((string)($view['id'] ?? ''))),
-    ];
-    $seen = [];
-    foreach (calls_users_with_permission('calls_view') as $u) {
-        $email = strtolower(trim((string)($u['email'] ?? '')));
-        if ($email === '' || isset($seen[$email])) continue;
-        if (!notification_email_opted_in((string)$u['uid'], 'call')) continue;
-        $seen[$email] = true;
-        $v = $vars + ['name' => calls_user_display_name($u)];
-        email_queue_add($email, calls_user_display_name($u),
-            notification_render('call_published', 'subject', $v),
-            notification_render('call_published', 'html', $v), 'call_published');
-    }
-    foreach (notification_extra_recipients('call_published') as $email) {
-        $email = strtolower($email);
-        if (isset($seen[$email])) continue;
-        $seen[$email] = true;
-        $v = $vars + ['name' => ''];
-        email_queue_add($email, '', notification_render('call_published', 'subject', $v),
-            notification_render('call_published', 'html', $v), 'call_published');
-    }
-}
-
-/** Accusé de réception au candidat + alerte aux gestionnaires. */
-function calls_email_application_received(array $view): void
-{
-    $event = 'call_application_received';
-    if (!notification_event_enabled($event)) return;
-    $stmt = db()->prepare('SELECT deadline FROM calls WHERE id = ? LIMIT 1');
-    $stmt->execute([(string)($view['callId'] ?? '')]);
-    $vars = [
-        'name'       => (string)($view['applicantName'] ?? ''),
-        'email'      => (string)($view['applicantEmail'] ?? ''),
-        'phone'      => (string)($view['applicantPhone'] ?? '—'),
-        'title'      => (string)($view['callTitle'] ?? ''),
-        'deadline'   => calls_format_date($stmt->fetchColumn() ?: null),
-        'motivation' => (string)($view['motivation'] ?? ''),
-        'callUrl'    => calls_site_url('/espace-adherents?tab=calls&open=' . rawurlencode((string)($view['callId'] ?? ''))),
-        'adminUrl'   => calls_site_url('/espace-adherents?tab=admin-calls&open=' . rawurlencode((string)($view['id'] ?? ''))),
-    ];
-    if ($vars['email'] !== '') {
-        email_queue_add($vars['email'], $vars['name'],
-            notification_render($event, 'applicantSubject', $vars),
-            notification_render($event, 'applicantHtml', $vars), $event);
-    }
-    $managerEmails = [];
-    foreach (calls_users_with_permission('calls_manage') as $u) {
-        if (!empty($u['email']) && notification_email_opted_in((string)$u['uid'], 'call_application')) {
-            $managerEmails[] = (string)$u['email'];
-        }
-    }
-    foreach (notification_admin_recipients($event, $managerEmails) as $email) {
-        email_queue_add($email, '', notification_render($event, 'adminSubject', $vars),
-            notification_render($event, 'adminHtml', $vars), $event);
-    }
-}
-
-/** Décision sur une candidature → email au candidat. */
-function calls_email_application_status(array $row, string $statusLabel): void
-{
-    $event = 'call_application_status_changed';
-    if (!notification_event_enabled($event)) return;
-    if (!notification_email_opted_in((string)$row['applicant_uid'], 'call_application_status')) return;
-    $stmt = db()->prepare('SELECT email, display_name, first_name FROM users WHERE uid = ? LIMIT 1');
-    $stmt->execute([(string)$row['applicant_uid']]);
-    $u = $stmt->fetch();
-    if (!$u || empty($u['email'])) return;
-    $vars = [
-        'name'        => calls_user_display_name($u) ?: (string)($row['applicant_name'] ?? ''),
-        'title'       => (string)($row['call_title'] ?? ''),
-        'status'      => (string)$row['status'],
-        'statusLabel' => $statusLabel,
-        'callUrl'     => calls_site_url('/espace-adherents?tab=calls&open=' . rawurlencode((string)$row['call_id'])),
-    ];
-    email_queue_add((string)$u['email'], $vars['name'],
-        notification_render($event, 'subject', $vars),
-        notification_render($event, 'html', $vars), $event);
-    foreach (notification_extra_recipients($event) as $email) {
-        email_queue_add($email, '', notification_render($event, 'subject', $vars),
-            notification_render($event, 'html', $vars), $event);
-    }
-}
-
-function calls_notify_published(array $view): void
-{
-    $deadline = (string)($view['deadline'] ?? '');
-    $body = trim((string)($view['organizer'] ?? ''));
-    if ($deadline !== '') {
-        $ts = strtotime($deadline);
-        $body .= ($body !== '' ? ' — ' : '') . 'Date limite : ' . ($ts ? date('d/m/Y', $ts) : $deadline);
-    }
-    // Seuls les comptes autorisés à consulter les appels (pas les comptes
-    // « partenaire », par exemple).
-    $uids = array_map(fn($u) => (string)$u['uid'], calls_users_with_permission('calls_view'));
-    push_notifications_to_users($uids, [
-        'type'     => 'call',
-        'title'    => 'Appel à candidatures : ' . (string)($view['title'] ?? ''),
-        'body'     => $body !== '' ? $body : null,
-        'link'     => '/espace-adherents?tab=calls',
-        'icon'     => 'megaphone',
-        'priority' => 'normal',
-        'data'     => ['callId' => $view['id'] ?? null],
-    ]);
-    calls_email_published($view);
-}
-
-/**
  * Helpers shared by chat collection specs.
  */
 function chat_channel_view(array $r): array
@@ -1961,14 +1794,22 @@ function update_one(array $spec, string $id): void
 
     $get->execute([$id]);
     $freshRow = $get->fetch();
+    $view = ($spec['toView'])($freshRow);
+
+    // Hook optionnel après mise à jour : ($user, $avant, $après, $view, $patch).
+    // Peut renvoyer un tableau fusionné dans la réponse (ex. emailSent).
+    // Ne bloque jamais la réponse.
+    $extra = [];
     if (isset($spec['afterUpdate'])) {
         try {
-            ($spec['afterUpdate'])($user, $row, $freshRow);
+            $res = ($spec['afterUpdate'])($user, $row, $freshRow, $view, $patch);
+            if (is_array($res)) $extra = $res;
         } catch (Throwable $e) {
             error_log('afterUpdate hook failed for ' . $spec['table'] . ': ' . $e->getMessage());
         }
     }
-    json_response(['item' => ($spec['toView'])($freshRow)]);
+
+    json_response(array_merge(['item' => $view], $extra));
 }
 
 function delete_one(array $spec, string $id): void
