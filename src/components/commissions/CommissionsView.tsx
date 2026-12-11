@@ -11,7 +11,7 @@
 
 import { useState, lazy, Suspense } from 'react';
 import { Archive, ArchiveRestore, Building2, Eye, FileText, Loader2, Pencil, Save, Trash2, XCircle } from 'lucide-react';
-import { doc, updateDoc, deleteDoc, serverTimestamp, db } from '../../lib/firebase';
+import { doc, updateDoc, deleteDoc, db } from '../../lib/firebase';
 import type { PreviewFile } from '../FilePreview';
 import { colorForTown } from '../../lib/memberConfig';
 import { TabLoader } from '../TabLoader';
@@ -87,7 +87,10 @@ export const CommissionsView = ({
     setPvActionInFlight(pv.id);
     try {
       await updateDoc(doc(db, 'commission_pvs', pv.id), {
-        archivedAt: archiving ? serverTimestamp() : null,
+        // `serverTimestamp()` est retiré du payload par le client avant envoi :
+        // l'avis n'était donc jamais archivé. L'API horodate elle-même toute
+        // valeur non-ISO « vraie » (cf. api/endpoints/collections.php).
+        archivedAt: archiving ? true : null,
       });
     } catch (err) {
       console.error('Error archiving PV:', err);
