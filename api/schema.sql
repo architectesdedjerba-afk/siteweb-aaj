@@ -49,6 +49,7 @@ CREATE TABLE IF NOT EXISTS users (
   address             VARCHAR(200) NULL,
   photo_url           MEDIUMTEXT NULL,
   cotisations         JSON NULL,
+  dashboard_layout    TEXT NULL,
   created_at          DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   archived_at         DATETIME NULL,
   PRIMARY KEY (uid),
