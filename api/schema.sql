@@ -683,6 +683,7 @@ CREATE TABLE IF NOT EXISTS partner_ads (
   promo_code     VARCHAR(40)  NULL,
   starts_at      VARCHAR(10)  NULL,
   ends_at        VARCHAR(10)  NULL,
+  placements    JSON NULL,
   status         VARCHAR(16)  NOT NULL DEFAULT 'pending',
   review_note    VARCHAR(500) NULL,
   reviewed_by    VARCHAR(64)  NULL,

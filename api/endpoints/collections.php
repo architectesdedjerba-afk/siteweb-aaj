@@ -323,6 +323,7 @@ function build_specs(): array
                 'promoCode' => $r['promo_code'],
                 'startsAt' => $r['starts_at'],
                 'endsAt' => $r['ends_at'],
+                'placements' => partner_ads_decode_placements($r['placements'] ?? null),
                 'status' => $r['status'],
                 // Données internes : réservées au partenaire et aux gestionnaires.
                 'ownerUid' => $privileged ? $r['owner_uid'] : null,
@@ -349,6 +350,9 @@ function build_specs(): array
             foreach ($map as $k => $col) {
                 if (array_key_exists($k, $p)) $row[$col] = $p[$k] === '' ? null : $p[$k];
             }
+            if (array_key_exists('placements', $p)) {
+                $row['placements'] = $p['placements'] === null ? null : json_encode($p['placements'], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+            }
             return $row;
         },
         'validateCreate' => function (array $p): void {
@@ -357,6 +361,7 @@ function build_specs(): array
         'beforeInsert' => function (array $p): array {
             $u = current_user();
             $p = partner_ads_whitelist($p, partner_ads_is_manager($u) ? ['partnerId'] : []);
+            if (array_key_exists('placements', $p)) $p['placements'] = partner_ads_normalize_placements($p['placements']);
             // Quota par niveau (Platine / Or / Argent) — les gestionnaires n'y sont pas soumis.
             if ($u && !partner_ads_is_manager($u)) partner_ads_enforce_quota($u['uid']);
             $p['ownerUid'] = $u['uid'] ?? null;
@@ -440,8 +445,11 @@ function build_specs(): array
                 }
             }
             if (partner_ads_is_manager($u)
-                && array_intersect_key($patch, array_flip(['kind', 'title', 'description', 'imageUrl', 'linkUrl', 'ctaLabel', 'promoCode', 'startsAt', 'endsAt']))) {
+                && array_intersect_key($patch, array_flip(['kind', 'title', 'description', 'imageUrl', 'linkUrl', 'ctaLabel', 'promoCode', 'startsAt', 'endsAt', 'placements']))) {
                 partner_ads_validate(array_merge(partner_ads_row_to_payload($r), $patch), false);
+            }
+            if (array_key_exists('placements', $patch)) {
+                $patch['placements'] = partner_ads_normalize_placements($patch['placements']);
             }
             $patch['updatedAt'] = gmdate('Y-m-d H:i:s');
             return $patch;
@@ -1962,7 +1970,7 @@ function partner_account_uid_visible(array $partnerRow): bool
 function partner_ads_whitelist(array $p, array $extra = []): array
 {
     $editable = ['kind', 'title', 'description', 'imageUrl', 'imageFileId', 'linkUrl',
-                 'ctaLabel', 'promoCode', 'startsAt', 'endsAt'];
+                 'ctaLabel', 'promoCode', 'startsAt', 'endsAt', 'placements'];
     $keep = array_merge($editable, $extra);
     return array_intersect_key($p, array_flip($keep));
 }
@@ -1973,7 +1981,62 @@ function partner_ads_row_to_payload(array $r): array
         'kind' => $r['kind'], 'title' => $r['title'], 'description' => $r['description'],
         'imageUrl' => $r['image_url'], 'linkUrl' => $r['link_url'], 'ctaLabel' => $r['cta_label'],
         'promoCode' => $r['promo_code'], 'startsAt' => $r['starts_at'], 'endsAt' => $r['ends_at'],
+        'placements' => partner_ads_decode_placements($r['placements'] ?? null),
     ];
+}
+
+/**
+ * Emplacements et formats autorisés. Miroir : AD_PLACEMENTS dans
+ * src/lib/partnerAds.ts.
+ */
+const PARTNER_AD_FORMATS = [
+    'banner'   => ['split', 'wide', 'cinema'],
+    'showcase' => ['card', 'portrait', 'square', 'image'],
+    'sidebar'  => ['card', 'square', 'tall'],
+];
+
+function partner_ads_decode_placements($raw): ?array
+{
+    if ($raw === null || $raw === '') return null;
+    $v = is_string($raw) ? json_decode($raw, true) : $raw;
+    return is_array($v) ? $v : null;
+}
+
+/** Valide et normalise la configuration des emplacements (ou null). */
+function partner_ads_normalize_placements($raw): ?array
+{
+    global $CONFIG;
+    if ($raw === null || $raw === '') return null;
+    if (!is_array($raw)) json_error('invalid_input', 'Emplacements invalides.', 400);
+    $base = rtrim((string)($CONFIG['site']['uploads_base'] ?? '/api/files'), '/') . '/';
+    $out = [];
+    $enabled = 0;
+    foreach (PARTNER_AD_FORMATS as $slot => $formats) {
+        $c = $raw[$slot] ?? null;
+        if (!is_array($c)) $c = ['enabled' => false];
+        $format = (string)($c['format'] ?? $formats[0]);
+        if (!in_array($format, $formats, true)) json_error('invalid_input', 'Format d\'emplacement invalide.', 400);
+        $fit = (string)($c['fit'] ?? 'cover');
+        if (!in_array($fit, ['cover', 'contain'], true)) $fit = 'cover';
+        $bg = (string)($c['bg'] ?? '#0a192f');
+        if (!preg_match('/^#[0-9a-fA-F]{6}$/', $bg)) $bg = '#0a192f';
+        $img = trim((string)($c['imageUrl'] ?? ''));
+        if ($img !== '' && strpos($img, $base) !== 0) {
+            json_error('invalid_input', 'Visuel d\'emplacement invalide (image déposée via le formulaire).', 400);
+        }
+        $on = !empty($c['enabled']);
+        if ($on) $enabled++;
+        $out[$slot] = [
+            'enabled' => $on,
+            'format' => $format,
+            'fit' => $fit,
+            'bg' => strtolower($bg),
+            'imageUrl' => $img !== '' ? $img : null,
+            'imageFileId' => ($img !== '' && !empty($c['imageFileId'])) ? substr((string)$c['imageFileId'], 0, 64) : null,
+        ];
+    }
+    if ($enabled === 0) json_error('invalid_input', 'Choisissez au moins un emplacement.', 400);
+    return $out;
 }
 
 function partner_ads_validate(array $p, bool $isCreate): void
