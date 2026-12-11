@@ -23,6 +23,8 @@ import {
   type PageHomeContent,
   type PageAboutContent,
   type PagePartnersContent,
+  type PartnerService,
+  type PartnerServiceIconKey,
   type PartnerIconKey,
   DEFAULT_PAGE_COMITE,
   COMITE_ROLE_SUGGESTIONS,
@@ -539,6 +541,77 @@ export const PartnersPageEditor = () => {
           <Field label="Surtitre" value={content.header.eyebrow} onChange={(v) => set('header', { ...content.header, eyebrow: v })} />
           <Field label="Titre" value={content.header.title} onChange={(v) => set('header', { ...content.header, title: v })} />
           <Field label="Sous-titre" value={content.header.subtitle} onChange={(v) => set('header', { ...content.header, subtitle: v })} textarea />
+        </div>
+
+        <div className={sectionCls}>
+          <div className="flex items-center justify-between">
+            <h3 className={sectionTitleCls}>Services aux partenaires</h3>
+            <button
+              type="button"
+              onClick={() =>
+                set('services', {
+                  ...content.services,
+                  items: [...content.services.items, { iconKey: 'star', title: '', description: '' }],
+                })
+              }
+              className="inline-flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-aaj-royal hover:text-aaj-dark"
+            >
+              <Plus size={14} /> Ajouter un service
+            </button>
+          </div>
+          <Field label="Titre du bloc" value={content.services.title} onChange={(v) => set('services', { ...content.services, title: v })} />
+          <Field label="Introduction" value={content.services.intro} onChange={(v) => set('services', { ...content.services, intro: v })} textarea />
+          {content.services.items.map((svc, i) => {
+            const update = (patch: Partial<PartnerService>) => {
+              const items = [...content.services.items];
+              items[i] = { ...items[i], ...patch };
+              set('services', { ...content.services, items });
+            };
+            return (
+              <div key={i} className="border border-aaj-border rounded p-4 space-y-3 bg-white">
+                <div className="flex items-center gap-3">
+                  <select
+                    value={svc.iconKey}
+                    onChange={(e) => update({ iconKey: e.target.value as PartnerServiceIconKey })}
+                    className={inputCls + ' max-w-[180px]'}
+                    aria-label="Icône"
+                  >
+                    <option value="megaphone">Mégaphone</option>
+                    <option value="calendar">Événement</option>
+                    <option value="building">Bâtiment</option>
+                    <option value="users">Personnes</option>
+                    <option value="star">Étoile</option>
+                  </select>
+                  <input
+                    value={svc.title}
+                    onChange={(e) => update({ title: e.target.value })}
+                    placeholder="Titre du service"
+                    className={inputCls + ' flex-1'}
+                  />
+                  <button
+                    type="button"
+                    onClick={() =>
+                      set('services', {
+                        ...content.services,
+                        items: content.services.items.filter((_, k) => k !== i),
+                      })
+                    }
+                    className="p-2 text-aaj-gray hover:text-red-600"
+                    aria-label="Supprimer le service"
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+                <textarea
+                  value={svc.description}
+                  onChange={(e) => update({ description: e.target.value })}
+                  placeholder="Description"
+                  rows={3}
+                  className={inputCls}
+                />
+              </div>
+            );
+          })}
         </div>
 
         <div className={sectionCls}>

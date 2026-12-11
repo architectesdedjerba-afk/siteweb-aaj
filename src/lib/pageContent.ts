@@ -187,7 +187,21 @@ export interface PartnerCategory {
   benefits: string[];
 }
 
+export type PartnerServiceIconKey = 'megaphone' | 'calendar' | 'building' | 'users' | 'star';
+
+export interface PartnerService {
+  iconKey: PartnerServiceIconKey;
+  title: string;
+  description: string;
+}
+
 export interface PagePartnersContent {
+  /** Services offerts par l'AAJ à ses partenaires (en plus du sponsoring). */
+  services: {
+    title: string;
+    intro: string;
+    items: PartnerService[];
+  };
   header: {
     eyebrow: string;
     title: string;
@@ -210,6 +224,31 @@ export const DEFAULT_PAGE_PARTNERS: PagePartnersContent = {
     eyebrow: 'Partenariats',
     title: 'Nos Partenaires',
     subtitle: "Ils soutiennent le rayonnement de l'architecture tunisienne.",
+  },
+  services: {
+    title: 'Ce que l’AAJ offre à ses partenaires',
+    intro:
+      'Au-delà de la visibilité, l’AAJ accompagne ses partenaires et met à leur disposition son réseau et ses locaux.',
+    items: [
+      {
+        iconKey: 'megaphone',
+        title: 'Bannière publicitaire',
+        description:
+          'Votre marque affichée sur le site de l’AAJ et dans l’espace adhérents, au plus près des architectes de Jerba.',
+      },
+      {
+        iconKey: 'calendar',
+        title: 'Communication de vos événements',
+        description:
+          'L’AAJ communique elle-même auprès des architectes pour vos événements et assure le système d’inscription des participants.',
+      },
+      {
+        iconKey: 'building',
+        title: 'Location du siège',
+        description:
+          'Le siège de l’AAJ peut être loué pour accueillir vos événements : présentations, formations, rencontres professionnelles.',
+      },
+    ],
   },
   categoriesTitle: 'Catégories de Sponsoring',
   categories: [

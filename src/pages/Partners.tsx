@@ -5,13 +5,22 @@
 
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { Trophy, Star, ShieldCheck } from "lucide-react";
+import { Trophy, Star, ShieldCheck, Megaphone, CalendarCheck, Building2, Users } from "lucide-react";
 import {
   DEFAULT_PAGE_PARTNERS,
   loadPagePartners,
   type PagePartnersContent,
   type PartnerIconKey,
+  type PartnerServiceIconKey,
 } from "../lib/pageContent";
+
+const SERVICE_ICONS: Record<PartnerServiceIconKey, typeof Trophy> = {
+  megaphone: Megaphone,
+  calendar: CalendarCheck,
+  building: Building2,
+  users: Users,
+  star: Star,
+};
 
 const ICONS: Record<PartnerIconKey, typeof Trophy> = {
   trophy: Trophy,
@@ -45,6 +54,38 @@ export const PartnersPage = () => {
       </header>
 
       <section className="py-24 max-w-7xl mx-auto px-6">
+        {content.services?.items?.length > 0 && (
+          <div className="mb-32">
+            <h2 className="text-[12px] uppercase tracking-[2px] text-aaj-gray font-bold mb-6 flex items-center gap-4">
+              {content.services.title} <span className="flex-1 h-px bg-aaj-border" aria-hidden="true"></span>
+            </h2>
+            {content.services.intro && (
+              <p className="text-aaj-gray text-sm font-medium max-w-3xl mb-12 leading-relaxed">
+                {content.services.intro}
+              </p>
+            )}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
+              {content.services.items.map((svc, i) => {
+                const Icon = SERVICE_ICONS[svc.iconKey] ?? Star;
+                return (
+                  <div
+                    key={i}
+                    className="p-8 border border-aaj-border rounded bg-white hover:border-aaj-royal transition-all"
+                  >
+                    <div className="w-12 h-12 rounded-full bg-aaj-soft text-aaj-royal flex items-center justify-center mb-6">
+                      <Icon className="w-6 h-6" aria-hidden="true" />
+                    </div>
+                    <h3 className="text-sm font-black uppercase tracking-wider text-aaj-dark mb-3">
+                      {svc.title}
+                    </h3>
+                    <p className="text-sm text-aaj-gray font-medium leading-relaxed">{svc.description}</p>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
+
         <h2 className="text-[12px] uppercase tracking-[2px] text-aaj-gray font-bold mb-12 flex items-center gap-4">
           {content.categoriesTitle} <span className="flex-1 h-px bg-aaj-border"></span>
         </h2>
