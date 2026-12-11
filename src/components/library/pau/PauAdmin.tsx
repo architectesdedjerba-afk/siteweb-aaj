@@ -10,9 +10,13 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Download, Loader2, Map as MapIcon, Pencil, PlusCircle, Save, Trash2, Upload, X } from 'lucide-react';
+import { Check, Copy, Download, Loader2, Map as MapIcon, Pencil, PlusCircle, Save, Trash2, Upload, X } from 'lucide-react';
 import { useToast } from '../../../lib/toast';
 import {
+  CORTOBA_EXPORT_SNIPPET,
+  importCortobaBundle,
+  readCortobaBundle,
+  type CortobaImportLine,
   PAU_PART_LABELS,
   PAU_REG_CHAMPS,
   countPauFeatures,
@@ -201,6 +205,8 @@ export const PauAdmin = ({ docs }: { docs: any[] }) => {
           Ajouter une carte
         </button>
       </div>
+
+      <CortobaImport existing={cartes} onDone={reload} />
 
       {editing &&
         createPortal(
@@ -639,5 +645,133 @@ const PauEditModal = ({
         </div>
       </div>
     </div>
+  );
+};
+
+const STATUS_LABEL: Record<CortobaImportLine['status'], [string, string]> = {
+  cree: ['Créée', 'text-green-700'],
+  maj: ['Mise à jour', 'text-aaj-royal'],
+  ignore: ['Ignorée', 'text-aaj-gray'],
+  erreur: ['Erreur', 'text-red-600'],
+};
+
+/** Import groupé des cartes de la plateforme Cortoba (script + fichier JSON). */
+const CortobaImport = ({ existing, onDone }: { existing: PauCarte[]; onDone: () => void }) => {
+  const toast = useToast();
+  const [copied, setCopied] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [report, setReport] = useState<CortobaImportLine[] | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(CORTOBA_EXPORT_SNIPPET);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      toast.error('Copie impossible : sélectionnez le script ci-dessous et copiez-le');
+    }
+  };
+
+  const run = async (file: File) => {
+    setReport(null);
+    try {
+      const cartes = await readCortobaBundle(file);
+      const known = new Set(existing.map((c) => c.id));
+      const upd = cartes.filter((c) => known.has(c.id)).map((c) => c.nom);
+      if (
+        !window.confirm(
+          `${cartes.length} carte(s) dans le fichier.` +
+            (upd.length ? `\n\nDéjà présentes, elles seront mises à jour (couches, règlement, calage) :\n- ${upd.join('\n- ')}` : '') +
+            '\n\nContinuer ?'
+        )
+      )
+        return;
+      setBusy('Import…');
+      const r = await importCortobaBundle(cartes, existing, setBusy);
+      setReport(r);
+      onDone();
+      const ok = r.filter((l) => l.status === 'cree' || l.status === 'maj').length;
+      toast.success(`${ok} carte(s) importée(s) depuis Cortoba`);
+    } catch (e: any) {
+      toast.error(e?.message || 'Import impossible');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <details className="mt-6 border border-aaj-border rounded bg-slate-50">
+      <summary className="cursor-pointer px-4 py-3 text-[10px] font-black uppercase tracking-widest text-aaj-royal">
+        Importer toutes les cartes de la plateforme Cortoba
+      </summary>
+      <div className="px-4 pb-4 space-y-4 text-[11px] text-aaj-dark">
+        <ol className="list-decimal ml-5 space-y-2 leading-relaxed">
+          <li>
+            Ouvrez la plateforme Cortoba (connecté en administrateur), puis la console du navigateur
+            (<b>F12</b> → onglet <b>Console</b>).
+          </li>
+          <li>
+            Collez ce script et validez avec Entrée. Il ne modifie rien sur Cortoba : il télécharge le
+            fichier <b>cartes-pau-cortoba.json</b> (zones, voirie, textes, règlement et calage de
+            chaque carte).
+            <div className="mt-2 flex items-start gap-2">
+              <pre className="flex-1 min-w-0 max-h-28 overflow-auto bg-white border border-aaj-border rounded p-2 text-[10px] leading-snug select-all">
+                {CORTOBA_EXPORT_SNIPPET}
+              </pre>
+              <button
+                type="button"
+                onClick={copy}
+                className="shrink-0 inline-flex items-center gap-1.5 px-3 py-1.5 border border-aaj-border bg-white rounded text-[10px] font-black uppercase tracking-widest hover:border-aaj-royal hover:text-aaj-royal"
+              >
+                {copied ? <Check size={12} /> : <Copy size={12} />} {copied ? 'Copié' : 'Copier'}
+              </button>
+            </div>
+          </li>
+          <li>
+            Importez le fichier ici. Les cartes déjà présentes (même identifiant) sont mises à jour ;
+            leurs documents liés sont conservés.
+          </li>
+        </ol>
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            disabled={!!busy}
+            onClick={() => fileRef.current?.click()}
+            className="inline-flex items-center gap-2 bg-aaj-dark text-white px-4 py-2.5 rounded text-[10px] font-black uppercase tracking-widest hover:bg-aaj-royal disabled:bg-aaj-gray"
+          >
+            {busy ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
+            Importer cartes-pau-cortoba.json
+          </button>
+          {busy && <span className="text-aaj-gray">{busy}</span>}
+          <input
+            ref={fileRef}
+            type="file"
+            accept=".json"
+            className="hidden"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = '';
+              if (f) run(f);
+            }}
+          />
+        </div>
+        {report && (
+          <table className="w-full bg-white border border-aaj-border rounded">
+            <tbody>
+              {report.map((l, i) => (
+                <tr key={i} className="border-t border-aaj-border first:border-t-0">
+                  <td className="px-3 py-2 font-black uppercase tracking-wider whitespace-nowrap">{l.nom}</td>
+                  <td className={`px-3 py-2 font-bold whitespace-nowrap ${STATUS_LABEL[l.status][1]}`}>
+                    {STATUS_LABEL[l.status][0]}
+                  </td>
+                  <td className="px-3 py-2 text-aaj-gray">{l.detail}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
+    </details>
   );
 };
