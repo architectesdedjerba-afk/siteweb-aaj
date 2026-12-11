@@ -77,6 +77,46 @@ const NOTIFICATION_DEFAULTS = [
             "<p>{{:adminLink}}</p>",
     ],
 
+    'partner_application_accepted' => [
+        'enabled' => true,
+        'extraRecipients' => [],
+        'subject' => 'Votre proposition de partenariat AAJ a été acceptée',
+        'html' =>
+            "<p>Bonjour {{contactName}},</p>" .
+            "<p>Nous avons le plaisir de vous informer que la proposition de partenariat " .
+            "de <strong>{{company}}</strong> ({{sponsorshipType}}) a été acceptée par " .
+            "l'Association des Architectes de Jerba.</p>" .
+            "{{:personalMessage}}" .
+            "<p>En tant que partenaire de l'AAJ, vous pourrez bénéficier, en plus de " .
+            "la bannière publicitaire sur nos supports :</p>" .
+            "<ul>" .
+            "<li><strong>Un service de communication pour vos événements</strong> : " .
+            "l'AAJ relaie et promeut elle-même vos événements auprès des architectes, " .
+            "et prend en charge le système d'inscription des participants ;</li>" .
+            "<li><strong>La location du siège de l'AAJ</strong> pour accueillir vos " .
+            "événements (présentations, formations, rencontres professionnelles).</li>" .
+            "</ul>" .
+            "<p>Un membre de notre équipe vous contactera très prochainement pour " .
+            "convenir des modalités du partenariat.</p>" .
+            "<p>Merci pour votre soutien.</p>" .
+            "<p>— L'équipe AAJ</p>",
+    ],
+
+    'partner_application_rejected' => [
+        'enabled' => true,
+        'extraRecipients' => [],
+        'subject' => 'Votre proposition de partenariat AAJ',
+        'html' =>
+            "<p>Bonjour {{contactName}},</p>" .
+            "<p>Nous vous remercions pour l'intérêt que <strong>{{company}}</strong> " .
+            "porte à l'Association des Architectes de Jerba.</p>" .
+            "<p>Après examen, nous ne sommes malheureusement pas en mesure de donner " .
+            "suite à votre proposition de partenariat pour le moment.</p>" .
+            "{{:personalMessage}}" .
+            "<p>N'hésitez pas à nous solliciter à nouveau pour de futures collaborations.</p>" .
+            "<p>— L'équipe AAJ</p>",
+    ],
+
     'password_reset' => [
         'enabled' => true,
         'extraRecipients' => [],
@@ -223,6 +263,20 @@ const NOTIFICATION_VARS = [
         ['key' => 'sponsorshipType', 'desc' => 'Type de sponsoring'],
         ['key' => 'nl2br:message', 'desc' => 'Message libre (avec sauts de ligne)'],
         ['key' => ':adminLink', 'desc' => "Lien HTML vers l'espace adhérents (admin uniquement)"],
+    ],
+    'partner_application_accepted' => [
+        ['key' => 'contactName', 'desc' => 'Nom du contact'],
+        ['key' => 'company', 'desc' => 'Société'],
+        ['key' => 'email', 'desc' => 'Email du contact'],
+        ['key' => 'sponsorshipType', 'desc' => 'Niveau de partenariat'],
+        ['key' => ':personalMessage', 'desc' => "Message personnel saisi lors de la décision (vide si aucun)"],
+    ],
+    'partner_application_rejected' => [
+        ['key' => 'contactName', 'desc' => 'Nom du contact'],
+        ['key' => 'company', 'desc' => 'Société'],
+        ['key' => 'email', 'desc' => 'Email du contact'],
+        ['key' => 'sponsorshipType', 'desc' => 'Niveau de partenariat'],
+        ['key' => ':personalMessage', 'desc' => "Message personnel saisi lors de la décision (vide si aucun)"],
     ],
     'password_reset' => [
         ['key' => 'name', 'desc' => "Nom de l'utilisateur"],
@@ -441,6 +495,15 @@ function notification_sample_vars(string $event, string $siteUrl = ''): array
                 'sponsorshipType' => 'Or',
                 'message' => "Bonjour,\nNous serions ravis de soutenir l'AAJ.",
                 'adminLink' => $adminLink,
+            ];
+        case 'partner_application_accepted':
+        case 'partner_application_rejected':
+            return [
+                'contactName' => 'Karim Trabelsi',
+                'company' => 'Trabelsi & Associés',
+                'email' => 'karim@trabelsi.tn',
+                'sponsorshipType' => 'Partenariat Or',
+                'personalMessage' => "<p><strong>Message de l'équipe :</strong><br>Merci pour votre proposition.</p>",
             ];
         case 'password_reset':
             return [

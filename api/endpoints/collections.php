@@ -331,6 +331,8 @@ function build_specs(): array
         'beforeInsert' => function (array $p): array {
             $u = current_user();
             $p = partner_ads_whitelist($p, partner_ads_is_manager($u) ? ['partnerId'] : []);
+            // Quota par niveau (Platine / Or / Argent) — les gestionnaires n'y sont pas soumis.
+            if ($u && !partner_ads_is_manager($u)) partner_ads_enforce_quota($u['uid']);
             $p['ownerUid'] = $u['uid'] ?? null;
             $p['status'] = 'pending';
             // Le dépôt d'un gestionnaire est publié directement.
@@ -392,6 +394,11 @@ function build_specs(): array
                 $statusReq = $patch['status'] ?? null;
                 unset($patch['status']);
                 $contentChanged = count($patch) > 0;
+                // Repasser en validation une pub qui ne comptait pas (pause,
+                // refus) consomme une place du quota.
+                $becomesActive = ($contentChanged || $statusReq === 'pending')
+                    && !in_array($r['status'], ['pending', 'approved'], true);
+                if ($becomesActive) partner_ads_enforce_quota($u['uid'], (string)$r['id']);
                 if ($contentChanged) {
                     partner_ads_validate(array_merge(partner_ads_row_to_payload($r), $patch), false);
                     // Toute modification repasse en validation.
@@ -1192,6 +1199,19 @@ function build_specs(): array
         'afterInsert' => function (array $row, array $view, array $payload): void {
             notify_partner_application($view);
         },
+        // Email au demandeur quand le statut passe à accepted / rejected.
+        // Le front peut passer notifyApplicant=false pour ne pas l'envoyer,
+        // et decisionMessage pour ajouter un message personnel.
+        'afterUpdate' => function (array $u, array $before, array $after, array $view, array $patch): ?array {
+            $old = (string)($before['status'] ?? '');
+            $new = (string)($after['status'] ?? '');
+            if ($old === $new || !in_array($new, ['accepted', 'rejected'], true)) return null;
+            if (array_key_exists('notifyApplicant', $patch) && !$patch['notifyApplicant']) {
+                return ['emailSent' => false];
+            }
+            $msg = isset($patch['decisionMessage']) ? mb_substr((string)$patch['decisionMessage'], 0, 5000) : '';
+            return ['emailSent' => notify_partner_decision($view, $new, $msg)];
+        },
         'canList' => fn(?array $u) => $u && (is_admin($u) || user_has_permission($u, 'partners_manage')),
         'canGet'  => fn(?array $u, array $r) => $u && (is_admin($u) || user_has_permission($u, 'partners_manage')),
         'canCreate' => fn(?array $u, array $p) => true,
@@ -1774,14 +1794,22 @@ function update_one(array $spec, string $id): void
 
     $get->execute([$id]);
     $freshRow = $get->fetch();
+    $view = ($spec['toView'])($freshRow);
+
+    // Hook optionnel après mise à jour : ($user, $avant, $après, $view, $patch).
+    // Peut renvoyer un tableau fusionné dans la réponse (ex. emailSent).
+    // Ne bloque jamais la réponse.
+    $extra = [];
     if (isset($spec['afterUpdate'])) {
         try {
-            ($spec['afterUpdate'])($user, $row, $freshRow);
+            $res = ($spec['afterUpdate'])($user, $row, $freshRow, $view, $patch);
+            if (is_array($res)) $extra = $res;
         } catch (Throwable $e) {
             error_log('afterUpdate hook failed for ' . $spec['table'] . ': ' . $e->getMessage());
         }
     }
-    json_response(['item' => ($spec['toView'])($freshRow)]);
+
+    json_response(array_merge(['item' => $view], $extra));
 }
 
 function delete_one(array $spec, string $id): void
@@ -1958,6 +1986,47 @@ function partner_ads_validate(array $p, bool $isCreate): void
     }
     if (mb_strlen((string)($p['ctaLabel'] ?? '')) > 40) json_error('invalid_input', 'Libellé du bouton trop long.', 400);
     if (mb_strlen((string)($p['promoCode'] ?? '')) > 40) json_error('invalid_input', 'Code promo trop long.', 400);
+}
+
+/**
+ * Nombre maximal de publicités actives (en ligne ou en validation, non
+ * expirées) par niveau de partenaire. Miroir : src/lib/partnerAds.ts.
+ */
+const PARTNER_AD_QUOTAS = ['Platine' => 3, 'Or' => 2, 'Argent' => 1];
+const PARTNER_AD_DEFAULT_QUOTA = 1;
+
+function partner_ads_quota_for_tier(?string $tier): int
+{
+    return PARTNER_AD_QUOTAS[$tier ?? ''] ?? PARTNER_AD_DEFAULT_QUOTA;
+}
+
+/** Publicités du compte qui occupent une place (pending / approved non expirées). */
+function partner_ads_active_count(string $uid, ?string $excludeId = null): int
+{
+    $stmt = db()->prepare(
+        "SELECT COUNT(*) FROM partner_ads
+          WHERE owner_uid = ? AND status IN ('pending', 'approved')
+            AND (ends_at IS NULL OR ends_at = '' OR ends_at >= ?)
+            AND id <> ?"
+    );
+    $stmt->execute([$uid, gmdate('Y-m-d'), $excludeId ?? '']);
+    return (int)$stmt->fetchColumn();
+}
+
+function partner_ads_enforce_quota(string $uid, ?string $excludeId = null): void
+{
+    $partner = partner_ads_load_partner_for_account($uid);
+    $tier = $partner['level'] ?? ($partner['category'] ?? null);
+    $quota = partner_ads_quota_for_tier($tier);
+    if (partner_ads_active_count($uid, $excludeId) >= $quota) {
+        json_error(
+            'quota_exceeded',
+            'Quota atteint : ' . $quota . ' publicité' . ($quota > 1 ? 's' : '') . ' active'
+                . ($quota > 1 ? 's' : '') . ' maximum' . ($tier ? " pour le niveau $tier" : '')
+                . '. Mettez en pause ou supprimez une publicité pour en publier une autre.',
+            409
+        );
+    }
 }
 
 /** Publiée et dans sa période de diffusion. */

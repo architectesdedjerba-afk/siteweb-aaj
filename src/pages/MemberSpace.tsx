@@ -196,7 +196,6 @@ import {
   type PageComiteContent,
 } from '../lib/pageContent';
 import { isCotisationUpToDate, isCotisationInGrace } from '../lib/cotisation';
-import { PartnerApplicationsPanel } from '../components/PartnerApplicationsPanel';
 import { MembersAdminList } from '../components/admin/MembersAdminList';
 
 /**

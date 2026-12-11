@@ -26,6 +26,7 @@ import { useToast } from '../../lib/toast';
 import {
   AD_COLLECTION,
   AD_KIND_LABEL,
+  adQuotaForTier,
   adSchedule,
   formatAdDate,
   safeAdLink,
@@ -124,7 +125,7 @@ const PartnerAccessPanel = ({ canCreateAccounts }: { canCreateAccounts: boolean 
             <div className="flex-1 min-w-0">
               <p className="font-black uppercase tracking-tight text-sm truncate">{p.name}</p>
               <p className="text-[10px] font-bold uppercase tracking-widest text-aaj-gray">
-                {p.level || '—'}
+                {p.level || 'Sans niveau'} · {adQuotaForTier(p.level)} pub(s) active(s) max
               </p>
             </div>
             {p.accountUid ? (

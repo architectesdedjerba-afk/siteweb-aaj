@@ -81,6 +81,8 @@ function notifications_label(string $event): string
     static $labels = [
         'membership_application' => "Demande d'adhésion",
         'partner_application'    => 'Proposition de partenariat',
+        'partner_application_accepted' => 'Partenariat accepté (email au demandeur)',
+        'partner_application_rejected' => 'Partenariat refusé (email au demandeur)',
         'password_reset'         => 'Réinitialisation du mot de passe',
         'account_created'        => 'Compte créé (bienvenue)',
         'unesco_permit_review_requested' => 'UNESCO — nouvelle demande à instruire',
@@ -239,16 +241,23 @@ function notif_cotisation_reminder(): void
     );
     $stmt->execute($uids);
 
+    // Délai de grâce (1er janvier – 31 mars, cf. src/lib/cotisation.ts) :
+    // un adhérent à jour de l'année précédente n'est pas relancé pour
+    // l'année en cours tant que le délai court.
+    $tunisNow = new DateTimeImmutable('now', new DateTimeZone('Africa/Tunis'));
+    $inGrace = $year === (int)$tunisNow->format('Y') && (int)$tunisNow->format('n') <= 3;
+
     $sent = 0; $failed = 0; $skipped = 0;
     while ($row = $stmt->fetch()) {
         $cot = !empty($row['cotisations']) ? json_decode((string)$row['cotisations'], true) : [];
         if (($row['status'] ?? '') !== 'active'
             || in_array((string)$row['role'], COTISATION_REMINDER_NON_MEMBER_ROLES, true)
-            || !empty($cot[(string)$year]['paid'])) {
+            || !empty($cot[(string)$year]['paid'])
+            || ($inGrace && !empty($cot[(string)($year - 1)]['paid']))) {
             $skipped++;
             continue;
         }
-        $ok = send_cotisation_reminder($row, $year, $year <= (int)gmdate('Y'));
+        $ok = send_cotisation_reminder($row, $year, $year <= (int)$tunisNow->format('Y'));
         create_notification((string)$row['uid'], [
             'type'     => 'cotisation_reminder',
             'title'    => "Cotisation $year à régler",

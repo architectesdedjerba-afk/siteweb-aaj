@@ -253,3 +253,44 @@ function notify_partner_application(array $app): void
         'data'     => ['applicationId' => $app['id'] ?? null, 'email' => $contactEmail],
     ]);
 }
+
+/**
+ * Email au demandeur quand une proposition de partenariat est acceptée ou
+ * refusée. Modèles éditables : partner_application_accepted / _rejected.
+ * Retourne true si un email est parti.
+ */
+function notify_partner_decision(array $app, string $status, string $personalMessage = ''): bool
+{
+    $event = $status === 'accepted' ? 'partner_application_accepted'
+        : ($status === 'rejected' ? 'partner_application_rejected' : '');
+    if ($event === '' || !notification_event_enabled($event)) return false;
+
+    $email = trim((string)($app['email'] ?? ''));
+    if ($email === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) return false;
+
+    static $levels = ['platine' => 'Partenariat Platine', 'or' => 'Partenariat Or',
+        'argent' => 'Partenariat Argent', 'autre' => 'Partenariat spécifique'];
+    $type = (string)($app['sponsorshipType'] ?? '');
+
+    $personalMessage = trim($personalMessage);
+    $block = $personalMessage === '' ? '' :
+        "<p><strong>Message de l'équipe :</strong><br>" .
+        nl2br(htmlspecialchars($personalMessage, ENT_QUOTES, 'UTF-8')) . '</p>';
+
+    $vars = [
+        'contactName'     => (string)($app['contactName'] ?? ''),
+        'company'         => (string)($app['companyName'] ?? ''),
+        'email'           => $email,
+        'sponsorshipType' => $levels[$type] ?? $type,
+        'personalMessage' => $block,
+    ];
+    $subject = notification_render($event, 'subject', $vars);
+    $html    = notification_render($event, 'html', $vars);
+    $ok = (bool)send_mail($email, $vars['contactName'], $subject, $html);
+
+    // Copie éventuelle aux destinataires supplémentaires configurés.
+    foreach (notification_extra_recipients($event) as $cc) {
+        send_mail($cc, '', '[Copie] ' . $subject, $html);
+    }
+    return $ok;
+}

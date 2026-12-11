@@ -796,6 +796,60 @@ SQL);
 }
 
 /**
+ * Migration 023 — Cartes PAU interactives (Bibliothèque).
+ * Tables des cartes et de leurs couches GeoJSON. À la création, reprise des
+ * PAU Djerba Midoun et Houmt Souk fournis dans api/data/pau (données issues
+ * de la plateforme Cortoba).
+ */
+function migration_023_pau_tables(): void
+{
+    $pdo = db();
+    $fresh = !table_exists('pau_cartes');
+    $pdo->exec(<<<'SQL'
+CREATE TABLE IF NOT EXISTS pau_cartes (
+  id          VARCHAR(40)  NOT NULL,
+  nom         VARCHAR(150) NOT NULL,
+  commune     VARCHAR(100) NULL,
+  actif       TINYINT(1)   NOT NULL DEFAULT 1,
+  ordre       INT          NOT NULL DEFAULT 0,
+  reglement   MEDIUMTEXT   NULL,
+  doc_ids     TEXT         NULL,
+  calage      VARCHAR(255) NULL,
+  created_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+SQL);
+    $pdo->exec(<<<'SQL'
+CREATE TABLE IF NOT EXISTS pau_couches (
+  pau_id      VARCHAR(40) NOT NULL,
+  part        VARCHAR(20) NOT NULL,
+  data        LONGTEXT    NOT NULL,
+  updated_at  DATETIME    NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  PRIMARY KEY (pau_id, part)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+SQL);
+    if (!$fresh) return;
+
+    $dir = __DIR__ . '/../data/pau';
+    $seeds = [
+        ['midoun', 'PAU Djerba Midoun', 'Midoun', 0, 'pau-midoun'],
+        ['houmt-souk', 'PAU Djerba Houmt Souk', 'Houmt Souk', 1, 'pau-houmt-souk'],
+    ];
+    $insCarte = $pdo->prepare('INSERT IGNORE INTO pau_cartes (id, nom, commune, actif, ordre, reglement, doc_ids) VALUES (?, ?, ?, 1, ?, ?, ?)');
+    $insCouche = $pdo->prepare('INSERT IGNORE INTO pau_couches (pau_id, part, data) VALUES (?, ?, ?)');
+    foreach ($seeds as [$id, $nom, $commune, $ordre, $base]) {
+        if (!is_file("$dir/$base.json")) continue;
+        $reg = @file_get_contents("$dir/$base-reglement.json");
+        $insCarte->execute([$id, $nom, $commune, $ordre, $reg !== false ? $reg : null, '[]']);
+        foreach (['zones' => "$base.json", 'voirie' => "$base-voirie.json", 'textes' => "$base-textes.json"] as $part => $file) {
+            $data = @file_get_contents("$dir/$file");
+            if ($data !== false && $data !== '') $insCouche->execute([$id, $part, $data]);
+        }
+    }
+}
+
+/**
  * Migration 019 — backfill `ads_manage` sur le rôle admin existant (le rôle
  * « partner » est créé par seed_default_roles_if_missing). On n'ajoute que
  * les clés absentes pour préserver les réglages du super-admin.
@@ -960,7 +1014,7 @@ SQL);
  * Migration 023 — colonnes des rappels J-7 / J-1 sur `calls`
  * (voir api/lib/calls.php → run_call_deadline_reminders).
  */
-function migration_023_call_reminders(): void
+function migration_024_call_reminders(): void
 {
     if (!table_exists('calls')) return;
     if (!column_exists('calls', 'reminder_7_sent_at')) {
@@ -1086,7 +1140,12 @@ function run_auto_migrations(): void
         error_log('[migrations] ' . $e->getMessage());
     }
     try {
-        migration_023_call_reminders();
+        migration_023_pau_tables();
+    } catch (Throwable $e) {
+        error_log('[migrations] ' . $e->getMessage());
+    }
+    try {
+        migration_024_call_reminders();
     } catch (Throwable $e) {
         error_log('[migrations] ' . $e->getMessage());
     }

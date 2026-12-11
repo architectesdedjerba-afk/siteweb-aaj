@@ -52,6 +52,19 @@ export const AD_STATUS_META: Record<PartnerAdStatus, { label: string; className:
   paused: { label: 'En pause', className: 'bg-slate-100 text-slate-600 border-slate-200' },
 };
 
+/**
+ * Nombre maximal de publicités actives (en ligne ou en validation, non
+ * expirées) par niveau de partenaire. Miroir de PARTNER_AD_QUOTAS
+ * (api/endpoints/collections.php) — le serveur fait foi.
+ */
+export const AD_QUOTAS: Record<string, number> = { Platine: 3, Or: 2, Argent: 1 };
+export const AD_DEFAULT_QUOTA = 1;
+export const adQuotaForTier = (tier?: string | null) => AD_QUOTAS[tier || ''] ?? AD_DEFAULT_QUOTA;
+
+/** Occupe une place du quota : en validation, ou approuvée et non expirée. */
+export const countsTowardQuota = (ad: PartnerAd) =>
+  ad.status === 'pending' || (ad.status === 'approved' && adSchedule(ad) !== 'expired');
+
 const TIER_RANK: Record<string, number> = { Platine: 0, Or: 1, Argent: 2 };
 
 export const todayIso = () => new Date().toISOString().slice(0, 10);
