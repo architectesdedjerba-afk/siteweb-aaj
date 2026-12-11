@@ -23,6 +23,8 @@ import {
   pauApi,
   readPauLayerFile,
   type PauCalage,
+  type PauAffichage,
+  cleanPauAffichage,
   type PauCarte,
   type PauLayerPart,
   type PauReglement,
@@ -248,6 +250,7 @@ const PauEditModal = ({
   const [actif, setActif] = useState(carte.actif);
   const [docIds, setDocIds] = useState<string[]>(carte.docIds);
   const [calage, setCalage] = useState<PauCalage>(carte.calage);
+  const [affichage, setAffichage] = useState<PauAffichage>(cleanPauAffichage(carte.affichage));
   const [reglement, setReglement] = useState<PauReglement | null>(carte.reglement);
   const [newZone, setNewZone] = useState('');
   const [openZone, setOpenZone] = useState<string | null>(null);
@@ -350,6 +353,7 @@ const PauEditModal = ({
         actif,
         docIds,
         calage,
+        affichage,
         reglement,
       });
       onSaved(item);
@@ -615,6 +619,39 @@ const PauEditModal = ({
                   + Zone
                 </button>
               </div>
+            </div>
+          </div>
+
+          {/* Affichage par défaut */}
+          <div>
+            <div className={`${labelCls} mb-1`}>Affichage par défaut</div>
+            <p className="text-[10px] text-aaj-gray mb-2">
+              Réglages de cette carte sur la carte de la Bibliothèque. Chaque membre peut ensuite les
+              ajuster pour lui-même. Le fond blanc masque le satellite à l&apos;intérieur du périmètre.
+            </p>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {(
+                [
+                  ['zones', 'Opacité des zones'],
+                  ['image', 'Opacité du plan scanné'],
+                  ['fond', 'Fond blanc'],
+                ] as [keyof PauAffichage, string][]
+              ).map(([k, label]) => (
+                <label key={k} className="space-y-1">
+                  <span className={labelCls}>
+                    {label} · {Math.round(affichage[k] * 100)} %
+                  </span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={affichage[k]}
+                    onChange={(e) => setAffichage((a) => ({ ...a, [k]: parseFloat(e.target.value) }))}
+                    className="w-full accent-aaj-royal"
+                  />
+                </label>
+              ))}
             </div>
           </div>
 

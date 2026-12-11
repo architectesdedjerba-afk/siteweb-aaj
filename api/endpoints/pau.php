@@ -99,9 +99,22 @@ function pau_view(array $r, array $layers): array
             'rot' => (float)($cal['rot'] ?? 0),
             'sc' => (float)(($cal['sc'] ?? 1) ?: 1),
         ],
+        'affichage' => pau_affichage(pau_decode($r['affichage'] ?? null, [])),
         // part => { size, updatedAt } ; la version sert à invalider le cache navigateur
         'layers' => (object)$layers,
         'updatedAt' => iso_datetime($r['updated_at'] ?? null),
+    ];
+}
+
+/** Réglages d'affichage par défaut d'une carte (bornés à [0, 1]). */
+function pau_affichage($a): array
+{
+    $a = is_array($a) ? $a : [];
+    $n = fn($k, $d) => max(0.0, min(1.0, isset($a[$k]) && is_numeric($a[$k]) ? (float)$a[$k] : $d));
+    return [
+        'zones' => $n('zones', 0.45),
+        'image' => $n('image', 0.85),
+        'fond' => $n('fond', 0),
     ];
 }
 
@@ -192,6 +205,9 @@ function pau_fields_from_body(array $b): array
             'rot' => (float)($c['rot'] ?? 0),
             'sc' => $sc > 0 ? $sc : 1,
         ]);
+    }
+    if (array_key_exists('affichage', $b)) {
+        $f['affichage'] = json_encode(pau_affichage($b['affichage']));
     }
     return $f;
 }

@@ -53,6 +53,20 @@ export interface PauReglement {
   zones?: Record<string, PauZoneRule>;
 }
 
+/** Réglages d'affichage d'une carte (0 à 1) : zones, plan scanné, fond blanc. */
+export interface PauAffichage {
+  zones: number;
+  image: number;
+  fond: number;
+}
+
+export const PAU_AFFICHAGE_DEFAUT: PauAffichage = { zones: 0.45, image: 0.85, fond: 0 };
+
+export function cleanPauAffichage(a: Partial<PauAffichage> | null | undefined, base = PAU_AFFICHAGE_DEFAUT): PauAffichage {
+  const n = (v: unknown, d: number) => (typeof v === 'number' && isFinite(v) ? Math.max(0, Math.min(1, v)) : d);
+  return { zones: n(a?.zones, base.zones), image: n(a?.image, base.image), fond: n(a?.fond, base.fond) };
+}
+
 export interface PauCarte {
   id: string;
   nom: string;
@@ -62,6 +76,8 @@ export interface PauCarte {
   reglement: PauReglement | null;
   docIds: string[];
   calage: PauCalage;
+  /** Affichage par défaut (réglé par l'admin ; chaque visiteur peut l'ajuster). */
+  affichage?: PauAffichage;
   layers: Partial<Record<PauLayerPart | 'image', { size: number; version: string }>>;
   updatedAt: string | null;
 }

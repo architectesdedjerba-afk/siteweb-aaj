@@ -8,8 +8,15 @@
  */
 
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Crosshair, Download, Eye, EyeOff, FileText, Layers, Map as MapIcon, X } from 'lucide-react';
-import { PAU_REG_CHAMPS, pauApi, type PauCarte, type PauZoneProps } from '../../../lib/pau';
+import { Crosshair, Download, Eye, EyeOff, FileText, Layers, Map as MapIcon, RotateCcw, SlidersHorizontal, X } from 'lucide-react';
+import {
+  PAU_REG_CHAMPS,
+  cleanPauAffichage,
+  pauApi,
+  type PauAffichage,
+  type PauCarte,
+  type PauZoneProps,
+} from '../../../lib/pau';
 import { PauMap, type PauBasemap, type PauLegendEntry } from './PauMap';
 
 export interface PauExplorerHandle {
@@ -24,15 +31,24 @@ interface Props {
 }
 
 const LS_KEY = 'aaj_pau_view';
+/** Réglages personnels par carte (écrasent ceux de l'admin). */
+const LS_CARTES = 'aaj_pau_cartes';
+
+function loadCartePrefs(): Record<string, Partial<PauAffichage>> {
+  try {
+    const v = JSON.parse(localStorage.getItem(LS_CARTES) || '{}');
+    return v && typeof v === 'object' ? v : {};
+  } catch {
+    return {};
+  }
+}
 
 function loadPrefs() {
   try {
     return JSON.parse(localStorage.getItem(LS_KEY) || '{}') as Partial<{
-      opacity: number;
       voirie: boolean;
       textes: boolean;
       image: boolean;
-      imageOpacity: number;
       basemap: PauBasemap;
     }>;
   } catch {
@@ -47,11 +63,11 @@ export const PauExplorer = forwardRef<PauExplorerHandle, Props>(({ docs, onCarte
   const [error, setError] = useState<string | null>(null);
   const [visibleIds, setVisibleIds] = useState<string[]>([]);
   const [focus, setFocus] = useState<{ id: string; nonce: number } | null>(null);
-  const [opacity, setOpacity] = useState(prefs.opacity ?? 0.45);
+  const [cartePrefs, setCartePrefs] = useState(loadCartePrefs);
+  const [reglageOuvert, setReglageOuvert] = useState<string | null>(null);
   const [showVoirie, setShowVoirie] = useState(prefs.voirie ?? false);
   const [showTextes, setShowTextes] = useState(prefs.textes ?? false);
   const [showImage, setShowImage] = useState(prefs.image ?? true);
-  const [imageOpacity, setImageOpacity] = useState(prefs.imageOpacity ?? 0.75);
   const [basemap, setBasemap] = useState<PauBasemap>(prefs.basemap ?? 'satellite');
   const [legends, setLegends] = useState<Record<string, PauLegendEntry[]>>({});
   const [selected, setSelected] = useState<{
@@ -85,18 +101,32 @@ export const PauExplorer = forwardRef<PauExplorerHandle, Props>(({ docs, onCarte
       localStorage.setItem(
         LS_KEY,
         JSON.stringify({
-          opacity,
           voirie: showVoirie,
           textes: showTextes,
           image: showImage,
-          imageOpacity,
           basemap,
         })
       );
+      localStorage.setItem(LS_CARTES, JSON.stringify(cartePrefs));
     } catch {
       /* stockage indisponible */
     }
-  }, [opacity, showVoirie, showTextes, showImage, imageOpacity, basemap]);
+  }, [showVoirie, showTextes, showImage, basemap, cartePrefs]);
+
+  /** Réglages effectifs : défaut de l'admin, puis réglages personnels. */
+  const affichage = useMemo(() => {
+    const out: Record<string, PauAffichage> = {};
+    for (const c of cartes) out[c.id] = cleanPauAffichage(cartePrefs[c.id], cleanPauAffichage(c.affichage));
+    return out;
+  }, [cartes, cartePrefs]);
+  const setReglage = (id: string, k: keyof PauAffichage, v: number) =>
+    setCartePrefs((p) => ({ ...p, [id]: { ...p[id], [k]: v } }));
+  const resetReglage = (id: string) =>
+    setCartePrefs((p) => {
+      const n = { ...p };
+      delete n[id];
+      return n;
+    });
 
   const showCarte = useCallback((id: string) => {
     setVisibleIds((v) => (v.includes(id) ? v : [...v, id]));
@@ -179,34 +209,10 @@ export const PauExplorer = forwardRef<PauExplorerHandle, Props>(({ docs, onCarte
               </button>
             ))}
           </div>
-          <label className="flex items-center gap-2 text-aaj-gray">
-            Opacité
-            <input
-              type="range"
-              min={0}
-              max={1}
-              step={0.05}
-              value={opacity}
-              onChange={(e) => setOpacity(parseFloat(e.target.value))}
-              className="w-24 accent-aaj-royal"
-            />
-          </label>
           {hasImage && (
             <label className="flex items-center gap-1.5 text-aaj-gray cursor-pointer">
               <input type="checkbox" checked={showImage} onChange={(e) => setShowImage(e.target.checked)} />
-              Plan scanné
-              {showImage && (
-                <input
-                  type="range"
-                  min={0.1}
-                  max={1}
-                  step={0.05}
-                  value={imageOpacity}
-                  onChange={(e) => setImageOpacity(parseFloat(e.target.value))}
-                  className="w-16 accent-aaj-royal"
-                  title="Opacité du plan scanné"
-                />
-              )}
+              Plans scannés
             </label>
           )}
           {hasVoirie && (
@@ -231,11 +237,10 @@ export const PauExplorer = forwardRef<PauExplorerHandle, Props>(({ docs, onCarte
             cartes={cartes}
             visibleIds={visibleIds}
             focus={focus}
-            opacity={opacity}
+            affichage={affichage}
             showVoirie={showVoirie}
             showTextes={showTextes}
             showImage={showImage}
-            imageOpacity={imageOpacity}
             basemap={basemap}
             selected={selected ? { carteId: selected.carte.id, zone: selected.props.zone } : null}
             onZoneClick={onZoneClick}
@@ -292,8 +297,11 @@ export const PauExplorer = forwardRef<PauExplorerHandle, Props>(({ docs, onCarte
             {cartes.map((c) => {
               const on = visibleIds.includes(c.id);
               const linked = c.docIds.filter((id) => docsById.has(id)).length;
+              const r = affichage[c.id];
+              const ouvert = reglageOuvert === c.id;
               return (
-                <div key={c.id} className="flex items-center gap-2 px-3 py-2.5">
+                <div key={c.id}>
+                <div className="flex items-center gap-2 px-3 py-2.5">
                   <button
                     type="button"
                     onClick={() => toggleVisible(c.id)}
@@ -316,12 +324,63 @@ export const PauExplorer = forwardRef<PauExplorerHandle, Props>(({ docs, onCarte
                   </div>
                   <button
                     type="button"
+                    onClick={() => setReglageOuvert(ouvert ? null : c.id)}
+                    title="Opacité et fond blanc"
+                    aria-expanded={ouvert}
+                    className={`shrink-0 p-1.5 border rounded hover:text-aaj-royal hover:border-aaj-royal ${
+                      ouvert ? 'border-aaj-royal text-aaj-royal' : 'border-aaj-border text-aaj-gray'
+                    }`}
+                  >
+                    <SlidersHorizontal size={14} />
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => showCarte(c.id)}
                     title="Centrer la carte"
                     className="shrink-0 p-1.5 border border-aaj-border rounded text-aaj-gray hover:text-aaj-royal hover:border-aaj-royal"
                   >
                     <Crosshair size={14} />
                   </button>
+                </div>
+                {ouvert && r && (
+                  <div className="px-3 pb-3 pt-1 space-y-2 bg-slate-50/60">
+                    {(
+                      [
+                        ['zones', 'Zones', !!c.layers.zones],
+                        ['image', 'Plan scanné', !!c.layers.image],
+                        ['fond', 'Fond blanc', true],
+                      ] as [keyof PauAffichage, string, boolean][]
+                    )
+                      .filter(([, , ok]) => ok)
+                      .map(([k, label]) => (
+                        <label key={k} className="flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-aaj-gray">
+                          <span className="w-24 shrink-0">{label}</span>
+                          <input
+                            type="range"
+                            min={0}
+                            max={1}
+                            step={0.05}
+                            value={r[k]}
+                            onChange={(e) => {
+                              setReglage(c.id, k, parseFloat(e.target.value));
+                              if (!on) toggleVisible(c.id);
+                            }}
+                            className="flex-1 min-w-0 accent-aaj-royal"
+                          />
+                          <span className="w-9 text-right tabular-nums">{Math.round(r[k] * 100)}%</span>
+                        </label>
+                      ))}
+                    {cartePrefs[c.id] && (
+                      <button
+                        type="button"
+                        onClick={() => resetReglage(c.id)}
+                        className="flex items-center gap-1 text-[10px] font-black uppercase tracking-widest text-aaj-gray hover:text-aaj-royal"
+                      >
+                        <RotateCcw size={11} /> Réglages par défaut
+                      </button>
+                    )}
+                  </div>
+                )}
                 </div>
               );
             })}

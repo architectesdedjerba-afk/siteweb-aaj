@@ -21,6 +21,8 @@ import {
   pauImageUrl,
   pauMapply,
   pauTransform,
+  PAU_AFFICHAGE_DEFAUT,
+  type PauAffichage,
   type PauImageCfg,
   type PauImageFit,
   type PauCarte,
@@ -41,12 +43,12 @@ interface Props {
   visibleIds: string[];
   /** Change de valeur pour recentrer la carte sur `focus.id`. */
   focus: { id: string; nonce: number } | null;
-  opacity: number;
+  /** Réglages d'affichage par carte (opacité des zones, du plan scanné, fond blanc). */
+  affichage: Record<string, PauAffichage>;
   showVoirie: boolean;
   showTextes: boolean;
   /** Plan scanné (cartes qui en ont un) */
   showImage: boolean;
-  imageOpacity: number;
   basemap: PauBasemap;
   selected: { carteId: string; zone: string } | null;
   /** Zone cliquée, avec la position du clic dans le conteneur de la carte (px). */
@@ -69,6 +71,8 @@ interface CarteState {
   voirie: L.GeoJSON | null;
   textes: L.GeoJSON | null;
   image: PauImageLayer | null;
+  /** Fond blanc sous la carte (périmètre, sinon emprise du plan scanné). */
+  fond: L.Polygon | null;
   bounds: L.LatLngBounds | null;
   loading: Promise<void> | null;
 }
@@ -83,11 +87,10 @@ export const PauMap = ({
   cartes,
   visibleIds,
   focus,
-  opacity,
+  affichage,
   showVoirie,
   showTextes,
   showImage,
-  imageOpacity,
   basemap,
   selected,
   onZoneClick,
@@ -100,8 +103,10 @@ export const PauMap = ({
   const baseRef = useRef<{ satellite: L.TileLayer; plan: L.TileLayer } | null>(null);
   const statesRef = useRef<Map<string, CarteState>>(new Map());
   // Valeurs courantes lues par les callbacks Leaflet (évite les closures périmées)
-  const live = useRef({ opacity, imageOpacity, selected, onZoneClick, onMapClick, onLegend, cartes });
-  live.current = { opacity, imageOpacity, selected, onZoneClick, onMapClick, onLegend, cartes };
+  const live = useRef({ affichage, selected, onZoneClick, onMapClick, onLegend, cartes });
+  live.current = { affichage, selected, onZoneClick, onMapClick, onLegend, cartes };
+  const reglage = (id: string) => live.current.affichage[id] || PAU_AFFICHAGE_DEFAUT;
+  const fondRenderer = useRef<L.Renderer | null>(null);
   const syncRef = useRef<() => void>(() => {});
 
   // --- Création de la carte -------------------------------------------------
@@ -125,6 +130,11 @@ export const PauMap = ({
     baseRef.current = { satellite, plan };
     map.on('zoomend', () => syncRef.current());
     map.on('click', () => live.current.onMapClick?.());
+    // Fond blanc : sous le plan scanné (mélange « multiply ») et sous les zones.
+    const fp = map.createPane('pauFond');
+    fp.style.zIndex = '340';
+    fp.style.pointerEvents = 'none';
+    fondRenderer.current = L.svg({ pane: 'pauFond' });
     mapRef.current = map;
     // Le conteneur peut changer de taille (onglets animés) : recalcul différé.
     const ro = new ResizeObserver(() => map.invalidateSize());
@@ -156,11 +166,11 @@ export const PauMap = ({
     }
     const sel = live.current.selected;
     const isSel = !!sel && sel.carteId === carteId && sel.zone === p.zone;
-    const op = live.current.opacity;
+    const op = reglage(carteId).zones;
     return {
       color: isSel ? '#0a192f' : p.couleur,
       weight: isSel ? 2.2 : 0.6,
-      opacity: isSel ? 1 : Math.min(0.9, op + 0.3),
+      opacity: isSel ? 1 : op <= 0 ? 0 : Math.min(0.9, op + 0.3),
       fillColor: p.couleur,
       fillOpacity: isSel ? Math.min(0.9, op + 0.25) : op,
     };
@@ -175,6 +185,7 @@ export const PauMap = ({
       // Couches ou calage modifiés : on reconstruit.
       [st.zonesLayer, st.voirie, st.textes].forEach((l) => l && (l as L.GeoJSON).getLayers && map.removeLayer(l));
       if (st.image) map.removeLayer(st.image);
+      if (st.fond) map.removeLayer(st.fond);
       st = undefined;
     }
     if (st) return st;
@@ -185,6 +196,7 @@ export const PauMap = ({
       voirie: null,
       textes: null,
       image: null,
+      fond: null,
       bounds: null,
       loading: null,
     };
@@ -196,7 +208,7 @@ export const PauMap = ({
         const url = pauImageUrl(carte);
         const fit = pauImageFit(cfg);
         if (!cfg || !url || !fit || statesRef.current.get(carte.id) !== fresh) return;
-        fresh.image = new PauImageLayer(url, cfg.w, cfg.h, fit, live.current.imageOpacity);
+        fresh.image = new PauImageLayer(url, cfg.w, cfg.h, fit, reglage(carte.id).image);
       })
       .catch((e) => console.warn('[PAU] plan scanné', carte.id, e));
     const zonesDone = (zonesP || Promise.resolve({ type: 'FeatureCollection', features: [] }))
@@ -252,6 +264,31 @@ export const PauMap = ({
       .catch((e) => console.warn('[PAU] zones', carte.id, e));
     fresh.loading = Promise.all([zonesDone, imageP]).then(() => {
       if (statesRef.current.get(carte.id) !== fresh) return;
+      // Fond blanc : périmètre (avec calage), sinon emprise du plan, sinon des zones
+      let ring: L.LatLng[] | null = null;
+      const perim = fresh.zones?.features.find((f) => f.properties.zone === 'PERIMETRE');
+      if (perim && fresh.zones) {
+        const T = pauTransform(carte.calage, fresh.zones.pivot);
+        ring = perim.geometry.coordinates[0].map((c) => {
+          const t = T(c[0], c[1]);
+          return L.latLng(t[1], t[0]);
+        });
+      } else if (fresh.image) {
+        ring = fresh.image.getCorners();
+      } else if (fresh.bounds) {
+        const b = fresh.bounds;
+        ring = [b.getSouthWest(), b.getNorthWest(), b.getNorthEast(), b.getSouthEast()];
+      }
+      if (ring && ring.length >= 3) {
+        fresh.fond = L.polygon(ring, {
+          pane: 'pauFond',
+          renderer: fondRenderer.current || undefined,
+          interactive: false,
+          stroke: false,
+          fillColor: '#ffffff',
+          fillOpacity: reglage(carte.id).fond,
+        });
+      }
       if (fresh.image) {
         // Découpe au périmètre du PAU (avec le calage des zones), comme Cortoba
         const per = fresh.zones?.features.find((f) => f.properties.zone === 'PERIMETRE');
@@ -313,6 +350,11 @@ export const PauMap = ({
         if (!on && map.hasLayer(l)) map.removeLayer(l);
       };
       toggle(st.zonesLayer, want);
+      if (st.fond) {
+        const on = want && reglage(carte.id).fond > 0;
+        if (on && !map.hasLayer(st.fond)) st.fond.addTo(map);
+        if (!on && map.hasLayer(st.fond)) map.removeLayer(st.fond);
+      }
       if (st.image) {
         const on = want && showImage;
         if (on && !map.hasLayer(st.image)) st.image.addTo(map);
@@ -330,6 +372,7 @@ export const PauMap = ({
       if (!cartes.some((c) => c.id === id)) {
         [st.zonesLayer, st.voirie, st.textes].forEach((l) => l && (l as L.GeoJSON).getLayers && map.removeLayer(l));
         if (st.image) map.removeLayer(st.image);
+        if (st.fond) map.removeLayer(st.fond);
         statesRef.current.delete(id);
       }
     }
@@ -341,15 +384,17 @@ export const PauMap = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cartes, visibleIds, showVoirie, showTextes, showImage]);
 
+  // --- Réglages par carte / sélection ---------------------------------------
   useEffect(() => {
-    for (const st of statesRef.current.values()) st.image?.setOpacity(imageOpacity);
-  }, [imageOpacity]);
-
-  // --- Opacité / sélection --------------------------------------------------
-  useEffect(() => {
-    for (const [id, st] of statesRef.current) st.zonesLayer?.setStyle(zoneStyle(id));
+    for (const [id, st] of statesRef.current) {
+      const r = reglage(id);
+      st.zonesLayer?.setStyle(zoneStyle(id));
+      st.image?.setOpacity(r.image);
+      st.fond?.setStyle({ fillOpacity: r.fond });
+    }
+    sync();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [opacity, selected]);
+  }, [affichage, selected]);
 
   // --- Recentrage -----------------------------------------------------------
   useEffect(() => {
@@ -421,12 +466,15 @@ class PauImageLayer extends L.Layer {
     this.clip = ring && ring.length >= 3 ? ring : null;
     this.reset();
   }
-  getBounds(): L.LatLngBounds {
-    const pts = [[0, 0], [this.w, 0], [this.w, this.h], [0, this.h]].map((p) => {
+  /** Coins de la feuille sur la carte. */
+  getCorners(): L.LatLng[] {
+    return [[0, 0], [this.w, 0], [this.w, this.h], [0, this.h]].map((p) => {
       const q = pauMapply(this.fit.M, p[0], p[1]);
       return L.latLng(q[1], q[0]);
     });
-    return L.latLngBounds(pts);
+  }
+  getBounds(): L.LatLngBounds {
+    return L.latLngBounds(this.getCorners());
   }
   private reset() {
     const map = this._map;
