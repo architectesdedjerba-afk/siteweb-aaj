@@ -10,7 +10,8 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, Copy, Download, Loader2, Map as MapIcon, Pencil, PlusCircle, Save, Trash2, Upload, X } from 'lucide-react';
+import { Check, Copy, Crosshair, Download, FileUp, Loader2, Map as MapIcon, Pencil, PlusCircle, Save, Trash2, Upload, X } from 'lucide-react';
+import { PauPlanImport } from './PauPlanImport';
 import { useToast } from '../../../lib/toast';
 import {
   CORTOBA_EXPORT_SNIPPET,
@@ -257,12 +258,14 @@ const PauEditModal = ({
   const [saving, setSaving] = useState(false);
   const [busyPart, setBusyPart] = useState<PauLayerPart | 'image' | null>(null);
   const regInput = useRef<HTMLInputElement>(null);
+  const [planTool, setPlanTool] = useState<null | 'import' | 'recaler'>(null);
 
   useEffect(() => {
+    if (planTool) return;
     const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     document.addEventListener('keydown', k);
     return () => document.removeEventListener('keydown', k);
-  }, [onClose]);
+  }, [onClose, planTool]);
 
   const planDocs = docs.filter((d) => d.category === "Plan d'Aménagement");
 
@@ -375,6 +378,14 @@ const PauEditModal = ({
       className="fixed inset-0 z-[150] bg-aaj-dark/60 flex items-start justify-center p-4 md:p-8 overflow-auto"
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
     >
+      {planTool && (
+        <PauPlanImport
+          carte={carte}
+          recaler={planTool === 'recaler'}
+          onSaved={onSaved}
+          onClose={() => setPlanTool(null)}
+        />
+      )}
       <div className="bg-white rounded shadow-2xl w-full max-w-4xl">
         <div className="flex items-center justify-between px-6 py-4 border-b border-aaj-border">
           <h3 className="text-lg font-black uppercase tracking-tight">{carte.nom}</h3>
@@ -411,7 +422,17 @@ const PauEditModal = ({
 
           {/* Couches */}
           <div>
-            <div className={`${labelCls} mb-2`}>Couches</div>
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-2">
+              <div className={labelCls}>Couches</div>
+              <button
+                type="button"
+                onClick={() => setPlanTool('import')}
+                disabled={busyPart !== null}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-aaj-dark text-white rounded text-[10px] font-black uppercase tracking-widest hover:bg-aaj-royal"
+              >
+                <FileUp size={12} /> Importer un plan (PDF, DWG, DXF, KMZ, image…)
+              </button>
+            </div>
             <div className="border border-aaj-border rounded divide-y divide-aaj-border">
               {PARTS.map((part) => {
                 const meta = carte.layers[part];
@@ -457,9 +478,17 @@ const PauEditModal = ({
                   <div className="flex-1 min-w-[220px]">
                     <div className="text-xs font-black">Plan scanné</div>
                     <div className="text-[10px] text-aaj-gray">
-                      Importé depuis Cortoba avec son calage — affiché sous les zones, blanc transparent.
+                      Calé sur le satellite — affiché sous les zones, blanc transparent (sauf avec le fond blanc).
                     </div>
                   </div>
+                  <button
+                    type="button"
+                    disabled={busyPart !== null}
+                    onClick={() => setPlanTool('recaler')}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-aaj-border rounded text-[10px] font-black uppercase tracking-widest hover:border-aaj-royal hover:text-aaj-royal"
+                  >
+                    <Crosshair size={12} /> Recaler
+                  </button>
                   <button
                     type="button"
                     disabled={busyPart !== null}

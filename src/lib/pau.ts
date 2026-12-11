@@ -416,7 +416,13 @@ export function pauPolygonContains(rings: number[][][], x: number, y: number): b
 // Import de fichiers (GeoJSON, KML, KMZ)
 // ---------------------------------------------------------------------------
 
-async function readZipKml(buf: ArrayBuffer): Promise<string> {
+interface ZipEntry {
+  name: string;
+  read: () => Promise<Uint8Array>;
+}
+
+/** Entrées d'une archive ZIP / KMZ (stockées ou compressées « deflate »). */
+export function readZipEntries(buf: ArrayBuffer): ZipEntry[] {
   const dv = new DataView(buf);
   const u8 = new Uint8Array(buf);
   let eocd = -1;
@@ -429,6 +435,7 @@ async function readZipKml(buf: ArrayBuffer): Promise<string> {
   if (eocd < 0) throw new Error('Archive KMZ illisible');
   const n = dv.getUint16(eocd + 10, true);
   let p = dv.getUint32(eocd + 16, true);
+  const out: ZipEntry[] = [];
   for (let k = 0; k < n; k++) {
     const method = dv.getUint16(p + 10, true);
     const csize = dv.getUint32(p + 20, true);
@@ -437,20 +444,31 @@ async function readZipKml(buf: ArrayBuffer): Promise<string> {
     const cl = dv.getUint16(p + 32, true);
     const lo = dv.getUint32(p + 42, true);
     const name = new TextDecoder().decode(u8.subarray(p + 46, p + 46 + nl));
-    if (/\.kml$/i.test(name)) {
-      const start = lo + 30 + dv.getUint16(lo + 26, true) + dv.getUint16(lo + 28, true);
-      const data = u8.subarray(start, start + csize);
-      if (method === 0) return new TextDecoder().decode(data);
-      if (method === 8 && typeof DecompressionStream !== 'undefined') {
-        return new Response(
-          new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))
-        ).text();
-      }
-      throw new Error('Compression KMZ non prise en charge par ce navigateur');
-    }
+    out.push({
+      name,
+      read: async () => {
+        const start = lo + 30 + dv.getUint16(lo + 26, true) + dv.getUint16(lo + 28, true);
+        const data = u8.subarray(start, start + csize);
+        if (method === 0) return data;
+        if (method === 8 && typeof DecompressionStream !== 'undefined') {
+          return new Uint8Array(
+            await new Response(
+              new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))
+            ).arrayBuffer()
+          );
+        }
+        throw new Error('Compression KMZ non prise en charge par ce navigateur');
+      },
+    });
     p += 46 + nl + xl + cl;
   }
-  throw new Error('Aucun fichier KML dans le KMZ');
+  return out;
+}
+
+async function readZipKml(buf: ArrayBuffer): Promise<string> {
+  const e = readZipEntries(buf).find((x) => /\.kml$/i.test(x.name));
+  if (!e) throw new Error('Aucun fichier KML dans le KMZ');
+  return new TextDecoder().decode(await e.read());
 }
 
 function kmlToGeoJSON(text: string): { zones: any; lignes: any } {
@@ -535,6 +553,105 @@ export async function readPauLayerFile(file: File, part: PauLayerPart): Promise<
   const g = JSON.parse(await file.text());
   if (!g || !g.type) throw new Error('GeoJSON invalide');
   return g;
+}
+
+/** Plan calé d'un KML (GroundOverlay) : image et coins [lng, lat] NO, NE, SE, SO. */
+export interface PauKmlOverlay {
+  nom: string;
+  blob: Blob | null;
+  href: string;
+  corners: [number, number][];
+}
+
+export interface PauKmlContent {
+  overlays: PauKmlOverlay[];
+  zones: any;
+  lignes: any;
+  nbZones: number;
+  nbLignes: number;
+}
+
+function overlayCorners(go: Element): [number, number][] | null {
+  const quad = go.getElementsByTagNameNS('*', 'LatLonQuad')[0];
+  const num = (el: Element, tag: string) => parseFloat(el.getElementsByTagName(tag)[0]?.textContent || '');
+  if (quad) {
+    // Ordre KML : bas-gauche, bas-droite, haut-droite, haut-gauche
+    const c = (quad.getElementsByTagName('coordinates')[0]?.textContent || '')
+      .trim()
+      .split(/\s+/)
+      .map((t) => t.split(',').map(parseFloat));
+    if (c.length >= 4 && c.every((x) => !isNaN(x[0]) && !isNaN(x[1]))) {
+      return [c[3], c[2], c[1], c[0]].map((x) => [x[0], x[1]] as [number, number]);
+    }
+  }
+  const box = go.getElementsByTagName('LatLonBox')[0];
+  if (!box) return null;
+  const N = num(box, 'north');
+  const S = num(box, 'south');
+  const E = num(box, 'east');
+  const W = num(box, 'west');
+  if ([N, S, E, W].some(isNaN)) return null;
+  const rot = ((num(box, 'rotation') || 0) * Math.PI) / 180;
+  const cx = (E + W) / 2;
+  const cy = (N + S) / 2;
+  const kx = Math.cos((cy * Math.PI) / 180);
+  // Rotation (sens trigonométrique) autour du centre, dans un plan localement isotrope
+  return (
+    [
+      [W, N],
+      [E, N],
+      [E, S],
+      [W, S],
+    ] as [number, number][]
+  ).map(([x, y]) => {
+    const dx = (x - cx) * kx;
+    const dy = y - cy;
+    return [cx + (dx * Math.cos(rot) - dy * Math.sin(rot)) / kx, cy + dx * Math.sin(rot) + dy * Math.cos(rot)];
+  });
+}
+
+/** Lit un KML ou KMZ : plans calés (GroundOverlay), polygones et lignes. */
+export async function readPauKml(file: File): Promise<PauKmlContent> {
+  const isKmz = /\.kmz$/i.test(file.name);
+  let text: string;
+  let entries: ZipEntry[] = [];
+  if (isKmz) {
+    entries = readZipEntries(await file.arrayBuffer());
+    const k = entries.find((x) => /\.kml$/i.test(x.name));
+    if (!k) throw new Error('Aucun fichier KML dans le KMZ');
+    text = new TextDecoder().decode(await k.read());
+  } else {
+    text = await file.text();
+  }
+  const doc = new DOMParser().parseFromString(text, 'text/xml');
+  const overlays: PauKmlOverlay[] = [];
+  for (const go of Array.from(doc.getElementsByTagName('GroundOverlay'))) {
+    const corners = overlayCorners(go);
+    const href = (go.getElementsByTagName('Icon')[0]?.getElementsByTagName('href')[0]?.textContent || '').trim();
+    if (!corners || !href) continue;
+    let blob: Blob | null = null;
+    const clean = decodeURIComponent(href).replace(/^\.?\//, '');
+    const e = entries.find((x) => x.name === clean || x.name === href || decodeURIComponent(x.name) === clean);
+    if (e) {
+      const ext = (clean.split('.').pop() || '').toLowerCase();
+      const type = ext === 'png' ? 'image/png' : ext === 'webp' ? 'image/webp' : ext === 'gif' ? 'image/gif' : 'image/jpeg';
+      blob = new Blob([await e.read()], { type });
+    }
+    overlays.push({
+      nom: (go.getElementsByTagName('name')[0]?.textContent || '').trim(),
+      blob,
+      href,
+      corners,
+    });
+  }
+  const g = kmlToGeoJSON(text);
+  return {
+    overlays,
+    zones: g.zones,
+    lignes: g.lignes,
+    nbZones: g.zones.features.length,
+    nbLignes: g.lignes.geometry.coordinates.length,
+  };
 }
 
 /** Nombre d'éléments d'une couche (affichage dans l'administration). */

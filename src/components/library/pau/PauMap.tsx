@@ -419,7 +419,7 @@ export const PauMap = ({
  * points de Cortoba. Le blanc du scan devient transparent (mélange
  * « multiply » avec le satellite) ; découpe facultative au périmètre.
  */
-class PauImageLayer extends L.Layer {
+export class PauImageLayer extends L.Layer {
   private img: HTMLImageElement | null = null;
   private clip: [number, number][] | null = null;
   constructor(
