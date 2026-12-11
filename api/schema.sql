@@ -278,6 +278,8 @@ CREATE TABLE IF NOT EXISTS calls (
   attachment_file_id   VARCHAR(64)  NULL,
   attachment_file_name VARCHAR(255) NULL,
   status             VARCHAR(16)  NOT NULL DEFAULT 'open',
+  reminder_7_sent_at DATETIME     NULL,
+  reminder_1_sent_at DATETIME     NULL,
   created_by         VARCHAR(64)  NULL,
   created_by_name    VARCHAR(200) NULL,
   created_at         DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,

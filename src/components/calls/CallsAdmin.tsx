@@ -6,7 +6,7 @@
 // Onglet « Gérer les appels » (administration) : publication des appels à
 // candidatures et traitement des candidatures reçues.
 
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import {
   ArrowLeft,
   CheckCircle2,
@@ -45,6 +45,9 @@ interface CallsAdminProps {
   user: User | null;
   userProfile: any;
   onChanged: () => void;
+  /** Ouvre directement le formulaire « Nouvel appel ». */
+  startNew?: boolean;
+  onStartNewHandled?: () => void;
 }
 
 const EMPTY_FORM = {
@@ -379,9 +382,13 @@ const CallForm = ({
 // ------------------------------------------------------------------
 // Onglet principal
 // ------------------------------------------------------------------
-export const CallsAdmin = ({ calls, applications, user, userProfile, onChanged }: CallsAdminProps) => {
+export const CallsAdmin = ({ calls, applications, user, userProfile, onChanged, startNew, onStartNewHandled }: CallsAdminProps) => {
   const toast = useToast();
-  const [editing, setEditing] = useState<any | 'new' | null>(null);
+  const [editing, setEditing] = useState<any | 'new' | null>(startNew ? 'new' : null);
+  useEffect(() => {
+    if (startNew) onStartNewHandled?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [viewCallId, setViewCallId] = useState<string | null>(null);
   const [appFilter, setAppFilter] = useState<'all' | ApplicationStatus>('all');
 

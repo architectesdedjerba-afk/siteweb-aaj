@@ -7,7 +7,7 @@
 // appels publiés par l'association et dépôt de candidatures.
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Building2, CalendarClock, ChevronRight, MapPin, Megaphone, Search } from 'lucide-react';
+import { Building2, CalendarClock, ChevronRight, MapPin, Megaphone, Plus, Search } from 'lucide-react';
 import type { User } from '../../lib/firebase';
 import { CallDetailModal } from './CallDetailModal';
 import {
@@ -31,9 +31,11 @@ interface CallsViewProps {
   onChanged: () => void;
   /** Ouvre directement un appel (lien profond ?open=<callId>). */
   initialOpenId?: string | null;
+  /** Gestionnaires : ouvre le formulaire « Nouvel appel ». */
+  onCreate?: () => void;
 }
 
-export const CallsView = ({ calls, applications, can, user, userProfile, onChanged, initialOpenId }: CallsViewProps) => {
+export const CallsView = ({ calls, applications, can, user, userProfile, onChanged, initialOpenId, onCreate }: CallsViewProps) => {
   const [filter, setFilter] = useState<Filter>('open');
   const [search, setSearch] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -105,6 +107,16 @@ export const CallsView = ({ calls, applications, can, user, userProfile, onChang
             Concours, jurys, expositions, formations… Candidatez directement depuis votre espace.
           </p>
         </div>
+        <div className="flex flex-col sm:flex-row gap-3 w-full md:w-auto">
+        {onCreate && can('calls_manage') && (
+          <button
+            type="button"
+            onClick={onCreate}
+            className="inline-flex items-center justify-center gap-2 bg-aaj-dark text-white px-5 py-3 rounded text-[10px] font-black uppercase tracking-widest hover:bg-aaj-royal transition-all whitespace-nowrap"
+          >
+            <Plus size={14} /> Nouvel appel
+          </button>
+        )}
         <div className="relative w-full md:w-72">
           <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-aaj-gray" />
           <input
@@ -114,6 +126,7 @@ export const CallsView = ({ calls, applications, can, user, userProfile, onChang
             placeholder="Rechercher un appel"
             className="w-full bg-white border border-aaj-border rounded pl-9 pr-3 py-2.5 text-xs font-medium focus:ring-1 focus:ring-aaj-royal outline-none"
           />
+        </div>
         </div>
       </div>
 

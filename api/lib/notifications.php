@@ -213,6 +213,22 @@ const NOTIFICATION_DEFAULTS = [
             "<p><a href=\"{{adminUrl}}\">Traiter la candidature</a></p>",
     ],
 
+    'call_deadline_reminder' => [
+        'enabled' => true,
+        'extraRecipients' => [],
+        'subject' => '[AAJ] Rappel : clôture {{daysLeftLabel}} — {{title}}',
+        'html' =>
+            "<p>Bonjour {{name}},</p>" .
+            "<p>L'appel à candidatures « <strong>{{title}}</strong> » se clôture " .
+            "<strong>{{daysLeftLabel}}</strong> (date limite : {{deadline}}).</p>" .
+            "<p>Vous n'avez pas encore candidaté. Il est encore temps de déposer votre dossier " .
+            "depuis votre espace adhérent.</p>" .
+            "<p><a href=\"{{callUrl}}\">Consulter l'appel et candidater</a></p>" .
+            "<p style='color:#888;font-size:12px'>Vous pouvez désactiver ces rappels dans votre espace " .
+            "adhérent (cloche → Préférences).</p>" .
+            "<p>— L'équipe AAJ</p>",
+    ],
+
     'call_application_status_changed' => [
         'enabled' => true,
         'extraRecipients' => [],
@@ -302,6 +318,16 @@ const NOTIFICATION_VARS = [
         ['key' => 'nl2br:motivation', 'desc' => 'Lettre de motivation'],
         ['key' => 'callUrl', 'desc' => "Lien adhérent vers l'appel"],
         ['key' => 'adminUrl', 'desc' => 'Lien gestionnaire (admin uniquement)'],
+    ],
+    'call_deadline_reminder' => [
+        ['key' => 'name', 'desc' => "Nom de l'adhérent"],
+        ['key' => 'title', 'desc' => "Intitulé de l'appel"],
+        ['key' => 'category', 'desc' => 'Catégorie'],
+        ['key' => 'organizer', 'desc' => 'Organisateur'],
+        ['key' => 'deadline', 'desc' => 'Date limite (jj/mm/aaaa)'],
+        ['key' => 'daysLeft', 'desc' => 'Nombre de jours restants'],
+        ['key' => 'daysLeftLabel', 'desc' => '« dans 7 jours », « demain »…'],
+        ['key' => 'callUrl', 'desc' => "Lien vers l'appel"],
     ],
     'call_application_status_changed' => [
         ['key' => 'name', 'desc' => 'Nom du candidat'],
@@ -508,6 +534,7 @@ function notification_sample_vars(string $event, string $siteUrl = ''): array
         case 'call_published':
         case 'call_application_received':
         case 'call_application_status_changed':
+        case 'call_deadline_reminder':
             $base = rtrim($siteUrl, '/');
             return [
                 'name' => 'Amel Ben Salem',
@@ -521,6 +548,8 @@ function notification_sample_vars(string $event, string $siteUrl = ''): array
                 'motivation' => "Architecte installée à Midoun depuis 8 ans, je souhaite proposer…",
                 'status' => 'accepted',
                 'statusLabel' => 'retenue',
+                'daysLeft' => '7',
+                'daysLeftLabel' => 'dans 7 jours',
                 'callUrl' => $base . '/espace-adherents?tab=calls',
                 'adminUrl' => $base . '/espace-adherents?tab=admin-calls',
             ];
