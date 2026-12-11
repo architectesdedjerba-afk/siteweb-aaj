@@ -389,3 +389,140 @@ export function countPauFeatures(gj: any): number {
   if (g?.type?.startsWith('Multi')) return (g.coordinates || []).length;
   return 1;
 }
+
+// ---------------------------------------------------------------------------
+// Import des cartes de la plateforme Cortoba
+// ---------------------------------------------------------------------------
+
+/**
+ * Script à coller dans la console du navigateur, sur la plateforme Cortoba
+ * (connecté en administrateur). Lecture seule : il télécharge toutes les
+ * cartes PAU (couches, règlement, calage) dans un fichier JSON unique.
+ */
+export const CORTOBA_EXPORT_SNIPPET = `(async () => {
+  const r = await apiFetch('api/pau.php');
+  const cartes = (r && r.data) || [];
+  let cal = {};
+  try { cal = Object.assign({}, typeof getSetting === 'function' ? getSetting('pau_calage', {}) : {}); } catch (e) {}
+  const out = [];
+  for (const c of cartes) {
+    const couches = {};
+    for (const p of ['zones', 'voirie', 'textes']) {
+      if (c.couches && c.couches[p]) {
+        try { couches[p] = await _pauFetchJSON(c.couches[p]); } catch (e) { console.warn(c.nom, p, e); }
+      }
+    }
+    out.push({ id: c.id, nom: c.nom, actif: c.actif, ordre: c.ordre, reglement: c.reglement,
+      calage: cal[c.id] || null, planImage: !!(c.couches && c.couches.image), couches });
+    console.log('Carte exportée :', c.nom, Object.keys(couches).join(', '));
+  }
+  const blob = new Blob([JSON.stringify({ format: 'cortoba-pau', version: 1, date: new Date().toISOString(), cartes: out })], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'cartes-pau-cortoba.json';
+  document.body.appendChild(a); a.click(); a.remove();
+  console.log('Terminé : ' + out.length + ' cartes dans cartes-pau-cortoba.json');
+})();`;
+
+export interface CortobaBundleCarte {
+  id: string;
+  nom: string;
+  actif?: boolean;
+  ordre?: number;
+  reglement?: PauReglement | null;
+  calage?: Partial<PauCalage> | null;
+  planImage?: boolean;
+  couches?: Partial<Record<PauLayerPart, any>>;
+}
+
+export interface CortobaImportLine {
+  nom: string;
+  status: 'cree' | 'maj' | 'ignore' | 'erreur';
+  detail: string;
+}
+
+/** Lit le fichier produit par CORTOBA_EXPORT_SNIPPET. */
+export async function readCortobaBundle(file: File): Promise<CortobaBundleCarte[]> {
+  const j = JSON.parse(await file.text());
+  if (!j || j.format !== 'cortoba-pau' || !Array.isArray(j.cartes)) {
+    throw new Error('Fichier non reconnu : utilisez le fichier « cartes-pau-cortoba.json » exporté depuis Cortoba');
+  }
+  return j.cartes as CortobaBundleCarte[];
+}
+
+function cleanCalage(c?: Partial<PauCalage> | null): PauCalage {
+  const n = (v: unknown, d: number) => (typeof v === 'number' && isFinite(v) ? v : Number(v) || d);
+  return { dx: n(c?.dx, 0), dy: n(c?.dy, 0), rot: n(c?.rot, 0), sc: n(c?.sc, 1) || 1 };
+}
+
+function guessCommune(nom: string): string {
+  const s = nom.replace(/^\s*(PAU|PAT|PA)\s+/i, '').replace(/^Djerba\s+/i, '').replace(/\s+(\d{4}|P\d+)\s*$/i, '');
+  return s.trim();
+}
+
+/**
+ * Crée ou met à jour les cartes AAJ à partir de l'export Cortoba (même
+ * identifiant). Conserve la commune et les documents liés des cartes
+ * existantes ; remplace couches, règlement et calage.
+ */
+export async function importCortobaBundle(
+  cartes: CortobaBundleCarte[],
+  existing: PauCarte[],
+  onProgress: (msg: string) => void
+): Promise<CortobaImportLine[]> {
+  const report: CortobaImportLine[] = [];
+  const byId = new Map(existing.map((c) => [c.id, c]));
+  for (const src of cartes) {
+    const nom = String(src.nom || src.id || 'Carte');
+    const couches = src.couches || {};
+    if (!couches.zones || !countPauFeatures(couches.zones)) {
+      report.push({
+        nom,
+        status: 'ignore',
+        detail: src.planImage
+          ? 'Plan scanné sans zones tracées : tracez les zones dans Cortoba puis réexportez'
+          : 'Aucune zone',
+      });
+      continue;
+    }
+    onProgress(`${nom}…`);
+    try {
+      const fields: Partial<PauCarte> = {
+        nom,
+        actif: src.actif !== false,
+        ordre: Number(src.ordre) || 0,
+        calage: cleanCalage(src.calage),
+      };
+      if (src.reglement && typeof src.reglement === 'object') fields.reglement = src.reglement;
+      const prev = byId.get(src.id);
+      const item = prev
+        ? (await pauApi.update(prev.id, fields)).item
+        : (await pauApi.create({ ...fields, id: src.id, commune: guessCommune(nom) })).item;
+      const errors: string[] = [];
+      const done: string[] = [];
+      for (const part of ['zones', 'voirie', 'textes'] as PauLayerPart[]) {
+        const gj = couches[part];
+        if (!gj) continue;
+        onProgress(`${nom} : ${PAU_PART_LABELS[part]}…`);
+        try {
+          await pauApi.putLayer(item.id, part, gj);
+          done.push(PAU_PART_LABELS[part].toLowerCase());
+        } catch (e: any) {
+          errors.push(`${PAU_PART_LABELS[part]} : ${e?.message || 'échec'}`);
+        }
+      }
+      const nz = Object.keys(src.reglement?.zones || {}).length;
+      report.push({
+        nom,
+        status: errors.length ? 'erreur' : prev ? 'maj' : 'cree',
+        detail:
+          [done.length ? done.join(', ') : '', nz ? `règlement ${nz} zones` : 'sans règlement', ...errors]
+            .filter(Boolean)
+            .join(' · '),
+      });
+    } catch (e: any) {
+      report.push({ nom, status: 'erreur', detail: e?.message || 'échec' });
+    }
+  }
+  return report;
+}
