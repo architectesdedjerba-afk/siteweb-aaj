@@ -1037,6 +1037,19 @@ function migration_025_pau_affichage(): void
     }
 }
 
+/**
+ * Migration 027 — emplacements et formats par publicité (bannière, vitrine,
+ * menu latéral) : JSON { banner: {enabled, format, fit, bg, imageUrl?,
+ * imageFileId?}, ... }. NULL = tous les emplacements au format par défaut.
+ */
+function migration_027_partner_ads_placements(): void
+{
+    if (!table_exists('partner_ads')) return;
+    if (!column_exists('partner_ads', 'placements')) {
+        db()->exec('ALTER TABLE `partner_ads` ADD COLUMN `placements` JSON NULL AFTER `ends_at`');
+    }
+}
+
 function run_auto_migrations(): void
 {
     try {
@@ -1163,6 +1176,11 @@ function run_auto_migrations(): void
     }
     try {
         migration_025_pau_affichage();
+    } catch (Throwable $e) {
+        error_log('[migrations] ' . $e->getMessage());
+    }
+    try {
+        migration_027_partner_ads_placements();
     } catch (Throwable $e) {
         error_log('[migrations] ' . $e->getMessage());
     }

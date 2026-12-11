@@ -28,6 +28,8 @@ export interface PartnerAd {
   promoCode?: string | null;
   startsAt?: string | null;
   endsAt?: string | null;
+  /** Emplacements / formats ; null = tous les emplacements, format par défaut. */
+  placements?: AdPlacements | null;
   status: PartnerAdStatus;
   ownerUid?: string | null;
   reviewNote?: string | null;
@@ -36,6 +38,183 @@ export interface PartnerAd {
   updatedAt?: string | null;
   createdAt?: string | null;
 }
+
+// ---------------------------------------------------------------------------
+// Emplacements et formats. Miroir : PARTNER_AD_FORMATS (collections.php).
+// ---------------------------------------------------------------------------
+
+export type AdSlot = 'banner' | 'showcase' | 'sidebar';
+export type AdFit = 'cover' | 'contain';
+
+export interface AdPlacementConfig {
+  enabled: boolean;
+  format: string;
+  fit: AdFit;
+  /** Couleur de fond (visible en mode « image entière »). */
+  bg: string;
+  /** Visuel spécifique à cet emplacement (sinon : visuel principal). */
+  imageUrl?: string | null;
+  imageFileId?: string | null;
+}
+
+export type AdPlacements = Record<AdSlot, AdPlacementConfig>;
+
+export interface AdFormatDef {
+  id: string;
+  label: string;
+  /** largeur / hauteur du visuel */
+  aspect: number;
+  /** Libellé du ratio + taille conseillée */
+  size: string;
+  /** Titre, description et bouton affichés à côté / sous le visuel */
+  showText: boolean;
+}
+
+export interface AdSlotDef {
+  id: AdSlot;
+  label: string;
+  where: string;
+  formats: AdFormatDef[];
+}
+
+export const AD_SLOTS: AdSlotDef[] = [
+  {
+    id: 'banner',
+    label: 'Bannière d’accueil',
+    where: 'Vue d’ensemble, en haut du tableau de bord (carrousel)',
+    formats: [
+      {
+        id: 'split',
+        label: 'Visuel + texte',
+        aspect: 16 / 10,
+        size: '16:10 · 1200 × 750',
+        showText: true,
+      },
+      {
+        id: 'wide',
+        label: 'Bandeau image seule',
+        aspect: 3,
+        size: '3:1 · 1800 × 600',
+        showText: false,
+      },
+      {
+        id: 'cinema',
+        label: 'Grande image seule',
+        aspect: 16 / 9,
+        size: '16:9 · 1600 × 900',
+        showText: false,
+      },
+    ],
+  },
+  {
+    id: 'showcase',
+    label: 'Vitrine',
+    where: 'Onglet « Nos Partenaires », grille des offres',
+    formats: [
+      {
+        id: 'card',
+        label: 'Carte paysage',
+        aspect: 16 / 10,
+        size: '16:10 · 1200 × 750',
+        showText: true,
+      },
+      {
+        id: 'portrait',
+        label: 'Carte portrait',
+        aspect: 4 / 5,
+        size: '4:5 · 960 × 1200',
+        showText: true,
+      },
+      { id: 'square', label: 'Carte carrée', aspect: 1, size: '1:1 · 1080 × 1080', showText: true },
+      {
+        id: 'image',
+        label: 'Affiche image seule',
+        aspect: 4 / 5,
+        size: '4:5 · 960 × 1200',
+        showText: false,
+      },
+    ],
+  },
+  {
+    id: 'sidebar',
+    label: 'Menu latéral',
+    where: 'Sous la navigation, sur ordinateur',
+    formats: [
+      {
+        id: 'card',
+        label: 'Carte compacte',
+        aspect: 16 / 10,
+        size: '16:10 · 800 × 500',
+        showText: true,
+      },
+      {
+        id: 'square',
+        label: 'Carré image seule',
+        aspect: 1,
+        size: '1:1 · 800 × 800',
+        showText: false,
+      },
+      {
+        id: 'tall',
+        label: 'Vertical image seule',
+        aspect: 2 / 3,
+        size: '2:3 · 600 × 900',
+        showText: false,
+      },
+    ],
+  },
+];
+
+export const AD_SLOT_BY_ID = Object.fromEntries(AD_SLOTS.map((s) => [s.id, s])) as Record<
+  AdSlot,
+  AdSlotDef
+>;
+
+export const DEFAULT_AD_BG = '#0a192f';
+
+export const defaultPlacements = (): AdPlacements => ({
+  banner: { enabled: true, format: 'split', fit: 'cover', bg: DEFAULT_AD_BG },
+  showcase: { enabled: true, format: 'card', fit: 'cover', bg: DEFAULT_AD_BG },
+  sidebar: { enabled: true, format: 'card', fit: 'cover', bg: DEFAULT_AD_BG },
+});
+
+/** Configuration complète (valeurs par défaut pour les pubs anciennes). */
+export const resolvePlacements = (ad: Pick<PartnerAd, 'placements'>): AdPlacements => {
+  const def = defaultPlacements();
+  const p = ad.placements;
+  if (!p) return def;
+  const out = {} as AdPlacements;
+  for (const slot of AD_SLOTS) {
+    const c = p[slot.id];
+    const fmt = slot.formats.some((f) => f.id === c?.format) ? c!.format : slot.formats[0].id;
+    out[slot.id] = c ? { ...def[slot.id], ...c, format: fmt } : { ...def[slot.id], enabled: false };
+  }
+  return out;
+};
+
+export interface ResolvedPlacement extends AdPlacementConfig {
+  def: AdFormatDef;
+  /** Visuel à afficher dans cet emplacement */
+  image: string;
+}
+
+export const adPlacement = (ad: PartnerAd, slot: AdSlot): ResolvedPlacement | null => {
+  const c = resolvePlacements(ad)[slot];
+  if (!c.enabled) return null;
+  const def =
+    AD_SLOT_BY_ID[slot].formats.find((f) => f.id === c.format) || AD_SLOT_BY_ID[slot].formats[0];
+  return { ...c, def, image: c.imageUrl || ad.imageUrl };
+};
+
+export const adsForSlot = (ads: PartnerAd[], slot: AdSlot) =>
+  ads.filter((a) => adPlacement(a, slot) !== null);
+
+/** Fichiers à supprimer avec la publicité (visuel principal + visuels dédiés). */
+export const adFileIds = (ad: PartnerAd): string[] => {
+  const ids = [ad.imageFileId];
+  if (ad.placements) for (const s of AD_SLOTS) ids.push(ad.placements[s.id]?.imageFileId);
+  return [...new Set(ids.filter((x): x is string => !!x))];
+};
 
 export const AD_COLLECTION = 'partner_ads';
 export const AD_UPLOAD_FOLDER = 'partner_ads';
