@@ -3,21 +3,83 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-// Onglet « Gérer Partenaires » (admin) : demandes « Devenir partenaire » et
-// visibilité des partenaires. Extrait de MemberSpace.tsx ; la liste est
-// chargée par la page parente.
+// Onglet « Gérer Partenaires » (admin) : demandes « Devenir partenaire »,
+// ajout / modification / retrait des partenaires et visibilité membres.
+// La liste est chargée par la page parente ; on la met à jour localement
+// après chaque action pour ne pas attendre le prochain rafraîchissement.
 
+import { useState } from 'react';
+import type { Dispatch, SetStateAction } from 'react';
 import { Plus } from 'lucide-react';
-import { doc, updateDoc, db } from '../../lib/firebase';
+import { doc, collection, addDoc, updateDoc, deleteDoc, serverTimestamp, db } from '../../lib/firebase';
 import { PartnerApplicationsPanel } from '../PartnerApplicationsPanel';
+import { PartnerFormModal, type PartnerFormValues } from './PartnerFormModal';
 
 interface PartnersAdminProps {
   partners: any[];
+  setPartners: Dispatch<SetStateAction<any[]>>;
   can: (key: string) => boolean;
   focusId: string | null;
 }
 
-export const PartnersAdmin = ({ partners: partnersList, can, focusId }: PartnersAdminProps) => {
+export const PartnersAdmin = ({
+  partners: partnersList,
+  setPartners,
+  can,
+  focusId,
+}: PartnersAdminProps) => {
+  // `undefined` : fenêtre fermée ; `null` : nouveau partenaire ; objet : modification.
+  const [editing, setEditing] = useState<any | null | undefined>(undefined);
+  const [removingId, setRemovingId] = useState<string | null>(null);
+
+  const handleSavePartner = async (values: PartnerFormValues) => {
+    if (!can('partners_manage')) return;
+    try {
+      if (editing) {
+        await updateDoc(doc(db, 'partners', editing.id), { ...values });
+        setPartners((prev) => prev.map((p) => (p.id === editing.id ? { ...p, ...values } : p)));
+      } else {
+        const ref = await addDoc(collection(db, 'partners'), {
+          ...values,
+          createdAt: serverTimestamp(),
+        });
+        setPartners((prev) =>
+          [...prev, { id: ref.id, ...values }].sort((a, b) =>
+            String(a.name || '').localeCompare(String(b.name || ''), 'fr')
+          )
+        );
+      }
+      setEditing(undefined);
+    } catch (err: any) {
+      console.error('Error saving partner:', err);
+      alert(err?.message || "Erreur lors de l'enregistrement du partenaire.");
+    }
+  };
+
+  const handleRemovePartner = async (partner: any) => {
+    if (!can('partners_manage')) return;
+    const linked = partner.accountUid
+      ? '\nUn compte partenaire y est rattaché : il perdra ce lien.'
+      : '';
+    if (
+      !window.confirm(
+        `Retirer définitivement « ${partner.name} » ?\nIl disparaîtra aussi de la page publique Partenaires.${linked}`
+      )
+    ) {
+      return;
+    }
+    setRemovingId(partner.id);
+    try {
+      await deleteDoc(doc(db, 'partners', partner.id));
+      setPartners((prev) => prev.filter((p) => p.id !== partner.id));
+    } catch (err: any) {
+      console.error('Error removing partner:', err);
+      alert(err?.message || 'Erreur lors du retrait du partenaire.');
+    } finally {
+      setRemovingId(null);
+    }
+  };
+
   const handleTogglePartnerVisibility = async (partnerId: string, currentVisibility: boolean) => {
     if (!can('partners_manage')) return;
     try {
@@ -37,7 +99,11 @@ export const PartnersAdmin = ({ partners: partnersList, can, focusId }: Partners
         <h2 className="text-2xl font-black uppercase tracking-tighter">
           Gestion des Partenaires
         </h2>
-        <button className="bg-aaj-dark text-white px-6 py-3 rounded text-[10px] font-black uppercase tracking-widest hover:bg-aaj-royal transition-all flex items-center gap-2">
+        <button
+          type="button"
+          onClick={() => setEditing(null)}
+          className="bg-aaj-dark text-white px-6 py-3 rounded text-[10px] font-black uppercase tracking-widest hover:bg-aaj-royal transition-all flex items-center gap-2"
+        >
           <Plus size={14} /> Nouveau Partenaire
         </button>
       </div>
@@ -86,16 +152,31 @@ export const PartnersAdmin = ({ partners: partnersList, can, focusId }: Partners
             </div>
 
             <div className="flex gap-4">
-              <button className="flex-1 text-[9px] font-black uppercase tracking-widest text-aaj-royal border border-aaj-royal/20 py-2 rounded hover:bg-aaj-royal hover:text-white transition-all">
+              <button
+                type="button"
+                onClick={() => setEditing(partner)}
+                className="flex-1 text-[9px] font-black uppercase tracking-widest text-aaj-royal border border-aaj-royal/20 py-2 rounded hover:bg-aaj-royal hover:text-white transition-all">
                 Gérer
               </button>
-              <button className="flex-1 text-[9px] font-black uppercase tracking-widest text-red-500 border border-red-500/20 py-2 rounded hover:bg-red-50 transition-all">
-                Retirer
+              <button
+                type="button"
+                onClick={() => handleRemovePartner(partner)}
+                disabled={removingId === partner.id}
+                className="flex-1 text-[9px] font-black uppercase tracking-widest text-red-500 border border-red-500/20 py-2 rounded hover:bg-red-50 transition-all disabled:opacity-50"
+              >
+                {removingId === partner.id ? 'Retrait…' : 'Retirer'}
               </button>
             </div>
           </div>
         ))}
       </div>
+      {editing !== undefined && (
+        <PartnerFormModal
+          partner={editing}
+          onClose={() => setEditing(undefined)}
+          onSubmit={handleSavePartner}
+        />
+      )}
     </>
   );
 };

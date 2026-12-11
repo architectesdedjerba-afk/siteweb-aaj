@@ -914,18 +914,10 @@ export const MemberSpacePage = () => {
     });
 
     const qPartners = query(collection(db, 'partners'), orderBy('name', 'asc'));
-    const unsubscribePartners = onSnapshot(qPartners, async (snapshot) => {
-      if (snapshot.empty && isAdmin) {
-        // Initial Seed
-        const initialPartners = [
-          { name: 'Bati Jerba', level: 'Platine', joined: '2024', isVisible: true },
-          { name: 'Sika Tunisia', level: 'Or', joined: '2025', isVisible: true },
-          { name: 'Meuble Art', level: 'Argent', joined: '2024', isVisible: true },
-        ];
-        for (const p of initialPartners) {
-          await addDoc(collection(db, 'partners'), { ...p, createdAt: serverTimestamp() });
-        }
-      }
+    // Plus de partenaires de démonstration créés automatiquement quand la
+    // liste est vide : ils réapparaissaient (et s'affichaient sur la page
+    // publique) dès qu'un admin retirait le dernier partenaire.
+    const unsubscribePartners = onSnapshot(qPartners, (snapshot) => {
       setPartnersList(snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() })));
     });
 
@@ -3698,7 +3690,7 @@ export const MemberSpacePage = () => {
                     exit={{ opacity: 0, x: -10 }}
                     className="space-y-8"
                   >
-                    <PartnersAdmin partners={partnersList} can={can} focusId={notifOpenId} />
+                    <PartnersAdmin partners={partnersList} setPartners={setPartnersList} can={can} focusId={notifOpenId} />
                   </motion.div>
                 )}
 
