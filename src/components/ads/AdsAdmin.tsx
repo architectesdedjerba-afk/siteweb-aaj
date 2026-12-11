@@ -16,6 +16,7 @@ import {
   Loader2,
   MousePointerClick,
   Pause,
+  Pencil,
   Plus,
   Trash2,
   UserPlus,
@@ -29,6 +30,9 @@ import {
   adQuotaForTier,
   adSchedule,
   formatAdDate,
+  adFileIds,
+  adPlacement,
+  AD_SLOTS,
   safeAdLink,
   useAdsList,
   type PartnerAd,
@@ -222,6 +226,7 @@ export const AdsAdmin = ({ canCreateAccounts }: { canCreateAccounts: boolean }) 
   const [rejecting, setRejecting] = useState<PartnerAd | null>(null);
   const [rejectNote, setRejectNote] = useState('');
   const [creating, setCreating] = useState(false);
+  const [editingAd, setEditingAd] = useState<PartnerAd | null>(null);
   const [newAdPartnerId, setNewAdPartnerId] = useState('');
   const [partners, setPartners] = useState<any[]>([]);
 
@@ -262,7 +267,8 @@ export const AdsAdmin = ({ canCreateAccounts }: { canCreateAccounts: boolean }) 
     if (!window.confirm(`Supprimer définitivement « ${ad.title} » ?`)) return;
     try {
       await api.remove(AD_COLLECTION, ad.id);
-      if (ad.imageFileId) api.deleteFile(ad.imageFileId).catch(() => {});
+      adFileIds(ad).forEach((id) => api.deleteFile(id).catch(() => {}));
+      if (editingAd?.id === ad.id) setEditingAd(null);
       reload();
     } catch (err: any) {
       toast.error(err?.message || 'Suppression impossible.');
@@ -279,7 +285,7 @@ export const AdsAdmin = ({ canCreateAccounts }: { canCreateAccounts: boolean }) 
             adhérents. Ordre d’affichage : Platine, Or, Argent, puis les plus récentes.
           </p>
         </div>
-        {!creating && (
+        {!creating && !editingAd && (
           <button
             type="button"
             onClick={() => setCreating(true)}
@@ -326,6 +332,45 @@ export const AdsAdmin = ({ canCreateAccounts }: { canCreateAccounts: boolean }) 
             onSaved={() => {
               toast.success('Publicité publiée.');
               setCreating(false);
+              reload();
+            }}
+          />
+        </div>
+      )}
+
+      {editingAd && (
+        <div
+          id="ad-edit-panel"
+          className="border border-aaj-royal/30 rounded p-6 md:p-8 bg-slate-50/50 space-y-6 scroll-mt-24"
+        >
+          <div className="flex items-center justify-between gap-4">
+            <div>
+              <h3 className="text-lg font-black uppercase tracking-tight">Modifier la publicité</h3>
+              <p className="text-[10px] font-bold uppercase tracking-widest text-aaj-gray mt-1">
+                {editingAd.partnerName || '—'} · <AdStatusBadge ad={editingAd} />
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setEditingAd(null)}
+              aria-label="Fermer"
+              className="text-aaj-gray"
+            >
+              <X size={20} />
+            </button>
+          </div>
+          <p className="text-[11px] text-aaj-gray">
+            Vos modifications sont appliquées immédiatement, sans repasser en validation ; le statut
+            actuel est conservé.
+          </p>
+          <AdEditorForm
+            key={editingAd.id}
+            initial={editingAd}
+            submitLabel="Enregistrer"
+            onCancel={() => setEditingAd(null)}
+            onSaved={() => {
+              toast.success('Publicité mise à jour.');
+              setEditingAd(null);
               reload();
             }}
           />
@@ -443,12 +488,45 @@ export const AdsAdmin = ({ canCreateAccounts }: { canCreateAccounts: boolean }) 
                       <MousePointerClick size={11} /> {ad.clicks || 0} clic(s)
                     </div>
                   </dl>
+                  <div className="flex flex-wrap gap-1.5">
+                    {AD_SLOTS.map((slot) => {
+                      const p = adPlacement(ad, slot.id);
+                      return (
+                        <span
+                          key={slot.id}
+                          className={`text-[9px] font-bold uppercase tracking-wider px-2 py-1 rounded border ${
+                            p
+                              ? 'border-aaj-royal/30 text-aaj-royal bg-aaj-soft/50'
+                              : 'border-aaj-border text-aaj-gray/60 line-through'
+                          }`}
+                        >
+                          {slot.label}
+                          {p ? ` · ${p.def.label}` : ''}
+                        </span>
+                      );
+                    })}
+                  </div>
                   {ad.status === 'rejected' && ad.reviewNote && (
                     <p className="text-[11px] text-red-700 bg-red-50 border border-red-100 rounded px-3 py-2">
                       Motif : {ad.reviewNote}
                     </p>
                   )}
                   <div className="flex flex-wrap gap-2 pt-2 mt-auto">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCreating(false);
+                        setEditingAd(ad);
+                        requestAnimationFrame(() =>
+                          document
+                            .getElementById('ad-edit-panel')
+                            ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                        );
+                      }}
+                      className="flex-1 flex items-center justify-center gap-1.5 px-3 py-2 rounded border border-aaj-royal/30 text-aaj-royal text-[9px] font-black uppercase tracking-widest hover:bg-aaj-soft"
+                    >
+                      <Pencil size={12} /> Modifier
+                    </button>
                     {ad.status !== 'approved' && (
                       <button
                         type="button"
