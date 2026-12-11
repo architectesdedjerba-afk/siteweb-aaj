@@ -31,6 +31,8 @@ function loadPrefs() {
       opacity: number;
       voirie: boolean;
       textes: boolean;
+      image: boolean;
+      imageOpacity: number;
       basemap: PauBasemap;
     }>;
   } catch {
@@ -48,6 +50,8 @@ export const PauExplorer = forwardRef<PauExplorerHandle, Props>(({ docs, onCarte
   const [opacity, setOpacity] = useState(prefs.opacity ?? 0.45);
   const [showVoirie, setShowVoirie] = useState(prefs.voirie ?? false);
   const [showTextes, setShowTextes] = useState(prefs.textes ?? false);
+  const [showImage, setShowImage] = useState(prefs.image ?? true);
+  const [imageOpacity, setImageOpacity] = useState(prefs.imageOpacity ?? 0.75);
   const [basemap, setBasemap] = useState<PauBasemap>(prefs.basemap ?? 'satellite');
   const [legends, setLegends] = useState<Record<string, PauLegendEntry[]>>({});
   const [selected, setSelected] = useState<{
@@ -63,7 +67,7 @@ export const PauExplorer = forwardRef<PauExplorerHandle, Props>(({ docs, onCarte
       .list()
       .then((r) => {
         if (!alive) return;
-        const list = r.items.filter((c) => c.actif && c.layers.zones);
+        const list = r.items.filter((c) => c.actif && (c.layers.zones || c.layers.image));
         setCartes(list);
         setVisibleIds(list.map((c) => c.id));
         onCartes?.(r.items);
@@ -80,12 +84,19 @@ export const PauExplorer = forwardRef<PauExplorerHandle, Props>(({ docs, onCarte
     try {
       localStorage.setItem(
         LS_KEY,
-        JSON.stringify({ opacity, voirie: showVoirie, textes: showTextes, basemap })
+        JSON.stringify({
+          opacity,
+          voirie: showVoirie,
+          textes: showTextes,
+          image: showImage,
+          imageOpacity,
+          basemap,
+        })
       );
     } catch {
       /* stockage indisponible */
     }
-  }, [opacity, showVoirie, showTextes, basemap]);
+  }, [opacity, showVoirie, showTextes, showImage, imageOpacity, basemap]);
 
   const showCarte = useCallback((id: string) => {
     setVisibleIds((v) => (v.includes(id) ? v : [...v, id]));
@@ -139,6 +150,7 @@ export const PauExplorer = forwardRef<PauExplorerHandle, Props>(({ docs, onCarte
 
   const hasVoirie = cartes.some((c) => visibleIds.includes(c.id) && c.layers.voirie);
   const hasTextes = cartes.some((c) => visibleIds.includes(c.id) && c.layers.textes);
+  const hasImage = cartes.some((c) => visibleIds.includes(c.id) && c.layers.image);
 
   return (
     <section className="mb-12" aria-labelledby="pau-map-title">
@@ -179,8 +191,26 @@ export const PauExplorer = forwardRef<PauExplorerHandle, Props>(({ docs, onCarte
               className="w-24 accent-aaj-royal"
             />
           </label>
-          {hasVoirie && (
+          {hasImage && (
             <label className="flex items-center gap-1.5 text-aaj-gray cursor-pointer">
+              <input type="checkbox" checked={showImage} onChange={(e) => setShowImage(e.target.checked)} />
+              Plan scanné
+              {showImage && (
+                <input
+                  type="range"
+                  min={0.1}
+                  max={1}
+                  step={0.05}
+                  value={imageOpacity}
+                  onChange={(e) => setImageOpacity(parseFloat(e.target.value))}
+                  className="w-16 accent-aaj-royal"
+                  title="Opacité du plan scanné"
+                />
+              )}
+            </label>
+          )}
+          {hasVoirie && (
+            <label className="flex items-center gap-1.5 text-aaj-gray cursor-pointer" title="Visible à partir du zoom 13">
               <input type="checkbox" checked={showVoirie} onChange={(e) => setShowVoirie(e.target.checked)} />
               Voirie projetée
               <span className="inline-block w-4 border-t-2 border-[#ff9f1a]" />
@@ -204,6 +234,8 @@ export const PauExplorer = forwardRef<PauExplorerHandle, Props>(({ docs, onCarte
             opacity={opacity}
             showVoirie={showVoirie}
             showTextes={showTextes}
+            showImage={showImage}
+            imageOpacity={imageOpacity}
             basemap={basemap}
             selected={selected ? { carteId: selected.carte.id, zone: selected.props.zone } : null}
             onZoneClick={onZoneClick}

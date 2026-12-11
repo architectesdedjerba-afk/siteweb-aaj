@@ -16,7 +16,13 @@ import 'leaflet/dist/leaflet.css';
 import {
   fetchPauLayer,
   normalizePauZones,
+  pauHomog4,
+  pauImageFit,
+  pauImageUrl,
+  pauMapply,
   pauTransform,
+  type PauImageCfg,
+  type PauImageFit,
   type PauCarte,
   type PauZoneProps,
   type PauZones,
@@ -38,6 +44,9 @@ interface Props {
   opacity: number;
   showVoirie: boolean;
   showTextes: boolean;
+  /** Plan scanné (cartes qui en ont un) */
+  showImage: boolean;
+  imageOpacity: number;
   basemap: PauBasemap;
   selected: { carteId: string; zone: string } | null;
   /** Zone cliquée, avec la position du clic dans le conteneur de la carte (px). */
@@ -50,6 +59,8 @@ interface Props {
 
 const DJERBA_CENTER: L.LatLngExpression = [33.81, 10.88];
 const TEXT_MIN_ZOOM = 15;
+/** En dessous, la voirie projetée recouvre tout le plan : masquée. */
+const VOIRIE_MIN_ZOOM = 13;
 
 interface CarteState {
   key: string;
@@ -57,6 +68,7 @@ interface CarteState {
   zonesLayer: L.GeoJSON | null;
   voirie: L.GeoJSON | null;
   textes: L.GeoJSON | null;
+  image: PauImageLayer | null;
   bounds: L.LatLngBounds | null;
   loading: Promise<void> | null;
 }
@@ -64,7 +76,7 @@ interface CarteState {
 /** Clé de cache : change si les couches ou le calage changent. */
 function carteKey(c: PauCarte): string {
   const l = c.layers;
-  return [l.zones?.version, l.voirie?.version, l.textes?.version, JSON.stringify(c.calage)].join('|');
+  return [l.zones?.version, l.voirie?.version, l.textes?.version, l.image?.version, JSON.stringify(c.calage)].join('|');
 }
 
 export const PauMap = ({
@@ -74,6 +86,8 @@ export const PauMap = ({
   opacity,
   showVoirie,
   showTextes,
+  showImage,
+  imageOpacity,
   basemap,
   selected,
   onZoneClick,
@@ -86,8 +100,8 @@ export const PauMap = ({
   const baseRef = useRef<{ satellite: L.TileLayer; plan: L.TileLayer } | null>(null);
   const statesRef = useRef<Map<string, CarteState>>(new Map());
   // Valeurs courantes lues par les callbacks Leaflet (évite les closures périmées)
-  const live = useRef({ opacity, selected, onZoneClick, onMapClick, onLegend, cartes });
-  live.current = { opacity, selected, onZoneClick, onMapClick, onLegend, cartes };
+  const live = useRef({ opacity, imageOpacity, selected, onZoneClick, onMapClick, onLegend, cartes });
+  live.current = { opacity, imageOpacity, selected, onZoneClick, onMapClick, onLegend, cartes };
   const syncRef = useRef<() => void>(() => {});
 
   // --- Création de la carte -------------------------------------------------
@@ -160,6 +174,7 @@ export const PauMap = ({
     if (st && st.key !== key) {
       // Couches ou calage modifiés : on reconstruit.
       [st.zonesLayer, st.voirie, st.textes].forEach((l) => l && (l as L.GeoJSON).getLayers && map.removeLayer(l));
+      if (st.image) map.removeLayer(st.image);
       st = undefined;
     }
     if (st) return st;
@@ -169,12 +184,22 @@ export const PauMap = ({
       zonesLayer: null,
       voirie: null,
       textes: null,
+      image: null,
       bounds: null,
       loading: null,
     };
     statesRef.current.set(carte.id, fresh);
     const zonesP = fetchPauLayer(carte, 'zones');
-    fresh.loading = (zonesP || Promise.resolve({ type: 'FeatureCollection', features: [] }))
+    // Plan scanné : calage par points -> calque image déformé
+    const imageP = (fetchPauLayer(carte, 'image') || Promise.resolve(null))
+      .then((cfg: PauImageCfg | null) => {
+        const url = pauImageUrl(carte);
+        const fit = pauImageFit(cfg);
+        if (!cfg || !url || !fit || statesRef.current.get(carte.id) !== fresh) return;
+        fresh.image = new PauImageLayer(url, cfg.w, cfg.h, fit, live.current.imageOpacity);
+      })
+      .catch((e) => console.warn('[PAU] plan scanné', carte.id, e));
+    const zonesDone = (zonesP || Promise.resolve({ type: 'FeatureCollection', features: [] }))
       .then((raw) => {
         if (statesRef.current.get(carte.id) !== fresh) return;
         const zones = normalizePauZones(raw);
@@ -223,9 +248,21 @@ export const PauMap = ({
           carte.id,
           [...seen.values()].sort((a, b) => a.zone.localeCompare(b.zone, 'fr', { numeric: true }))
         );
-        syncRef.current();
       })
       .catch((e) => console.warn('[PAU] zones', carte.id, e));
+    fresh.loading = Promise.all([zonesDone, imageP]).then(() => {
+      if (statesRef.current.get(carte.id) !== fresh) return;
+      if (fresh.image) {
+        // Découpe au périmètre du PAU (avec le calage des zones), comme Cortoba
+        const per = fresh.zones?.features.find((f) => f.properties.zone === 'PERIMETRE');
+        if (per && fresh.zones) {
+          const T = pauTransform(carte.calage, fresh.zones.pivot);
+          fresh.image.setClip(per.geometry.coordinates[0].map((c) => T(c[0], c[1])));
+        }
+        if (!fresh.bounds) fresh.bounds = fresh.image.getBounds();
+      }
+      syncRef.current();
+    });
     return fresh;
   };
 
@@ -276,8 +313,14 @@ export const PauMap = ({
         if (!on && map.hasLayer(l)) map.removeLayer(l);
       };
       toggle(st.zonesLayer, want);
-      if (want && showVoirie) ensurePart(carte, st, 'voirie');
-      toggle(st.voirie, want && showVoirie);
+      if (st.image) {
+        const on = want && showImage;
+        if (on && !map.hasLayer(st.image)) st.image.addTo(map);
+        if (!on && map.hasLayer(st.image)) map.removeLayer(st.image);
+      }
+      const voirieOn = want && showVoirie && zoom >= VOIRIE_MIN_ZOOM;
+      if (voirieOn) ensurePart(carte, st, 'voirie');
+      toggle(st.voirie, voirieOn);
       const textesOn = want && showTextes && zoom >= TEXT_MIN_ZOOM;
       if (textesOn) ensurePart(carte, st, 'textes');
       toggle(st.textes, textesOn);
@@ -286,6 +329,7 @@ export const PauMap = ({
     for (const [id, st] of statesRef.current) {
       if (!cartes.some((c) => c.id === id)) {
         [st.zonesLayer, st.voirie, st.textes].forEach((l) => l && (l as L.GeoJSON).getLayers && map.removeLayer(l));
+        if (st.image) map.removeLayer(st.image);
         statesRef.current.delete(id);
       }
     }
@@ -295,7 +339,11 @@ export const PauMap = ({
   useEffect(() => {
     sync();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cartes, visibleIds, showVoirie, showTextes]);
+  }, [cartes, visibleIds, showVoirie, showTextes, showImage]);
+
+  useEffect(() => {
+    for (const st of statesRef.current.values()) st.image?.setOpacity(imageOpacity);
+  }, [imageOpacity]);
 
   // --- Opacité / sélection --------------------------------------------------
   useEffect(() => {
@@ -320,6 +368,96 @@ export const PauMap = ({
 
   return <div ref={containerRef} className={className} />;
 };
+
+/**
+ * Plan scanné déformé sur la carte (CSS matrix3d), d'après le calage par
+ * points de Cortoba. Le blanc du scan devient transparent (mélange
+ * « multiply » avec le satellite) ; découpe facultative au périmètre.
+ */
+class PauImageLayer extends L.Layer {
+  private img: HTMLImageElement | null = null;
+  private clip: [number, number][] | null = null;
+  constructor(
+    private url: string,
+    private w: number,
+    private h: number,
+    private fit: PauImageFit,
+    private opacity: number
+  ) {
+    super();
+  }
+  onAdd(map: L.Map): this {
+    if (!map.getPane('pauImage')) {
+      const p = map.createPane('pauImage');
+      p.style.zIndex = '350';
+      p.style.pointerEvents = 'none';
+      p.style.mixBlendMode = 'multiply';
+    }
+    const img = (this.img = L.DomUtil.create('img', 'leaflet-zoom-hide') as HTMLImageElement);
+    img.draggable = false;
+    img.alt = '';
+    img.style.cssText =
+      'position:absolute;left:0;top:0;transform-origin:0 0;pointer-events:none;max-width:none;max-height:none;user-select:none;' +
+      `width:${this.w}px;height:${this.h}px;opacity:${this.opacity};visibility:hidden`;
+    img.onload = () => (img.style.visibility = '');
+    img.src = this.url;
+    map.getPane('pauImage')!.appendChild(img);
+    map.on('zoomend viewreset', this.reset, this);
+    this.reset();
+    return this;
+  }
+  onRemove(map: L.Map): this {
+    if (this.img) L.DomUtil.remove(this.img);
+    this.img = null;
+    map.off('zoomend viewreset', this.reset, this);
+    return this;
+  }
+  setOpacity(o: number) {
+    this.opacity = o;
+    if (this.img) this.img.style.opacity = String(o);
+  }
+  /** Anneau [lng, lat] (périmètre du PAU) ; null = feuille entière. */
+  setClip(ring: [number, number][] | null) {
+    this.clip = ring && ring.length >= 3 ? ring : null;
+    this.reset();
+  }
+  getBounds(): L.LatLngBounds {
+    const pts = [[0, 0], [this.w, 0], [this.w, this.h], [0, this.h]].map((p) => {
+      const q = pauMapply(this.fit.M, p[0], p[1]);
+      return L.latLng(q[1], q[0]);
+    });
+    return L.latLngBounds(pts);
+  }
+  private reset() {
+    const map = this._map;
+    const img = this.img;
+    if (!map || !img) return;
+    const { M, Mi } = this.fit;
+    const src = [[0, 0], [this.w, 0], [this.w, this.h], [0, this.h]];
+    const dst = src.map((p) => {
+      const ll = pauMapply(M, p[0], p[1]);
+      const lp = map.latLngToLayerPoint([ll[1], ll[0]]);
+      return [lp.x, lp.y];
+    });
+    const H = pauHomog4(src, dst);
+    if (!H) {
+      img.style.display = 'none';
+      return;
+    }
+    img.style.display = '';
+    img.style.clipPath = this.clip
+      ? 'polygon(' +
+        this.clip
+          .map((c) => {
+            const p = pauMapply(Mi, c[0], c[1]);
+            return `${p[0].toFixed(1)}px ${p[1].toFixed(1)}px`;
+          })
+          .join(',') +
+        ')'
+      : '';
+    img.style.transform = `matrix3d(${[H[0], H[3], 0, H[6], H[1], H[4], 0, H[7], 0, 0, 1, 0, H[2], H[5], 0, H[8]].join(',')})`;
+  }
+}
 
 /** Textes d'un DWG : points { t, h (m), r (degrés), ax, ay } (format Cortoba). */
 function isPointsLayer(gj: any): boolean {

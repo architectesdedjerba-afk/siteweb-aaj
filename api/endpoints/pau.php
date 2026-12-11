@@ -19,7 +19,10 @@ declare(strict_types=1);
  *   DELETE /{id}/layers/{part}     — retirer une couche
  */
 
-const PAU_LAYER_PARTS = ['zones', 'voirie', 'textes'];
+// « image » : calage du plan scanné (taille en px, points de calage) ; le
+// fichier image lui-même est servi par /pau/{id}/image.
+const PAU_LAYER_PARTS = ['zones', 'voirie', 'textes', 'image'];
+const PAU_IMAGE_TYPES = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'];
 
 function handle_pau(string $method, array $rest): void
 {
@@ -38,6 +41,11 @@ function handle_pau(string $method, array $rest): void
     if ($sub === '') {
         if ($method === 'PUT') { pau_update($id); return; }
         if ($method === 'DELETE') { pau_delete($id); return; }
+        json_error('method_not_allowed', 'Méthode non supportée.', 405);
+    }
+    if ($sub === 'image' && $part === '') {
+        if ($method === 'GET') { pau_image_get($id); return; }
+        if ($method === 'PUT') { pau_image_put($id); return; }
         json_error('method_not_allowed', 'Méthode non supportée.', 405);
     }
     if ($sub === 'layers' && in_array($part, PAU_LAYER_PARTS, true)) {
@@ -234,6 +242,7 @@ function pau_update(string $id): void
 function pau_delete(string $id): void
 {
     pau_require_manage();
+    pau_image_delete_files($id);
     db()->prepare('DELETE FROM pau_couches WHERE pau_id = ?')->execute([$id]);
     db()->prepare('DELETE FROM pau_cartes WHERE id = ?')->execute([$id]);
     json_response(['ok' => true]);
@@ -246,7 +255,12 @@ function pau_layer_put(string $id, string $part): void
     $raw = (string)file_get_contents('php://input');
     if (strlen($raw) > 40 * 1024 * 1024) json_error('too_large', 'Couche trop volumineuse (max 40 Mo).', 413);
     $gj = json_decode($raw, true);
-    if (!is_array($gj) || !in_array($gj['type'] ?? '', ['FeatureCollection', 'Feature'], true)) {
+    if ($part === 'image') {
+        // Calage du plan scanné : { w, h, points: [{ px: [x, y], ll: [lat, lng] }], mode }
+        if (!is_array($gj) || (int)($gj['w'] ?? 0) <= 0 || (int)($gj['h'] ?? 0) <= 0 || !is_array($gj['points'] ?? null)) {
+            json_error('bad_image_cfg', 'Calage du plan invalide.', 400);
+        }
+    } elseif (!is_array($gj) || !in_array($gj['type'] ?? '', ['FeatureCollection', 'Feature'], true)) {
         json_error('bad_geojson', 'GeoJSON invalide (FeatureCollection ou Feature attendu).', 400);
     }
     db()->prepare(
@@ -261,9 +275,72 @@ function pau_layer_put(string $id, string $part): void
 function pau_layer_delete(string $id, string $part): void
 {
     pau_require_manage();
+    if ($part === 'image') pau_image_delete_files($id);
     db()->prepare('DELETE FROM pau_couches WHERE pau_id = ? AND part = ?')->execute([$id, $part]);
     $meta = pau_layers_meta($id);
     $r = pau_fetch($id);
     if (!$r) json_error('not_found', 'Carte introuvable.', 404);
     json_response(['item' => pau_view($r, $meta[$id] ?? [])]);
+}
+
+// ----------------------------------------------------------------------
+// Plan scanné (fichier image)
+// ----------------------------------------------------------------------
+
+function pau_image_dir(): string
+{
+    global $CONFIG;
+    $dir = rtrim((string)$CONFIG['uploads']['storage_dir'], '/\\') . DIRECTORY_SEPARATOR . 'pau';
+    if (!is_dir($dir) && !@mkdir($dir, 0750, true) && !is_dir($dir)) {
+        json_error('storage_error', 'Impossible de créer le dossier des plans.', 500);
+    }
+    return $dir;
+}
+
+function pau_image_find(string $id): ?string
+{
+    foreach (PAU_IMAGE_TYPES as $ext) {
+        $f = pau_image_dir() . DIRECTORY_SEPARATOR . $id . '.' . $ext;
+        if (is_file($f)) return $f;
+    }
+    return null;
+}
+
+function pau_image_delete_files(string $id): void
+{
+    foreach (PAU_IMAGE_TYPES as $ext) {
+        $f = pau_image_dir() . DIRECTORY_SEPARATOR . $id . '.' . $ext;
+        if (is_file($f)) @unlink($f);
+    }
+}
+
+function pau_image_get(string $id): void
+{
+    pau_require_view();
+    $f = pau_image_find($id);
+    if (!$f) json_error('not_found', 'Plan introuvable.', 404);
+    $mime = array_search(pathinfo($f, PATHINFO_EXTENSION), PAU_IMAGE_TYPES, true) ?: 'application/octet-stream';
+    http_response_code(200);
+    header('Content-Type: ' . $mime);
+    header('Content-Length: ' . filesize($f));
+    header('Cache-Control: private, max-age=86400');
+    readfile($f);
+    exit;
+}
+
+/** Corps brut = image JPEG, PNG ou WebP (max 30 Mo). */
+function pau_image_put(string $id): void
+{
+    pau_require_manage();
+    if (!pau_fetch($id)) json_error('not_found', 'Carte introuvable.', 404);
+    $raw = (string)file_get_contents('php://input');
+    if ($raw === '') json_error('bad_request', 'Image manquante.', 400);
+    if (strlen($raw) > 30 * 1024 * 1024) json_error('too_large', 'Image trop volumineuse (max 30 Mo).', 413);
+    $info = @getimagesizefromstring($raw);
+    $mime = $info['mime'] ?? '';
+    if (!isset(PAU_IMAGE_TYPES[$mime])) json_error('bad_image', 'Format non pris en charge : JPG, PNG ou WebP.', 400);
+    pau_image_delete_files($id);
+    $f = pau_image_dir() . DIRECTORY_SEPARATOR . $id . '.' . PAU_IMAGE_TYPES[$mime];
+    if (file_put_contents($f, $raw) === false) json_error('storage_error', 'Enregistrement du plan impossible.', 500);
+    json_response(['ok' => true, 'w' => (int)$info[0], 'h' => (int)$info[1], 'size' => strlen($raw)]);
 }
