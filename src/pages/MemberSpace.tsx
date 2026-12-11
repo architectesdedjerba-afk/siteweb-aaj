@@ -914,9 +914,8 @@ export const MemberSpacePage = () => {
     });
 
     const qPartners = query(collection(db, 'partners'), orderBy('name', 'asc'));
-    // Plus de partenaires de démonstration créés automatiquement quand la
-    // liste est vide : ils réapparaissaient (et s'affichaient sur la page
-    // publique) dès qu'un admin retirait le dernier partenaire.
+    // Plus de partenaires d'exemple créés automatiquement : la liste est
+    // gérée depuis « Gérer Partenaires » (création / modification / retrait).
     const unsubscribePartners = onSnapshot(qPartners, (snapshot) => {
       setPartnersList(snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() })));
     });
@@ -3690,7 +3689,7 @@ export const MemberSpacePage = () => {
                     exit={{ opacity: 0, x: -10 }}
                     className="space-y-8"
                   >
-                    <PartnersAdmin partners={partnersList} setPartners={setPartnersList} can={can} focusId={notifOpenId} />
+                    <PartnersAdmin partners={partnersList} can={can} focusId={notifOpenId} />
                   </motion.div>
                 )}
 

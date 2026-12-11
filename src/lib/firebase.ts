@@ -369,6 +369,7 @@ export async function getDoc<T = any>(ref: DocRef): Promise<DocSnapshot<T>> {
 export async function addDoc(ref: CollectionRef, data: Record<string, unknown>): Promise<DocRef> {
   const payload = stripSentinels(data);
   const res = await api.create(ref.path, payload);
+  refreshCollection(ref.path);
   return { __kind: 'doc', path: ref.path, id: res.item.id };
 }
 
@@ -397,10 +398,12 @@ export async function setDoc(
 export async function updateDoc(ref: DocRef, data: Record<string, unknown>): Promise<void> {
   const payload = stripSentinels(data);
   await api.update(ref.path, ref.id, payload);
+  refreshCollection(ref.path);
 }
 
 export async function deleteDoc(ref: DocRef): Promise<void> {
   await api.remove(ref.path, ref.id);
+  refreshCollection(ref.path);
 }
 
 // ----------------------------------------------------------------------
@@ -408,6 +411,13 @@ export async function deleteDoc(ref: DocRef): Promise<void> {
 // ----------------------------------------------------------------------
 
 const DEFAULT_POLL_MS = 8000;
+
+// Listeners par collection : après une écriture locale, on relance
+// immédiatement la lecture au lieu d'attendre le prochain cycle.
+const refreshers = new Map<string, Set<() => void>>();
+function refreshCollection(path: string): void {
+  refreshers.get(path)?.forEach((fn) => fn());
+}
 
 type ErrorCallback = (err: Error) => void;
 
@@ -429,9 +439,17 @@ export function onSnapshot(
 ): () => void {
   let cancelled = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
+  let running = false;
+  let rerun = false;
 
   const tick = async () => {
     if (cancelled) return;
+    if (running) {
+      rerun = true;
+      return;
+    }
+    running = true;
+    if (timer) clearTimeout(timer);
     try {
       if ('__kind' in refOrQuery && refOrQuery.__kind === 'doc') {
         const snap = await getDoc(refOrQuery);
@@ -459,14 +477,26 @@ export function onSnapshot(
     } catch (err: any) {
       if (onError) onError(err instanceof Error ? err : new Error(String(err)));
     } finally {
-      if (!cancelled) timer = setTimeout(tick, DEFAULT_POLL_MS);
+      running = false;
+      if (!cancelled) {
+        if (rerun) {
+          rerun = false;
+          tick();
+        } else {
+          timer = setTimeout(tick, DEFAULT_POLL_MS);
+        }
+      }
     }
   };
+  const path = refOrQuery.path;
+  if (!refreshers.has(path)) refreshers.set(path, new Set());
+  refreshers.get(path)!.add(tick);
   tick();
 
   return () => {
     cancelled = true;
     if (timer) clearTimeout(timer);
+    refreshers.get(path)?.delete(tick);
   };
 }
 /* eslint-enable no-redeclare */
