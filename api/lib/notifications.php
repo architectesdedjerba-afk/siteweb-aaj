@@ -77,6 +77,46 @@ const NOTIFICATION_DEFAULTS = [
             "<p>{{:adminLink}}</p>",
     ],
 
+    'partner_application_accepted' => [
+        'enabled' => true,
+        'extraRecipients' => [],
+        'subject' => 'Votre proposition de partenariat AAJ a été acceptée',
+        'html' =>
+            "<p>Bonjour {{contactName}},</p>" .
+            "<p>Nous avons le plaisir de vous informer que la proposition de partenariat " .
+            "de <strong>{{company}}</strong> ({{sponsorshipType}}) a été acceptée par " .
+            "l'Association des Architectes de Jerba.</p>" .
+            "{{:personalMessage}}" .
+            "<p>En tant que partenaire de l'AAJ, vous pourrez bénéficier, en plus de " .
+            "la bannière publicitaire sur nos supports :</p>" .
+            "<ul>" .
+            "<li><strong>Un service de communication pour vos événements</strong> : " .
+            "l'AAJ relaie et promeut elle-même vos événements auprès des architectes, " .
+            "et prend en charge le système d'inscription des participants ;</li>" .
+            "<li><strong>La location du siège de l'AAJ</strong> pour accueillir vos " .
+            "événements (présentations, formations, rencontres professionnelles).</li>" .
+            "</ul>" .
+            "<p>Un membre de notre équipe vous contactera très prochainement pour " .
+            "convenir des modalités du partenariat.</p>" .
+            "<p>Merci pour votre soutien.</p>" .
+            "<p>— L'équipe AAJ</p>",
+    ],
+
+    'partner_application_rejected' => [
+        'enabled' => true,
+        'extraRecipients' => [],
+        'subject' => 'Votre proposition de partenariat AAJ',
+        'html' =>
+            "<p>Bonjour {{contactName}},</p>" .
+            "<p>Nous vous remercions pour l'intérêt que <strong>{{company}}</strong> " .
+            "porte à l'Association des Architectes de Jerba.</p>" .
+            "<p>Après examen, nous ne sommes malheureusement pas en mesure de donner " .
+            "suite à votre proposition de partenariat pour le moment.</p>" .
+            "{{:personalMessage}}" .
+            "<p>N'hésitez pas à nous solliciter à nouveau pour de futures collaborations.</p>" .
+            "<p>— L'équipe AAJ</p>",
+    ],
+
     'password_reset' => [
         'enabled' => true,
         'extraRecipients' => [],
@@ -173,6 +213,22 @@ const NOTIFICATION_DEFAULTS = [
             "<p><a href=\"{{adminUrl}}\">Traiter la candidature</a></p>",
     ],
 
+    'call_deadline_reminder' => [
+        'enabled' => true,
+        'extraRecipients' => [],
+        'subject' => '[AAJ] Rappel : clôture {{daysLeftLabel}} — {{title}}',
+        'html' =>
+            "<p>Bonjour {{name}},</p>" .
+            "<p>L'appel à candidatures « <strong>{{title}}</strong> » se clôture " .
+            "<strong>{{daysLeftLabel}}</strong> (date limite : {{deadline}}).</p>" .
+            "<p>Vous n'avez pas encore candidaté. Il est encore temps de déposer votre dossier " .
+            "depuis votre espace adhérent.</p>" .
+            "<p><a href=\"{{callUrl}}\">Consulter l'appel et candidater</a></p>" .
+            "<p style='color:#888;font-size:12px'>Vous pouvez désactiver ces rappels dans votre espace " .
+            "adhérent (cloche → Préférences).</p>" .
+            "<p>— L'équipe AAJ</p>",
+    ],
+
     'call_application_status_changed' => [
         'enabled' => true,
         'extraRecipients' => [],
@@ -207,6 +263,20 @@ const NOTIFICATION_VARS = [
         ['key' => 'sponsorshipType', 'desc' => 'Type de sponsoring'],
         ['key' => 'nl2br:message', 'desc' => 'Message libre (avec sauts de ligne)'],
         ['key' => ':adminLink', 'desc' => "Lien HTML vers l'espace adhérents (admin uniquement)"],
+    ],
+    'partner_application_accepted' => [
+        ['key' => 'contactName', 'desc' => 'Nom du contact'],
+        ['key' => 'company', 'desc' => 'Société'],
+        ['key' => 'email', 'desc' => 'Email du contact'],
+        ['key' => 'sponsorshipType', 'desc' => 'Niveau de partenariat'],
+        ['key' => ':personalMessage', 'desc' => "Message personnel saisi lors de la décision (vide si aucun)"],
+    ],
+    'partner_application_rejected' => [
+        ['key' => 'contactName', 'desc' => 'Nom du contact'],
+        ['key' => 'company', 'desc' => 'Société'],
+        ['key' => 'email', 'desc' => 'Email du contact'],
+        ['key' => 'sponsorshipType', 'desc' => 'Niveau de partenariat'],
+        ['key' => ':personalMessage', 'desc' => "Message personnel saisi lors de la décision (vide si aucun)"],
     ],
     'password_reset' => [
         ['key' => 'name', 'desc' => "Nom de l'utilisateur"],
@@ -248,6 +318,16 @@ const NOTIFICATION_VARS = [
         ['key' => 'nl2br:motivation', 'desc' => 'Lettre de motivation'],
         ['key' => 'callUrl', 'desc' => "Lien adhérent vers l'appel"],
         ['key' => 'adminUrl', 'desc' => 'Lien gestionnaire (admin uniquement)'],
+    ],
+    'call_deadline_reminder' => [
+        ['key' => 'name', 'desc' => "Nom de l'adhérent"],
+        ['key' => 'title', 'desc' => "Intitulé de l'appel"],
+        ['key' => 'category', 'desc' => 'Catégorie'],
+        ['key' => 'organizer', 'desc' => 'Organisateur'],
+        ['key' => 'deadline', 'desc' => 'Date limite (jj/mm/aaaa)'],
+        ['key' => 'daysLeft', 'desc' => 'Nombre de jours restants'],
+        ['key' => 'daysLeftLabel', 'desc' => '« dans 7 jours », « demain »…'],
+        ['key' => 'callUrl', 'desc' => "Lien vers l'appel"],
     ],
     'call_application_status_changed' => [
         ['key' => 'name', 'desc' => 'Nom du candidat'],
@@ -416,6 +496,15 @@ function notification_sample_vars(string $event, string $siteUrl = ''): array
                 'message' => "Bonjour,\nNous serions ravis de soutenir l'AAJ.",
                 'adminLink' => $adminLink,
             ];
+        case 'partner_application_accepted':
+        case 'partner_application_rejected':
+            return [
+                'contactName' => 'Karim Trabelsi',
+                'company' => 'Trabelsi & Associés',
+                'email' => 'karim@trabelsi.tn',
+                'sponsorshipType' => 'Partenariat Or',
+                'personalMessage' => "<p><strong>Message de l'équipe :</strong><br>Merci pour votre proposition.</p>",
+            ];
         case 'password_reset':
             return [
                 'name' => 'Amel Ben Salem',
@@ -445,6 +534,7 @@ function notification_sample_vars(string $event, string $siteUrl = ''): array
         case 'call_published':
         case 'call_application_received':
         case 'call_application_status_changed':
+        case 'call_deadline_reminder':
             $base = rtrim($siteUrl, '/');
             return [
                 'name' => 'Amel Ben Salem',
@@ -458,6 +548,8 @@ function notification_sample_vars(string $event, string $siteUrl = ''): array
                 'motivation' => "Architecte installée à Midoun depuis 8 ans, je souhaite proposer…",
                 'status' => 'accepted',
                 'statusLabel' => 'retenue',
+                'daysLeft' => '7',
+                'daysLeftLabel' => 'dans 7 jours',
                 'callUrl' => $base . '/espace-adherents?tab=calls',
                 'adminUrl' => $base . '/espace-adherents?tab=admin-calls',
             ];

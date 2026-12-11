@@ -125,7 +125,6 @@ import {
 // propre chunk, ce qui retire ~plusieurs centaines de KB du bundle initial
 // de MemberSpace. Chaque usage est enveloppé dans un <Suspense
 // fallback={<TabLoader />}> au point d'utilisation.
-const CommissionCalendar = lazy(() => import('../components/CommissionCalendar'));
 import FilePreview, { type PreviewFile } from '../components/FilePreview';
 import { NewsPostCard } from '../components/NewsPostCard';
 import { PasswordInput } from '../components/PasswordInput';
@@ -144,6 +143,11 @@ import { isCallAcceptingApplications } from '../components/calls/callsShared';
 import { MemberDirectory } from '../components/directory/MemberDirectory';
 import { PartnersView } from '../components/partners/PartnersView';
 import { PartnersAdmin } from '../components/partners/PartnersAdmin';
+import { TabLoader } from '../components/TabLoader';
+import { MemberMessages } from '../components/messages/MemberMessages';
+import { AdminInbox } from '../components/messages/AdminInbox';
+import { CommissionsView } from '../components/commissions/CommissionsView';
+import { CommissionPublishForm } from '../components/commissions/CommissionPublishForm';
 import { uploadFile, deleteFile } from '../lib/storage';
 import { SearchableSelect } from '../components/SearchableSelect';
 import { PhotoCropperModal } from '../components/PhotoCropperModal';
@@ -196,7 +200,6 @@ import {
   type PageComiteContent,
 } from '../lib/pageContent';
 import { isCotisationUpToDate, isCotisationInGrace } from '../lib/cotisation';
-import { PartnerApplicationsPanel } from '../components/PartnerApplicationsPanel';
 import { MembersAdminList } from '../components/admin/MembersAdminList';
 
 /**
@@ -205,15 +208,6 @@ import { MembersAdminList } from '../components/admin/MembersAdminList';
  * UNESCO, notif. Le `aria-live="polite"` permet aux lecteurs d'écran
  * d'annoncer le chargement.
  */
-const TabLoader = () => (
-  <div
-    className="flex items-center justify-center py-12"
-    role="status"
-    aria-live="polite"
-  >
-    <Loader2 className="animate-spin text-aaj-royal" size={24} aria-label="Chargement" />
-  </div>
-);
 
 /**
  * Compact stat block (label + colored count) used inside dashboard cards
@@ -241,29 +235,6 @@ const DashStat = ({
     <div className="text-[9px] font-black uppercase tracking-[2px] mt-1">{label}</div>
   </div>
 );
-
-/**
- * Format a contact-message reply timestamp. The firebase shim wraps `*At`
- * fields in {seconds, toDate()}; the optimistic-update path right after a
- * POST puts the raw ISO string from the API. Accept either, return ' • DD/MM/YYYY HH:MM'.
- */
-const formatReplyTimestamp = (raw: any): string => {
-  if (!raw) return '';
-  let d: Date | null = null;
-  if (typeof raw === 'string') d = new Date(raw);
-  else if (typeof raw?.toDate === 'function') d = raw.toDate();
-  if (!d || isNaN(d.getTime())) return '';
-  return (
-    ' • ' +
-    d.toLocaleString('fr-FR', {
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    })
-  );
-};
 
 // Les champs `…At` arrivent soit en chaîne ISO, soit en objet Timestamp
 // (cf. src/lib/firebase.ts) : `new Date(timestamp)` donnerait NaN.
@@ -396,10 +367,6 @@ export const MemberSpacePage = () => {
   }>({ to: '', sending: false, result: null, error: null });
   const [adminMessages, setAdminMessages] = useState<any[]>([]);
   const [userMessages, setUserMessages] = useState<any[]>([]);
-  // Inline reply form state (admin → contact_message author)
-  const [replyingMessageId, setReplyingMessageId] = useState<string | null>(null);
-  const [replyBody, setReplyBody] = useState('');
-  const [isSendingReply, setIsSendingReply] = useState(false);
   const [newContactFile, setNewContactFile] = useState({ base64: '', name: '' });
   const contactFileInputRef = useRef<HTMLInputElement>(null);
   const [newMember, setNewMember] = useState({
@@ -605,12 +572,14 @@ export const MemberSpacePage = () => {
     });
   };
   // Pick a tab in the sidebar — auto-closes the overlay when unpinned.
-  const selectTab = (id: string) => {
+  const selectTab = (id: string, extra?: Record<string, string>) => {
     setActiveTab(id);
     if (!sidebarPinned) setSidebarOpen(false);
     // Garde l'URL synchro pour les liens profonds (?tab=...).
     const next = new URLSearchParams(searchParams);
     next.set('tab', id);
+    next.delete('new');
+    for (const [k, v] of Object.entries(extra || {})) next.set(k, v);
     setSearchParams(next, { replace: true });
   };
 
@@ -786,7 +755,6 @@ export const MemberSpacePage = () => {
 
   const profileFileInputRef = useRef<HTMLInputElement>(null);
   const newsFileInputRef = useRef<HTMLInputElement>(null);
-  const pvFileInputRef = useRef<HTMLInputElement>(null);
 
   const [newNews, setNewNews] = useState({
     title: '',
@@ -797,21 +765,6 @@ export const MemberSpacePage = () => {
     fileMimeType: '',
   });
   const [newsUploading, setNewsUploading] = useState(false);
-  type PVFile = { id: string; url: string; name: string; type: string };
-  const [newPV, setNewPV] = useState<{
-    town: string;
-    date: string;
-    count: string;
-    type: string;
-    files: PVFile[];
-  }>({
-    town: 'Houmt Souk',
-    date: '',
-    count: '0',
-    type: '',
-    files: [],
-  });
-  const [pvUploading, setPvUploading] = useState(false);
 
   // Preview modal state — used when a member clicks an attachment in the
   // Avis Commissions list. Holds the file list to navigate through and the
@@ -824,15 +777,6 @@ export const MemberSpacePage = () => {
   // Whether to show archived avis in the per-commune list. Off by default so
   // archived items don't clutter the day-to-day view.
   const [showArchivedPVs, setShowArchivedPVs] = useState(false);
-
-  // Edit mode state for a single existing PV (admin / representative only).
-  const [editingPVId, setEditingPVId] = useState<string | null>(null);
-  const [editPVForm, setEditPVForm] = useState<{
-    date: string;
-    count: string;
-    type: string;
-  }>({ date: '', count: '0', type: '' });
-  const [pvActionInFlight, setPvActionInFlight] = useState<string | null>(null);
 
   const fileToBase64 = (file: File): Promise<string> => {
     return new Promise((resolve, reject) => {
@@ -1580,174 +1524,12 @@ export const MemberSpacePage = () => {
     }
   };
 
-  const handleAddPV = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!can('commissions_create')) return;
-    if (newPV.files.length === 0) {
-      alert('Veuillez sélectionner au moins un fichier (image ou PDF).');
-      return;
-    }
-    setIsSaving(true);
-    try {
-      let filesToSave: PVFile[] = newPV.files;
-
-      // Auto-convert: if the user uploaded ≥2 images (and only images),
-      // bundle them into a single PDF so members get a clean PV instead of a
-      // sprawl of loose photos. Mixed selections (image+PDF) keep the raw
-      // files — merging a PDF into a PDF is out of scope here.
-      const allImages =
-        newPV.files.length >= 2 &&
-        newPV.files.every((f) => (f.type || '').startsWith('image/'));
-
-      if (allImages) {
-        try {
-          const { imagesToPdfBlob } = await import('../lib/imagesToPdf');
-          const blob = await imagesToPdfBlob(
-            newPV.files.map((f) => ({ src: f.url, name: f.name, type: f.type }))
-          );
-          const datePart = newPV.date || new Date().toISOString().slice(0, 10);
-          const safeTown = (newPV.town || 'commission').replace(/[^a-zA-Z0-9_-]+/g, '_');
-          const pdfName = `PV_${safeTown}_${datePart}.pdf`;
-          const pdfFile = new File([blob], pdfName, { type: 'application/pdf' });
-          const res = await apiClient.uploadFile(pdfFile, 'commission_pvs', 'members');
-          filesToSave = [{ id: res.id, url: res.url, name: res.name, type: res.type }];
-        } catch (convErr) {
-          console.error('Auto-PDF conversion failed, falling back to raw images:', convErr);
-          // Fall through with the original images — non-fatal.
-        }
-      }
-
-      await addDoc(collection(db, 'commission_pvs'), {
-        town: newPV.town,
-        date: newPV.date,
-        count: newPV.count,
-        type: newPV.type.trim(),
-        files: filesToSave,
-        createdAt: serverTimestamp(),
-      });
-      setNewPV({ town: 'Houmt Souk', date: '', count: '0', type: '', files: [] });
-      if (pvFileInputRef.current) pvFileInputRef.current.value = '';
-      alert('Avis publié avec succès !');
-    } catch (err) {
-      console.error('Error adding PV:', err);
-      alert("Erreur lors de la publication de l'avis.");
-    } finally {
-      setIsSaving(false);
-    }
-  };
-
-  const handlePvFilesSelected = async (list: FileList | null) => {
-    if (!list || list.length === 0) return;
-    setPvUploading(true);
-    try {
-      const uploaded: PVFile[] = [];
-      for (const file of Array.from(list)) {
-        const res = await apiClient.uploadFile(file, 'commission_pvs', 'members');
-        uploaded.push({ id: res.id, url: res.url, name: res.name, type: res.type });
-      }
-      setNewPV((prev) => ({ ...prev, files: [...prev.files, ...uploaded] }));
-    } catch (err: any) {
-      console.error('Error uploading PV files:', err);
-      alert(err?.message || "Erreur lors de l'upload des fichiers.");
-    } finally {
-      setPvUploading(false);
-      if (pvFileInputRef.current) pvFileInputRef.current.value = '';
-    }
-  };
-
-  const removePvFile = (idx: number) => {
-    setNewPV((prev) => ({ ...prev, files: prev.files.filter((_, i) => i !== idx) }));
-  };
-
   // Open the FilePreview modal on a specific file. Used everywhere we
   // previously had `<a download>` links so members can review the attachment
   // before grabbing it.
   const openFilePreview = (files: PreviewFile[], index: number) => {
     if (!Array.isArray(files) || files.length === 0) return;
     setPreviewState({ files, index: Math.max(0, Math.min(index, files.length - 1)) });
-  };
-
-  // ---- PV management (delete / archive / edit) ---------------------------
-
-  const handleDeletePV = async (pv: any) => {
-    if (!can('commissions_create')) return;
-    if (!pv?.id) return;
-    if (!window.confirm("Supprimer définitivement cet avis ? Cette action est irréversible.")) {
-      return;
-    }
-    setPvActionInFlight(pv.id);
-    try {
-      await deleteDoc(doc(db, 'commission_pvs', pv.id));
-    } catch (err) {
-      console.error('Error deleting PV:', err);
-      alert("Erreur lors de la suppression de l'avis.");
-    } finally {
-      setPvActionInFlight(null);
-    }
-  };
-
-  const handleArchivePV = async (pv: any) => {
-    if (!can('commissions_create')) return;
-    if (!pv?.id) return;
-    const archiving = !pv.archivedAt;
-    if (
-      archiving &&
-      !window.confirm(
-        "Archiver cet avis ? Il restera accessible via la bascule « Voir les archives »."
-      )
-    ) {
-      return;
-    }
-    setPvActionInFlight(pv.id);
-    try {
-      await updateDoc(doc(db, 'commission_pvs', pv.id), {
-        archivedAt: archiving ? serverTimestamp() : null,
-      });
-    } catch (err) {
-      console.error('Error archiving PV:', err);
-      alert("Erreur lors de l'archivage.");
-    } finally {
-      setPvActionInFlight(null);
-    }
-  };
-
-  const handleStartEditPV = (pv: any) => {
-    if (!can('commissions_create')) return;
-    if (!pv?.id) return;
-    setEditingPVId(pv.id);
-    setEditPVForm({
-      date: pv.date || '',
-      count: String(pv.count ?? '0'),
-      type: pv.type || '',
-    });
-  };
-
-  const handleCancelEditPV = () => {
-    setEditingPVId(null);
-    setEditPVForm({ date: '', count: '0', type: '' });
-  };
-
-  const handleSaveEditPV = async (pvId: string) => {
-    if (!can('commissions_create')) return;
-    if (!pvId) return;
-    if (!editPVForm.date) {
-      alert('La date est requise.');
-      return;
-    }
-    setPvActionInFlight(pvId);
-    try {
-      await updateDoc(doc(db, 'commission_pvs', pvId), {
-        date: editPVForm.date,
-        count: editPVForm.count,
-        type: editPVForm.type.trim(),
-      });
-      handleCancelEditPV();
-    } catch (err) {
-      console.error('Error updating PV:', err);
-      alert("Erreur lors de la modification de l'avis.");
-    } finally {
-      setPvActionInFlight(null);
-    }
   };
 
   const getMemberStartYear = (member: any): number => {
@@ -2441,48 +2223,6 @@ export const MemberSpacePage = () => {
       alert("Erreur lors de l'envoi du message.");
     } finally {
       setIsSaving(false);
-    }
-  };
-
-  const handleUpdateMessageStatus = async (messageId: string, updates: any) => {
-    if (!can('messages_inbox')) return;
-    try {
-      await updateDoc(doc(db, 'contact_messages', messageId), updates);
-    } catch (err) {
-      console.error('Error updating message status:', err);
-      alert('Erreur lors de la mise à jour du message.');
-    }
-  };
-
-  // Send an email reply via the admin inbox. The backend updates the row
-  // (replied + replied_at + reply_message + status) and returns the fresh
-  // view, so we patch local state immediately instead of waiting for the
-  // 8s onSnapshot poll.
-  const handleSendReply = async (messageId: string) => {
-    if (!can('messages_inbox')) return;
-    const body = replyBody.trim();
-    if (!body) {
-      alert('Veuillez saisir une réponse avant d\'envoyer.');
-      return;
-    }
-    setIsSendingReply(true);
-    try {
-      const res = await apiClient.replyToContactMessage(messageId, body);
-      setAdminMessages((prev) => prev.map((m) => (m.id === messageId ? res.item : m)));
-      setReplyingMessageId(null);
-      setReplyBody('');
-      if (res.emailSent) {
-        alert('Réponse envoyée par email.');
-      } else {
-        alert(
-          'Réponse enregistrée, mais l\'envoi de l\'email a échoué. Vérifiez la configuration SMTP.',
-        );
-      }
-    } catch (err: any) {
-      console.error('Error sending reply:', err);
-      alert(err?.message || 'Erreur lors de l\'envoi de la réponse.');
-    } finally {
-      setIsSendingReply(false);
     }
   };
 
@@ -3438,368 +3178,17 @@ export const MemberSpacePage = () => {
                     exit={{ opacity: 0, x: -10 }}
                     className="space-y-8"
                   >
-                    <div className="flex justify-between items-center mb-8 pb-4 border-b border-aaj-border">
-                      <h2 className="text-2xl font-black uppercase tracking-tighter">
-                        {selectedCommune
-                          ? `Avis Commissions : ${selectedCommune}`
-                          : 'Avis des Commissions Techniques'}
-                      </h2>
-                      {selectedCommune && (
-                        <button
-                          onClick={() => setSelectedCommune(null)}
-                          className="text-[10px] font-black uppercase tracking-widest text-aaj-gray hover:text-aaj-royal flex items-center gap-2 border border-aaj-border px-4 py-2 rounded"
-                        >
-                          <XCircle size={14} /> Vue d&apos;ensemble
-                        </button>
-                      )}
-                    </div>
-
-                    {selectedCommune ? (
-                      <div className="space-y-4">
-                        {can('commissions_create') && (() => {
-                          const archivedCount = commissionPVs.filter(
-                            (pv) => pv.town === selectedCommune && pv.archivedAt
-                          ).length;
-                          if (archivedCount === 0 && !showArchivedPVs) return null;
-                          return (
-                            <div className="flex items-center justify-end">
-                              <button
-                                type="button"
-                                onClick={() => setShowArchivedPVs((v) => !v)}
-                                className={[
-                                  'inline-flex items-center gap-2 px-3 py-2 rounded text-[10px] font-black uppercase tracking-widest border transition-colors',
-                                  showArchivedPVs
-                                    ? 'bg-aaj-dark text-white border-aaj-dark'
-                                    : 'bg-white text-aaj-dark border-aaj-border hover:border-aaj-royal',
-                                ].join(' ')}
-                              >
-                                {showArchivedPVs ? (
-                                  <ArchiveRestore size={12} />
-                                ) : (
-                                  <Archive size={12} />
-                                )}
-                                {showArchivedPVs
-                                  ? 'Masquer les archives'
-                                  : `Voir les archives (${archivedCount})`}
-                              </button>
-                            </div>
-                          );
-                        })()}
-                        {commissionPVs
-                          .filter((pv) => pv.town === selectedCommune)
-                          .filter((pv) => (showArchivedPVs ? true : !pv.archivedAt))
-                          .map((pv, idx) => {
-                            const pvFiles: PVFile[] = Array.isArray(pv.files) && pv.files.length > 0
-                              ? pv.files
-                              : pv.fileBase64
-                                ? [{
-                                    id: `legacy-${idx}`,
-                                    url: pv.fileBase64,
-                                    name: pv.fileName || `PV_Commission_${selectedCommune}_${pv.date}.pdf`,
-                                    type: 'application/pdf',
-                                  }]
-                                : [];
-                            const isEditing = editingPVId === pv.id;
-                            const isArchived = !!pv.archivedAt;
-                            const inFlight = pvActionInFlight === pv.id;
-                            return (
-                            <div
-                              key={pv.id || idx}
-                              data-notif-target={pv.id}
-                              className={[
-                                'p-6 border rounded bg-white hover:border-aaj-royal group transition-all space-y-4',
-                                isArchived
-                                  ? 'border-amber-300 bg-amber-50/40'
-                                  : 'border-aaj-border',
-                              ].join(' ')}
-                            >
-                              <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
-                                <div className="min-w-0 flex-1">
-                                  <div className="flex items-center gap-3 mb-1 flex-wrap">
-                                    <span
-                                      className="text-[10px] font-black uppercase tracking-widest"
-                                      style={{ color: colorForTown(pv.town, commissionColors) }}
-                                    >
-                                      Commission du{' '}
-                                      {new Date(pv.date).toLocaleDateString('fr-FR', {
-                                        day: 'numeric',
-                                        month: 'long',
-                                        year: 'numeric',
-                                      })}
-                                    </span>
-                                    <span className="w-1 h-1 bg-slate-300 rounded-full"></span>
-                                    <span className="text-[11px] font-black uppercase tracking-tighter">
-                                      {pv.count} Dossiers traités
-                                    </span>
-                                    {pv.type && (
-                                      <>
-                                        <span className="w-1 h-1 bg-slate-300 rounded-full"></span>
-                                        <span
-                                          className="text-[10px] font-black uppercase tracking-widest px-2 py-0.5 rounded border"
-                                          style={{
-                                            color: colorForTown(pv.town, commissionColors),
-                                            borderColor: colorForTown(pv.town, commissionColors) + '40',
-                                          }}
-                                        >
-                                          {pv.type}
-                                        </span>
-                                      </>
-                                    )}
-                                    {isArchived && (
-                                      <span className="text-[10px] font-black uppercase tracking-widest px-2 py-0.5 rounded bg-amber-100 text-amber-700 border border-amber-200 flex items-center gap-1">
-                                        <Archive size={10} /> Archivé
-                                      </span>
-                                    )}
-                                  </div>
-                                  <p className="text-[9px] font-bold text-aaj-gray uppercase tracking-widest">
-                                    {pvFiles.length} fichier{pvFiles.length > 1 ? 's' : ''} joint{pvFiles.length > 1 ? 's' : ''}
-                                  </p>
-                                </div>
-                                {can('commissions_create') && !isEditing && (
-                                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                                    <button
-                                      type="button"
-                                      onClick={() => handleStartEditPV(pv)}
-                                      disabled={inFlight}
-                                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-aaj-border bg-white text-[10px] font-black uppercase tracking-widest text-aaj-dark hover:border-aaj-royal hover:text-aaj-royal transition-colors disabled:opacity-50"
-                                      title="Modifier"
-                                    >
-                                      <Pencil size={12} /> Modifier
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => handleArchivePV(pv)}
-                                      disabled={inFlight}
-                                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-aaj-border bg-white text-[10px] font-black uppercase tracking-widest text-aaj-dark hover:border-amber-500 hover:text-amber-600 transition-colors disabled:opacity-50"
-                                      title={isArchived ? 'Désarchiver' : 'Archiver'}
-                                    >
-                                      {isArchived ? (
-                                        <>
-                                          <ArchiveRestore size={12} /> Désarchiver
-                                        </>
-                                      ) : (
-                                        <>
-                                          <Archive size={12} /> Archiver
-                                        </>
-                                      )}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => handleDeletePV(pv)}
-                                      disabled={inFlight}
-                                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded border border-aaj-border bg-white text-[10px] font-black uppercase tracking-widest text-aaj-dark hover:border-red-500 hover:text-red-600 transition-colors disabled:opacity-50"
-                                      title="Supprimer"
-                                    >
-                                      <Trash2 size={12} /> Supprimer
-                                    </button>
-                                  </div>
-                                )}
-                              </div>
-                              {isEditing && (
-                                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-4 border border-aaj-border rounded bg-slate-50">
-                                  <div>
-                                    <label className="block text-[9px] font-black uppercase tracking-widest text-aaj-gray mb-1">
-                                      Date
-                                    </label>
-                                    <input
-                                      type="date"
-                                      value={editPVForm.date}
-                                      onChange={(e) =>
-                                        setEditPVForm({ ...editPVForm, date: e.target.value })
-                                      }
-                                      className="w-full bg-white border border-aaj-border rounded px-3 py-2 text-xs"
-                                    />
-                                  </div>
-                                  <div>
-                                    <label className="block text-[9px] font-black uppercase tracking-widest text-aaj-gray mb-1">
-                                      Dossiers
-                                    </label>
-                                    <input
-                                      type="number"
-                                      min="0"
-                                      value={editPVForm.count}
-                                      onChange={(e) =>
-                                        setEditPVForm({ ...editPVForm, count: e.target.value })
-                                      }
-                                      className="w-full bg-white border border-aaj-border rounded px-3 py-2 text-xs"
-                                    />
-                                  </div>
-                                  <div>
-                                    <label className="block text-[9px] font-black uppercase tracking-widest text-aaj-gray mb-1">
-                                      Type
-                                    </label>
-                                    <input
-                                      type="text"
-                                      list="commission-types-edit"
-                                      value={editPVForm.type}
-                                      onChange={(e) =>
-                                        setEditPVForm({ ...editPVForm, type: e.target.value })
-                                      }
-                                      placeholder="Ordinaire, Extraordinaire..."
-                                      className="w-full bg-white border border-aaj-border rounded px-3 py-2 text-xs"
-                                    />
-                                    <datalist id="commission-types-edit">
-                                      {commissionTypesList.map((t) => (
-                                        <option key={t} value={t} />
-                                      ))}
-                                    </datalist>
-                                  </div>
-                                  <div className="sm:col-span-3 flex items-center justify-end gap-2 pt-2">
-                                    <button
-                                      type="button"
-                                      onClick={handleCancelEditPV}
-                                      disabled={inFlight}
-                                      className="px-4 py-2 rounded border border-aaj-border bg-white text-[10px] font-black uppercase tracking-widest text-aaj-gray hover:text-aaj-dark transition-colors disabled:opacity-50"
-                                    >
-                                      Annuler
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => pv.id && handleSaveEditPV(pv.id)}
-                                      disabled={inFlight}
-                                      className="inline-flex items-center gap-2 px-4 py-2 rounded bg-aaj-royal text-white text-[10px] font-black uppercase tracking-widest hover:bg-aaj-dark transition-colors disabled:opacity-50"
-                                    >
-                                      {inFlight ? (
-                                        <Loader2 size={12} className="animate-spin" />
-                                      ) : (
-                                        <Save size={12} />
-                                      )}
-                                      Enregistrer
-                                    </button>
-                                  </div>
-                                </div>
-                              )}
-                              {pvFiles.length > 0 && (
-                                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3">
-                                  {pvFiles.map((f, fi) => {
-                                    const isImg = (f.type || '').startsWith('image/');
-                                    return (
-                                      <button
-                                        key={f.id || fi}
-                                        type="button"
-                                        onClick={() => openFilePreview(pvFiles, fi)}
-                                        className="text-left block border border-aaj-border rounded overflow-hidden bg-slate-50 hover:border-aaj-royal transition-all w-full"
-                                        title={`Aperçu : ${f.name}`}
-                                      >
-                                        {isImg ? (
-                                          <img
-                                            src={f.url}
-                                            alt={f.name}
-                                            className="w-full aspect-square object-cover"
-                                            loading="lazy"
-                                          />
-                                        ) : (
-                                          <div className="w-full aspect-square flex flex-col items-center justify-center gap-2 bg-white">
-                                            <FileText size={28} className="text-aaj-royal" />
-                                            <span className="text-[9px] font-black uppercase tracking-widest text-aaj-gray">
-                                              PDF
-                                            </span>
-                                          </div>
-                                        )}
-                                        <div className="px-2 py-1.5 bg-white border-t border-aaj-border flex items-center gap-1">
-                                          <Eye size={10} className="shrink-0 text-aaj-gray" />
-                                          <span className="text-[9px] font-bold truncate text-aaj-dark">
-                                            {f.name}
-                                          </span>
-                                        </div>
-                                      </button>
-                                    );
-                                  })}
-                                </div>
-                              )}
-                            </div>
-                            );
-                          })}
-                        {commissionPVs.filter((pv) => pv.town === selectedCommune).length === 0 && (
-                          <div className="p-12 border border-dashed border-aaj-border rounded text-center opacity-50">
-                            <p className="text-xs font-black uppercase tracking-widest text-aaj-gray">
-                              Aucun PV publié pour cette commune
-                            </p>
-                          </div>
-                        )}
-                      </div>
-                    ) : (
-                      <div className="space-y-8">
-                        <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
-                          {['Houmt Souk', 'Midoun', 'Ajim'].map((town) => {
-                            const townPVs = commissionPVs.filter((pv) => pv.town === town);
-                            const latestPV = townPVs[0];
-                            const townColor = colorForTown(town, commissionColors);
-                            const formattedDate = latestPV?.date
-                              ? new Date(latestPV.date).toLocaleDateString('fr-FR', {
-                                  day: '2-digit',
-                                  month: 'short',
-                                  year: 'numeric',
-                                })
-                              : null;
-                            return (
-                              <div
-                                key={town}
-                                className="border border-aaj-border rounded bg-white flex flex-col justify-between hover:border-aaj-royal transition-all group overflow-hidden"
-                              >
-                                <div
-                                  className="h-1.5"
-                                  style={{ backgroundColor: townColor }}
-                                  aria-hidden="true"
-                                />
-                                <div className="p-8 text-center flex-1 flex flex-col justify-between">
-                                  <div>
-                                    <Building2
-                                      size={32}
-                                      className="mx-auto mb-4"
-                                      style={{ color: townColor }}
-                                    />
-                                    <h3 className="text-xl font-black uppercase tracking-tighter mb-2">
-                                      {town}
-                                    </h3>
-                                    <p className="text-[10px] font-black text-aaj-gray uppercase tracking-widest mb-2">
-                                      Total PVs : {townPVs.length}
-                                    </p>
-                                    {latestPV ? (
-                                      <div className="text-[10px] font-bold text-aaj-dark uppercase tracking-wider mb-6 space-y-0.5">
-                                        <p>Dernière : {formattedDate}</p>
-                                        <p className="text-aaj-gray">
-                                          {latestPV.type
-                                            ? `Type : ${latestPV.type}`
-                                            : 'Type non renseigné'}
-                                        </p>
-                                      </div>
-                                    ) : (
-                                      <p className="text-[10px] font-bold text-aaj-gray uppercase tracking-wider mb-6 italic">
-                                        Aucun avis publié
-                                      </p>
-                                    )}
-                                  </div>
-                                  <button
-                                    onClick={() => setSelectedCommune(town)}
-                                    className="w-full bg-aaj-dark text-white py-3 rounded text-[10px] font-black uppercase tracking-widest hover:bg-aaj-royal transition-all group-hover:scale-[1.02]"
-                                  >
-                                    Consulter les PV
-                                  </button>
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-
-                        <Suspense fallback={<TabLoader />}>
-                          <CommissionCalendar
-                            events={commissionPVs.map((pv) => ({
-                              date: pv.date,
-                              town: pv.town,
-                              type: pv.type || '',
-                              count: parseInt(pv.count) || 0,
-                            }))}
-                            colors={commissionColors}
-                            onDayClick={(_date, evs) => {
-                              // If all events on that day belong to the same town, jump to it.
-                              const towns = Array.from(new Set(evs.map((e) => e.town)));
-                              if (towns.length === 1) setSelectedCommune(towns[0]);
-                            }}
-                          />
-                        </Suspense>
-                      </div>
-                    )}
+                    <CommissionsView
+                      pvs={commissionPVs}
+                      can={can}
+                      selectedCommune={selectedCommune}
+                      setSelectedCommune={setSelectedCommune}
+                      showArchived={showArchivedPVs}
+                      setShowArchived={setShowArchivedPVs}
+                      commissionColors={commissionColors}
+                      commissionTypesList={commissionTypesList}
+                      openFilePreview={openFilePreview}
+                    />
                   </motion.div>
                 )}
 
@@ -3898,133 +3287,7 @@ export const MemberSpacePage = () => {
                     exit={{ opacity: 0, x: -10 }}
                     className="space-y-12"
                   >
-                    <div className="flex flex-col md:flex-row justify-between items-start gap-8">
-                      <div className="flex-1">
-                        <h2 className="text-2xl font-black uppercase tracking-tighter mb-4">
-                          Messagerie
-                        </h2>
-                        <p className="text-sm text-aaj-gray font-bold uppercase tracking-widest max-w-2xl mb-8 leading-relaxed">
-                          Contactez le bureau exécutif et déposez vos documents officiels. Toute
-                          demande sera traitée dans les plus brefs délais.
-                        </p>
-
-                        <div
-                          onClick={() => setIsContactModalOpen(true)}
-                          className="border-2 border-dashed border-aaj-border p-12 rounded text-center bg-slate-50/30 hover:bg-slate-50 transition-colors group cursor-pointer"
-                        >
-                          <MessageSquare
-                            size={40}
-                            className="mx-auto text-aaj-gray group-hover:text-aaj-royal transition-colors mb-4"
-                          />
-                          <p className="text-sm font-black uppercase tracking-widest mb-1">
-                            Nouveau Message ou Dépôt
-                          </p>
-                          <p className="text-[10px] text-aaj-gray font-bold uppercase tracking-widest">
-                            Cliquez pour ouvrir le formulaire
-                          </p>
-                        </div>
-                      </div>
-
-                      <div className="w-full md:w-80 bg-slate-50 p-8 border border-aaj-border rounded">
-                        <h3 className="text-[10px] font-black uppercase tracking-[2px] text-aaj-dark mb-4 pb-2 border-b border-aaj-border">
-                          Instructions
-                        </h3>
-                        <ul className="space-y-4">
-                          <li className="flex gap-3 items-start">
-                            <CheckCircle2 size={12} className="text-aaj-royal mt-0.5" />
-                            <span className="text-[9px] font-bold text-aaj-gray uppercase tracking-wide">
-                              Réponses par email sous 48h
-                            </span>
-                          </li>
-                          <li className="flex gap-3 items-start">
-                            <CheckCircle2 size={12} className="text-aaj-royal mt-0.5" />
-                            <span className="text-[9px] font-bold text-aaj-gray uppercase tracking-wide">
-                              Documents PDF/Images uniquement
-                            </span>
-                          </li>
-                          <li className="flex gap-3 items-start">
-                            <CheckCircle2 size={12} className="text-aaj-royal mt-0.5" />
-                            <span className="text-[9px] font-bold text-aaj-gray uppercase tracking-wide">
-                              Suivi en temps réel de l&apos;état
-                            </span>
-                          </li>
-                        </ul>
-                      </div>
-                    </div>
-
-                    <div>
-                      <h3 className="text-[10px] uppercase tracking-[3px] text-aaj-royal font-black mb-8 flex items-center gap-4">
-                        Historique de mes demandes{' '}
-                        <span className="h-px flex-1 bg-aaj-border"></span>
-                      </h3>
-                      <div className="space-y-4">
-                        {userMessages.map((msg) => (
-                          <div
-                            key={msg.id}
-                            className="p-6 border border-aaj-border rounded bg-white hover:border-aaj-royal transition-all group"
-                          >
-                            <div className="flex flex-col md:flex-row justify-between md:items-center gap-4">
-                              <div>
-                                <div className="flex items-center gap-2 mb-1">
-                                  <span className="text-[10px] font-black uppercase tracking-widest text-aaj-royal">
-                                    {msg.subject}
-                                  </span>
-                                  <span className="text-[8px] text-aaj-gray">•</span>
-                                  <span className="text-[9px] font-bold text-aaj-gray uppercase tracking-widest">
-                                    {msg.createdAt?.toDate?.()?.toLocaleDateString('fr-FR', {
-                                      day: 'numeric',
-                                      month: 'short',
-                                      year: 'numeric',
-                                    })}
-                                  </span>
-                                </div>
-                                <p className="text-xs text-aaj-dark font-medium line-clamp-1">
-                                  {msg.message}
-                                </p>
-                                {msg.fileName && (
-                                  <div className="mt-2 flex items-center gap-2 text-[8px] font-black uppercase tracking-widest text-aaj-gray bg-slate-50 px-2 py-0.5 rounded w-fit">
-                                    <Download size={10} /> {msg.fileName}
-                                  </div>
-                                )}
-                              </div>
-                              <div className="flex items-center gap-3">
-                                {msg.replied ? (
-                                  <span className="text-[9px] font-black text-green-600 bg-green-50 px-2.5 py-1 rounded border border-green-100 uppercase tracking-widest">
-                                    Traité
-                                  </span>
-                                ) : (
-                                  <span className="text-[9px] font-black text-amber-600 bg-amber-50 px-2.5 py-1 rounded border border-amber-100 uppercase tracking-widest">
-                                    En attente
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-
-                            {msg.replied && msg.replyMessage && (
-                              <div className="mt-4 border-l-4 border-green-500 bg-green-50/60 p-4 rounded">
-                                <div className="flex items-center gap-2 mb-2">
-                                  <CheckCircle2 size={12} className="text-green-600" />
-                                  <span className="text-[9px] font-black uppercase tracking-widest text-green-700">
-                                    Réponse de l&apos;administration
-                                    {formatReplyTimestamp(msg.repliedAt)}
-                                  </span>
-                                </div>
-                                <div className="text-xs text-aaj-dark leading-relaxed font-medium whitespace-pre-wrap">
-                                  {msg.replyMessage}
-                                </div>
-                              </div>
-                            )}
-                          </div>
-                        ))}
-                        {userMessages.length === 0 && (
-                          <div className="text-center py-12 border border-dashed border-aaj-border rounded opacity-50">
-                            <p className="text-[10px] font-black uppercase tracking-widest text-aaj-gray">
-                              Aucun message envoyé pour le moment
-                            </p>
-                          </div>
-                        )}
-                      </div>
-                    </div>
+                    <MemberMessages messages={userMessages} onContact={() => setIsContactModalOpen(true)} />
                   </motion.div>
                 )}
 
@@ -5292,203 +4555,7 @@ export const MemberSpacePage = () => {
                     exit={{ opacity: 0, x: -10 }}
                     className="space-y-8"
                   >
-                    <div className="flex justify-between items-center">
-                      <h2 className="text-2xl font-black uppercase tracking-tighter">
-                        Messages Entrants & Dépôts
-                      </h2>
-                      <div className="flex gap-4">
-                        <div className="bg-slate-100 px-4 py-2 rounded border border-slate-200 text-[10px] font-black uppercase tracking-widest text-aaj-gray flex items-center gap-2">
-                          {adminMessages.filter((m) => m.status === 'unread').length} Non lus
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="space-y-4">
-                      {adminMessages.map((msg) => (
-                        <div
-                          key={msg.id}
-                          data-notif-target={msg.id}
-                          className={`p-8 border rounded transition-all ${msg.status === 'unread' ? 'bg-blue-50/30 border-aaj-royal/30' : 'bg-white border-aaj-border opacity-70'}`}
-                        >
-                          <div className="flex flex-col md:flex-row justify-between gap-8">
-                            <div className="flex-1">
-                              <div className="flex items-center gap-3 mb-2">
-                                <span
-                                  className={`text-[9px] font-black uppercase tracking-widest px-2 py-0.5 rounded ${msg.status === 'unread' ? 'bg-aaj-royal text-white' : 'bg-slate-100 text-aaj-gray'}`}
-                                >
-                                  {msg.status === 'unread' ? 'Nouveau' : 'Lu'}
-                                </span>
-                                <span className="text-[10px] font-black uppercase tracking-widest text-aaj-dark underline decoration-aaj-royal/30 decoration-2">
-                                  {msg.userName}
-                                </span>
-                                <span className="text-[9px] font-bold text-aaj-gray uppercase tracking-widest">
-                                  • {msg.userEmail}
-                                </span>
-                              </div>
-                              <h4 className="text-sm font-black uppercase tracking-tight text-aaj-dark mb-4">
-                                {msg.subject}
-                              </h4>
-                              <div className="text-xs text-aaj-gray leading-relaxed font-medium mb-6 bg-slate-50/50 p-4 rounded-lg italic">
-                                &quot;{msg.message}&quot;
-                              </div>
-
-                              {msg.fileBase64 && (
-                                <div className="flex items-center gap-4 bg-white border border-aaj-border p-4 rounded group w-fit">
-                                  <FileText size={20} className="text-aaj-royal" />
-                                  <div className="flex flex-col">
-                                    <span className="text-[10px] font-black uppercase tracking-widest text-aaj-dark">
-                                      {msg.fileName}
-                                    </span>
-                                    <a
-                                      href={msg.fileBase64}
-                                      download={msg.fileName}
-                                      className="text-[8px] font-black uppercase text-aaj-royal hover:underline mt-1 flex items-center gap-1"
-                                    >
-                                      <Download size={10} /> Télécharger le dépôt
-                                    </a>
-                                  </div>
-                                </div>
-                              )}
-
-                              {msg.replied && msg.replyMessage && (
-                                <div className="mt-6 border-l-4 border-green-500 bg-green-50/60 p-4 rounded">
-                                  <div className="flex items-center gap-2 mb-2">
-                                    <CheckCircle2 size={12} className="text-green-600" />
-                                    <span className="text-[9px] font-black uppercase tracking-widest text-green-700">
-                                      Réponse envoyée
-                                      {formatReplyTimestamp(msg.repliedAt)}
-                                    </span>
-                                  </div>
-                                  <div className="text-xs text-aaj-dark leading-relaxed font-medium whitespace-pre-wrap">
-                                    {msg.replyMessage}
-                                  </div>
-                                </div>
-                              )}
-
-                              {replyingMessageId === msg.id && (
-                                <div className="mt-6 border border-aaj-royal/30 bg-aaj-royal/5 p-4 rounded">
-                                  <label className="block text-[10px] font-black uppercase tracking-widest text-aaj-gray mb-2">
-                                    Votre réponse à {msg.userName || msg.userEmail}
-                                  </label>
-                                  <textarea
-                                    value={replyBody}
-                                    onChange={(e) => setReplyBody(e.target.value)}
-                                    rows={6}
-                                    maxLength={10000}
-                                    placeholder="Saisissez votre réponse — elle sera envoyée par email à l'expéditeur."
-                                    className="w-full p-3 border border-aaj-border rounded text-xs font-medium text-aaj-dark focus:outline-none focus:border-aaj-royal resize-y"
-                                    disabled={isSendingReply}
-                                  />
-                                  <div className="flex gap-3 mt-3">
-                                    <button
-                                      onClick={() => handleSendReply(msg.id)}
-                                      disabled={isSendingReply || !replyBody.trim()}
-                                      className="px-4 py-2 bg-aaj-royal text-white rounded text-[10px] font-black uppercase tracking-widest hover:bg-aaj-dark transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
-                                    >
-                                      {isSendingReply ? (
-                                        <>
-                                          <Loader2 size={12} className="animate-spin" /> Envoi…
-                                        </>
-                                      ) : (
-                                        <>
-                                          <Send size={12} /> Envoyer la réponse
-                                        </>
-                                      )}
-                                    </button>
-                                    <button
-                                      onClick={() => {
-                                        setReplyingMessageId(null);
-                                        setReplyBody('');
-                                      }}
-                                      disabled={isSendingReply}
-                                      className="px-4 py-2 border border-aaj-border rounded text-[10px] font-black uppercase tracking-widest text-aaj-gray hover:bg-slate-50 transition-all disabled:opacity-50"
-                                    >
-                                      Annuler
-                                    </button>
-                                  </div>
-                                </div>
-                              )}
-                            </div>
-                            <div className="md:w-64 flex flex-col gap-4 justify-between border-l border-aaj-border pl-8">
-                              <div className="space-y-4">
-                                <div className="flex items-center gap-3 justify-between">
-                                  <label className="text-[10px] font-black uppercase tracking-widest text-aaj-gray">
-                                    Statut de réponse
-                                  </label>
-                                  <div
-                                    onClick={() =>
-                                      handleUpdateMessageStatus(msg.id, { replied: !msg.replied })
-                                    }
-                                    className={`w-10 h-5 rounded-full relative transition-all cursor-pointer ${msg.replied ? 'bg-green-500' : 'bg-slate-200'}`}
-                                  >
-                                    <div
-                                      className={`absolute top-1 w-3 h-3 bg-white rounded-full transition-all ${msg.replied ? 'left-6' : 'left-1'}`}
-                                    />
-                                  </div>
-                                </div>
-                                <div className="flex items-center gap-2">
-                                  {msg.replied ? (
-                                    <CheckCircle2 size={12} className="text-green-600" />
-                                  ) : (
-                                    <Loader2 size={12} className="text-amber-500" />
-                                  )}
-                                  <span
-                                    className={`text-[9px] font-black uppercase tracking-widest ${msg.replied ? 'text-green-600' : 'text-amber-600'}`}
-                                  >
-                                    {msg.replied ? 'Déjà Répondu' : 'En attente de réponse'}
-                                  </span>
-                                </div>
-                              </div>
-
-                              <div className="space-y-2">
-                                <button
-                                  onClick={() => {
-                                    if (replyingMessageId === msg.id) {
-                                      setReplyingMessageId(null);
-                                      setReplyBody('');
-                                    } else {
-                                      setReplyingMessageId(msg.id);
-                                      setReplyBody('');
-                                    }
-                                  }}
-                                  className="w-full py-2 bg-aaj-royal text-white rounded text-[10px] font-black uppercase tracking-widest hover:bg-aaj-dark transition-all flex items-center justify-center gap-2"
-                                >
-                                  <Send size={12} />
-                                  {msg.replied ? 'Répondre à nouveau' : 'Répondre'}
-                                </button>
-                                {msg.status === 'unread' && (
-                                  <button
-                                    onClick={() =>
-                                      handleUpdateMessageStatus(msg.id, { status: 'read' })
-                                    }
-                                    className="w-full py-2 bg-aaj-dark text-white rounded text-[10px] font-black uppercase tracking-widest hover:bg-aaj-royal transition-all"
-                                  >
-                                    Marquer comme lu
-                                  </button>
-                                )}
-                                <button
-                                  onClick={() =>
-                                    handleUpdateMessageStatus(msg.id, {
-                                      status: msg.status === 'unread' ? 'read' : 'unread',
-                                    })
-                                  }
-                                  className="w-full py-2 border border-aaj-border rounded text-[10px] font-black uppercase tracking-widest text-aaj-gray hover:bg-slate-50 transition-all"
-                                >
-                                  {msg.status === 'unread' ? 'Archiver' : 'Remettre en non-lu'}
-                                </button>
-                              </div>
-                            </div>
-                          </div>
-                        </div>
-                      ))}
-                      {adminMessages.length === 0 && (
-                        <div className="text-center py-20 border border-dashed border-aaj-border rounded">
-                          <p className="text-[10px] font-black uppercase tracking-widest text-aaj-gray opacity-50">
-                            Aucun message reçu pour le moment
-                          </p>
-                        </div>
-                      )}
-                    </div>
+                    <AdminInbox messages={adminMessages} setMessages={setAdminMessages} can={can} />
                   </motion.div>
                 )}
                 {activeTab === 'admin-commissions' && isRepresentative && (
@@ -5498,155 +4565,7 @@ export const MemberSpacePage = () => {
                     exit={{ opacity: 0, x: -10 }}
                     className="space-y-8"
                   >
-                    <h2 className="text-2xl font-black uppercase tracking-tighter">
-                      Dépôt des Avis Commissions
-                    </h2>
-                    <form
-                      onSubmit={handleAddPV}
-                      className="max-w-2xl bg-slate-50/50 p-10 border border-aaj-border rounded space-y-8"
-                    >
-                      <div className="grid grid-cols-2 gap-8">
-                        <div className="space-y-2">
-                          <label className="text-[10px] font-black uppercase tracking-widest text-aaj-gray ml-1">
-                            Commune
-                          </label>
-                          <select
-                            value={newPV.town}
-                            onChange={(e) => setNewPV({ ...newPV, town: e.target.value })}
-                            className="w-full bg-white border border-aaj-border rounded px-4 py-3 text-xs font-bold uppercase tracking-widest"
-                          >
-                            <option>Houmt Souk</option>
-                            <option>Midoun</option>
-                            <option>Ajim</option>
-                          </select>
-                        </div>
-                        <div className="space-y-2">
-                          <label className="text-[10px] font-black uppercase tracking-widest text-aaj-gray ml-1">
-                            Date Commission
-                          </label>
-                          <input
-                            type="date"
-                            required
-                            value={newPV.date}
-                            onChange={(e) => setNewPV({ ...newPV, date: e.target.value })}
-                            className="w-full bg-white border border-aaj-border rounded px-4 py-3 text-xs font-bold"
-                          />
-                        </div>
-                      </div>
-
-                      <div className="space-y-2">
-                        <label className="text-[10px] font-black uppercase tracking-widest text-aaj-gray ml-1">
-                          Fichiers PV (images ou PDF)
-                        </label>
-                        <div className="border border-aaj-border rounded bg-white p-8 text-center relative group overflow-hidden">
-                          <input
-                            ref={pvFileInputRef}
-                            type="file"
-                            multiple
-                            accept="image/*,application/pdf"
-                            disabled={pvUploading}
-                            onChange={(e) => handlePvFilesSelected(e.target.files)}
-                            className="absolute inset-0 opacity-0 cursor-pointer z-10 disabled:cursor-not-allowed"
-                          />
-                          {pvUploading ? (
-                            <Loader2 size={24} className="mx-auto text-aaj-royal mb-2 animate-spin" />
-                          ) : (
-                            <Upload size={24} className="mx-auto text-aaj-royal mb-2" />
-                          )}
-                          <p className="text-[10px] font-black uppercase tracking-widest group-hover:text-aaj-royal transition-colors">
-                            {pvUploading
-                              ? 'Envoi en cours…'
-                              : newPV.files.length > 0
-                                ? `Ajouter d'autres fichiers (${newPV.files.length} sélectionné${newPV.files.length > 1 ? 's' : ''})`
-                                : 'Sélectionner une ou plusieurs images / PDF'}
-                          </p>
-                        </div>
-                        {newPV.files.length > 0 && (
-                          <ul className="mt-4 space-y-2">
-                            {newPV.files.map((f, idx) => {
-                              const isImg = (f.type || '').startsWith('image/');
-                              return (
-                                <li
-                                  key={f.id}
-                                  className="flex items-center gap-3 p-2 border border-aaj-border rounded bg-white"
-                                >
-                                  {isImg ? (
-                                    <img
-                                      src={f.url}
-                                      alt={f.name}
-                                      className="w-10 h-10 object-cover rounded border border-aaj-border"
-                                    />
-                                  ) : (
-                                    <div className="w-10 h-10 flex items-center justify-center rounded border border-aaj-border bg-slate-50">
-                                      <FileText size={16} className="text-aaj-royal" />
-                                    </div>
-                                  )}
-                                  <span className="flex-1 text-[11px] font-bold truncate text-aaj-dark">
-                                    {f.name}
-                                  </span>
-                                  <button
-                                    type="button"
-                                    onClick={() => removePvFile(idx)}
-                                    className="text-aaj-gray hover:text-red-600 transition-colors"
-                                    aria-label="Retirer ce fichier"
-                                  >
-                                    <X size={16} />
-                                  </button>
-                                </li>
-                              );
-                            })}
-                          </ul>
-                        )}
-                      </div>
-
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        <div className="space-y-2">
-                          <label className="text-[10px] font-black uppercase tracking-widest text-aaj-gray ml-1">
-                            Nombre de dossiers
-                          </label>
-                          <input
-                            type="number"
-                            required
-                            placeholder="Ex: 15"
-                            value={newPV.count}
-                            onChange={(e) => setNewPV({ ...newPV, count: e.target.value })}
-                            className="w-full bg-white border border-aaj-border rounded px-4 py-3 text-xs font-bold"
-                          />
-                        </div>
-
-                        <div className="space-y-2">
-                          <label className="text-[10px] font-black uppercase tracking-widest text-aaj-gray ml-1">
-                            Type de commission
-                          </label>
-                          <input
-                            type="text"
-                            list="commission-types"
-                            placeholder="Ex: Ordinaire, Extraordinaire…"
-                            value={newPV.type}
-                            onChange={(e) => setNewPV({ ...newPV, type: e.target.value })}
-                            className="w-full bg-white border border-aaj-border rounded px-4 py-3 text-xs font-bold"
-                          />
-                          <datalist id="commission-types">
-                            {commissionTypesList.map((t) => (
-                              <option key={t} value={t} />
-                            ))}
-                          </datalist>
-                        </div>
-                      </div>
-
-                      <button
-                        type="submit"
-                        disabled={isSaving}
-                        className="w-full bg-aaj-royal text-white py-4 rounded font-black uppercase tracking-widest text-[11px] shadow-lg shadow-aaj-royal/20 active:scale-95 transition-all flex justify-center items-center gap-2"
-                      >
-                        {isSaving ? (
-                          <Loader2 size={16} className="animate-spin" />
-                        ) : (
-                          <CheckCircle2 size={16} />
-                        )}
-                        Publier les avis
-                      </button>
-                    </form>
+                    <CommissionPublishForm can={can} commissionTypesList={commissionTypesList} />
                   </motion.div>
                 )}
 
@@ -5702,6 +4621,7 @@ export const MemberSpacePage = () => {
                       userProfile={userProfile}
                       onChanged={refreshCalls}
                       initialOpenId={notifOpenId}
+                      onCreate={() => selectTab('admin-calls', { new: '1' })}
                     />
                   </motion.div>
                 )}
@@ -5720,6 +4640,12 @@ export const MemberSpacePage = () => {
                       user={user}
                       userProfile={userProfile}
                       onChanged={refreshCalls}
+                      startNew={searchParams.get('new') === '1'}
+                      onStartNewHandled={() => {
+                        const next = new URLSearchParams(window.location.search);
+                        next.delete('new');
+                        setSearchParams(next, { replace: true });
+                      }}
                     />
                   </motion.div>
                 )}

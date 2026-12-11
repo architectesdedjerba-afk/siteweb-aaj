@@ -7,7 +7,7 @@
  * zone cliquée (règles d'urbanisme résumées + documents liés à télécharger).
  */
 
-import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useState } from 'react';
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Crosshair, Download, Eye, EyeOff, FileText, Layers, Map as MapIcon, X } from 'lucide-react';
 import { PAU_REG_CHAMPS, pauApi, type PauCarte, type PauZoneProps } from '../../../lib/pau';
 import { PauMap, type PauBasemap, type PauLegendEntry } from './PauMap';
@@ -31,6 +31,8 @@ function loadPrefs() {
       opacity: number;
       voirie: boolean;
       textes: boolean;
+      image: boolean;
+      imageOpacity: number;
       basemap: PauBasemap;
     }>;
   } catch {
@@ -48,9 +50,16 @@ export const PauExplorer = forwardRef<PauExplorerHandle, Props>(({ docs, onCarte
   const [opacity, setOpacity] = useState(prefs.opacity ?? 0.45);
   const [showVoirie, setShowVoirie] = useState(prefs.voirie ?? false);
   const [showTextes, setShowTextes] = useState(prefs.textes ?? false);
+  const [showImage, setShowImage] = useState(prefs.image ?? true);
+  const [imageOpacity, setImageOpacity] = useState(prefs.imageOpacity ?? 0.75);
   const [basemap, setBasemap] = useState<PauBasemap>(prefs.basemap ?? 'satellite');
   const [legends, setLegends] = useState<Record<string, PauLegendEntry[]>>({});
-  const [selected, setSelected] = useState<{ carte: PauCarte; props: PauZoneProps } | null>(null);
+  const [selected, setSelected] = useState<{
+    carte: PauCarte;
+    props: PauZoneProps;
+    at: { x: number; y: number };
+  } | null>(null);
+  const mapBoxRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     let alive = true;
@@ -58,7 +67,7 @@ export const PauExplorer = forwardRef<PauExplorerHandle, Props>(({ docs, onCarte
       .list()
       .then((r) => {
         if (!alive) return;
-        const list = r.items.filter((c) => c.actif && c.layers.zones);
+        const list = r.items.filter((c) => c.actif && (c.layers.zones || c.layers.image));
         setCartes(list);
         setVisibleIds(list.map((c) => c.id));
         onCartes?.(r.items);
@@ -75,12 +84,19 @@ export const PauExplorer = forwardRef<PauExplorerHandle, Props>(({ docs, onCarte
     try {
       localStorage.setItem(
         LS_KEY,
-        JSON.stringify({ opacity, voirie: showVoirie, textes: showTextes, basemap })
+        JSON.stringify({
+          opacity,
+          voirie: showVoirie,
+          textes: showTextes,
+          image: showImage,
+          imageOpacity,
+          basemap,
+        })
       );
     } catch {
       /* stockage indisponible */
     }
-  }, [opacity, showVoirie, showTextes, basemap]);
+  }, [opacity, showVoirie, showTextes, showImage, imageOpacity, basemap]);
 
   const showCarte = useCallback((id: string) => {
     setVisibleIds((v) => (v.includes(id) ? v : [...v, id]));
@@ -91,9 +107,20 @@ export const PauExplorer = forwardRef<PauExplorerHandle, Props>(({ docs, onCarte
   const onLegend = useCallback((id: string, entries: PauLegendEntry[]) => {
     setLegends((l) => ({ ...l, [id]: entries }));
   }, []);
-  const onZoneClick = useCallback((carte: PauCarte, props: PauZoneProps) => {
-    setSelected({ carte, props });
-  }, []);
+  const onZoneClick = useCallback(
+    (carte: PauCarte, props: PauZoneProps, at: { x: number; y: number }) => {
+      setSelected({ carte, props, at });
+    },
+    []
+  );
+  const closeZone = useCallback(() => setSelected(null), []);
+
+  useEffect(() => {
+    if (!selected) return;
+    const k = (e: KeyboardEvent) => e.key === 'Escape' && setSelected(null);
+    document.addEventListener('keydown', k);
+    return () => document.removeEventListener('keydown', k);
+  }, [selected]);
 
   const toggleVisible = (id: string) =>
     setVisibleIds((v) => (v.includes(id) ? v.filter((x) => x !== id) : [...v, id]));
@@ -123,6 +150,7 @@ export const PauExplorer = forwardRef<PauExplorerHandle, Props>(({ docs, onCarte
 
   const hasVoirie = cartes.some((c) => visibleIds.includes(c.id) && c.layers.voirie);
   const hasTextes = cartes.some((c) => visibleIds.includes(c.id) && c.layers.textes);
+  const hasImage = cartes.some((c) => visibleIds.includes(c.id) && c.layers.image);
 
   return (
     <section className="mb-12" aria-labelledby="pau-map-title">
@@ -163,8 +191,26 @@ export const PauExplorer = forwardRef<PauExplorerHandle, Props>(({ docs, onCarte
               className="w-24 accent-aaj-royal"
             />
           </label>
-          {hasVoirie && (
+          {hasImage && (
             <label className="flex items-center gap-1.5 text-aaj-gray cursor-pointer">
+              <input type="checkbox" checked={showImage} onChange={(e) => setShowImage(e.target.checked)} />
+              Plan scanné
+              {showImage && (
+                <input
+                  type="range"
+                  min={0.1}
+                  max={1}
+                  step={0.05}
+                  value={imageOpacity}
+                  onChange={(e) => setImageOpacity(parseFloat(e.target.value))}
+                  className="w-16 accent-aaj-royal"
+                  title="Opacité du plan scanné"
+                />
+              )}
+            </label>
+          )}
+          {hasVoirie && (
+            <label className="flex items-center gap-1.5 text-aaj-gray cursor-pointer" title="Visible à partir du zoom 13">
               <input type="checkbox" checked={showVoirie} onChange={(e) => setShowVoirie(e.target.checked)} />
               Voirie projetée
               <span className="inline-block w-4 border-t-2 border-[#ff9f1a]" />
@@ -180,7 +226,7 @@ export const PauExplorer = forwardRef<PauExplorerHandle, Props>(({ docs, onCarte
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-4">
-        <div className="relative">
+        <div className="relative" ref={mapBoxRef}>
           <PauMap
             cartes={cartes}
             visibleIds={visibleIds}
@@ -188,9 +234,12 @@ export const PauExplorer = forwardRef<PauExplorerHandle, Props>(({ docs, onCarte
             opacity={opacity}
             showVoirie={showVoirie}
             showTextes={showTextes}
+            showImage={showImage}
+            imageOpacity={imageOpacity}
             basemap={basemap}
             selected={selected ? { carteId: selected.carte.id, zone: selected.props.zone } : null}
             onZoneClick={onZoneClick}
+            onMapClick={closeZone}
             onLegend={onLegend}
             className="h-[460px] md:h-[600px] w-full border border-aaj-border rounded z-0"
           />
@@ -220,22 +269,24 @@ export const PauExplorer = forwardRef<PauExplorerHandle, Props>(({ docs, onCarte
               </div>
             </details>
           )}
+          {selected && (
+            <FloatingZone at={selected.at} boxRef={mapBoxRef}>
+              <ZonePanel
+                key={`${selected.carte.id}:${selected.props.zone}`}
+                carte={selected.carte}
+                props={selected.props}
+                docsById={docsById}
+                onClose={closeZone}
+              />
+            </FloatingZone>
+          )}
         </div>
 
         <aside className="space-y-4 min-w-0">
-          {selected ? (
-            <ZonePanel
-              carte={selected.carte}
-              props={selected.props}
-              docsById={docsById}
-              onClose={() => setSelected(null)}
-            />
-          ) : (
-            <p className="text-[11px] text-aaj-gray border border-dashed border-aaj-border rounded p-4">
-              Sélectionnez une zone sur la carte pour afficher ses règles (COS, CUF, hauteur,
-              retraits…).
-            </p>
-          )}
+          <p className="text-[11px] text-aaj-gray border border-dashed border-aaj-border rounded p-4">
+            Cliquez sur une zone de la carte : une fenêtre affiche le résumé de son règlement (COS,
+            CUF, hauteur, retraits…) et les documents officiels.
+          </p>
 
           <div className="border border-aaj-border rounded divide-y divide-aaj-border">
             {cartes.map((c) => {
@@ -281,6 +332,52 @@ export const PauExplorer = forwardRef<PauExplorerHandle, Props>(({ docs, onCarte
   );
 });
 PauExplorer.displayName = 'PauExplorer';
+
+/**
+ * Fenêtre flottante posée près du point cliqué, maintenue dans le cadre de
+ * la carte (à droite du clic, ou à gauche s'il n'y a pas la place).
+ */
+const FloatingZone = ({
+  at,
+  boxRef,
+  children,
+}: {
+  at: { x: number; y: number };
+  boxRef: React.RefObject<HTMLDivElement | null>;
+  children: React.ReactNode;
+}) => {
+  const ref = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  useLayoutEffect(() => {
+    const box = boxRef.current;
+    const el = ref.current;
+    if (!box || !el) return;
+    const W = box.clientWidth;
+    const H = box.clientHeight;
+    const w = el.offsetWidth;
+    const h = el.offsetHeight;
+    const gap = 14;
+    let left = at.x + gap;
+    if (left + w > W - 8) left = at.x - gap - w;
+    left = Math.max(8, Math.min(left, W - w - 8));
+    const top = Math.max(8, Math.min(at.y - 40, H - h - 8));
+    setPos({ left, top });
+  }, [at, boxRef]);
+  return (
+    <div
+      ref={ref}
+      role="dialog"
+      aria-label="Règlement de la zone"
+      className="absolute z-[600] w-[min(360px,calc(100%-16px))] shadow-2xl"
+      style={pos ? { left: pos.left, top: pos.top } : { left: 8, top: 8, visibility: 'hidden' }}
+      onMouseDown={(e) => e.stopPropagation()}
+      onWheel={(e) => e.stopPropagation()}
+      onDoubleClick={(e) => e.stopPropagation()}
+    >
+      {children}
+    </div>
+  );
+};
 
 const nl = (t: unknown) =>
   String(t ?? '')
@@ -336,7 +433,7 @@ const ZonePanel = ({
         </button>
       </div>
 
-      <div className="p-4 space-y-3 max-h-[440px] overflow-auto">
+      <div className="p-4 space-y-3 max-h-[300px] md:max-h-[420px] overflow-auto">
         {rule ? (
           <>
             <div className="flex flex-wrap gap-2">

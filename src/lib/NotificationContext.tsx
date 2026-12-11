@@ -512,6 +512,14 @@ export const NOTIFICATION_TYPES: NotificationTypeMeta[] = [
     emailDefault: true,
   },
   {
+    type: 'call_deadline',
+    label: 'Rappels de date limite',
+    description: 'Rappel 7 jours puis la veille de la cl\u00f4ture d\u2019un appel auquel vous n\u2019avez pas candidat\u00e9.',
+    icon: 'megaphone',
+    requiresAnyPermission: ['calls_apply'],
+    emailDefault: true,
+  },
+  {
     type: 'call_application_status',
     label: 'Suivi de mes candidatures',
     description: 'R\u00e9ponse \u00e0 une candidature que vous avez d\u00e9pos\u00e9e.',
@@ -586,6 +594,7 @@ const TYPE_TARGET_TAB: Record<string, string> = {
   unesco_permit_submitted: 'admin-unesco-requests',
   unesco_permit_status: 'unesco',
   call: 'calls',
+  call_deadline: 'calls',
   call_application: 'admin-calls',
   call_application_status: 'calls',
   partner_ad_submitted: 'admin-ads',
