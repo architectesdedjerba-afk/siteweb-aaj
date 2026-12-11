@@ -7,7 +7,6 @@ import { useState, useEffect, FormEvent, useRef, Fragment, lazy, Suspense } from
 import { createPortal } from 'react-dom';
 import { Link, useSearchParams } from 'react-router-dom';
 import { CardLoginPanel } from '../components/cardLogin/CardLoginPanel';
-import { CardLoginSettings } from '../components/cardLogin/CardLoginSettings';
 import { cardLogin } from '../lib/cardLogin';
 import {
   UserCircle,
@@ -33,7 +32,6 @@ import {
   List,
   Grid,
   Trash2,
-  Pencil,
   PlusCircle,
   Download,
   FileSpreadsheet,
@@ -111,11 +109,7 @@ import {
   NEWS_CATEGORIES_DOC_PATH,
   VILLES_DOC_PATH,
   buildMatricule,
-  colorForTown,
   computeNextIndex,
-  newsCategoryStyle,
-  saveCommissionColors,
-  saveCommissionTypes,
   saveMemberTypes,
   saveNewsCategories,
   saveVilles,
@@ -128,7 +122,6 @@ import {
 import FilePreview, { type PreviewFile } from '../components/FilePreview';
 import { NewsPostCard } from '../components/NewsPostCard';
 import { PasswordInput } from '../components/PasswordInput';
-import { NotificationSettingsPanel } from '../components/NotificationSettingsPanel';
 import { DocumentThumbnail } from '../components/DocumentThumbnail';
 import { LibraryView } from '../components/library/LibraryView';
 import { LibraryAdmin } from '../components/library/LibraryAdmin';
@@ -137,13 +130,18 @@ import { JobPublishForm } from '../components/jobs/JobPublishForm';
 import { JobsAdmin } from '../components/jobs/JobsAdmin';
 import { CallsView } from '../components/calls/CallsView';
 import { CallsAdmin } from '../components/calls/CallsAdmin';
-import { CallCategoriesSettings } from '../components/calls/CallCategoriesSettings';
 import { useCallsData } from '../components/calls/useCallsData';
 import { isCallAcceptingApplications } from '../components/calls/callsShared';
 import { MemberDirectory } from '../components/directory/MemberDirectory';
 import { PartnersView } from '../components/partners/PartnersView';
 import { PartnersAdmin } from '../components/partners/PartnersAdmin';
 import { TabLoader } from '../components/TabLoader';
+import { RolesAdmin } from '../components/roles/RolesAdmin';
+import { NewsAdmin } from '../components/news/NewsAdmin';
+import { ProfileTab } from '../components/profile/ProfileTab';
+import { DashboardOverview } from '../components/dashboard/DashboardOverview';
+import { ConfigAdmin } from '../components/config/ConfigAdmin';
+import { MembersAdmin } from '../components/admin/MembersAdmin';
 import { MemberMessages } from '../components/messages/MemberMessages';
 import { AdminInbox } from '../components/messages/AdminInbox';
 import { CommissionsView } from '../components/commissions/CommissionsView';
@@ -201,40 +199,6 @@ import {
 } from '../lib/pageContent';
 import { isCotisationUpToDate, isCotisationInGrace } from '../lib/cotisation';
 import { MembersAdminList } from '../components/admin/MembersAdminList';
-
-/**
- * Petit fallback affiché pendant le chargement async d'un onglet/composant
- * lourd. Hauteur volontairement modeste — pour les vues chat, calendar,
- * UNESCO, notif. Le `aria-live="polite"` permet aux lecteurs d'écran
- * d'annoncer le chargement.
- */
-
-/**
- * Compact stat block (label + colored count) used inside dashboard cards
- * such as the UNESCO requests management card.
- */
-const DASH_STAT_TONES: Record<string, string> = {
-  indigo: 'bg-indigo-50 text-indigo-700 border-indigo-200',
-  emerald: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-  red: 'bg-red-50 text-red-700 border-red-200',
-  slate: 'bg-slate-50 text-slate-700 border-slate-200',
-};
-const DashStat = ({
-  label,
-  value,
-  tone,
-}: {
-  label: string;
-  value: number;
-  tone: keyof typeof DASH_STAT_TONES;
-}) => (
-  <div
-    className={`px-3 py-2 border rounded text-center min-w-[88px] ${DASH_STAT_TONES[tone] ?? DASH_STAT_TONES.slate}`}
-  >
-    <div className="text-2xl font-black tabular-nums leading-none">{value}</div>
-    <div className="text-[9px] font-black uppercase tracking-[2px] mt-1">{label}</div>
-  </div>
-);
 
 // Les champs `…At` arrivent soit en chaîne ISO, soit en objet Timestamp
 // (cf. src/lib/firebase.ts) : `new Date(timestamp)` donnerait NaN.
@@ -305,11 +269,7 @@ export const MemberSpacePage = () => {
   const [editSelectedYears, setEditSelectedYears] = useState<string[]>([]);
   const [editBulkAmount, setEditBulkAmount] = useState<string>('');
   const [isUpdatingRole, setIsUpdatingRole] = useState(false);
-  const [rolesSearch, setRolesSearch] = useState('');
-  const [rolesRoleFilter, setRolesRoleFilter] = useState<string>('all');
-  const [rolesUpdatingUid, setRolesUpdatingUid] = useState<string | null>(null);
   const [rolesList, setRolesList] = useState<Role[]>([]);
-  const [savingRoleId, setSavingRoleId] = useState<string | null>(null);
   const [isAddRoleModalOpen, setIsAddRoleModalOpen] = useState(false);
   const [newRoleForm, setNewRoleForm] = useState({ name: '', description: '' });
   const [resetSent, setResetSent] = useState(false);
@@ -322,7 +282,6 @@ export const MemberSpacePage = () => {
   const [cardReviewCount, setCardReviewCount] = useState(0);
   const [libraryDocs, setLibraryDocs] = useState<any[]>([]);
   const [allUsers, setAllUsers] = useState<any[]>([]);
-  const [showArchivedMembers, setShowArchivedMembers] = useState(false);
   const [profileRequests, setProfileRequests] = useState<any[]>([]);
   const [membershipApplications, setMembershipApplications] = useState<any[]>([]);
   const [approvingApplicationId, setApprovingApplicationId] = useState<string | null>(null);
@@ -346,25 +305,6 @@ export const MemberSpacePage = () => {
     mode: 'created' | 'approved';
   }>(null);
   const [credentialsCopied, setCredentialsCopied] = useState<'all' | 'pwd' | null>(null);
-  const [mailTest, setMailTest] = useState<{
-    to: string;
-    sending: boolean;
-    result: null | {
-      ok: boolean;
-      tcpOk: boolean | null;
-      elapsedMs: number;
-      smtp: {
-        host: string;
-        port: number;
-        encryption: string;
-        from_email: string;
-        from_name: string;
-        has_password: boolean;
-      };
-      log: string[];
-    };
-    error: string | null;
-  }>({ to: '', sending: false, result: null, error: null });
   const [adminMessages, setAdminMessages] = useState<any[]>([]);
   const [userMessages, setUserMessages] = useState<any[]>([]);
   const [newContactFile, setNewContactFile] = useState({ base64: '', name: '' });
@@ -382,25 +322,12 @@ export const MemberSpacePage = () => {
   });
   const [villesList, setVillesList] = useState<string[]>(DEFAULT_VILLES);
   const [newsCategoriesList, setNewsCategoriesList] = useState<string[]>(DEFAULT_NEWS_CATEGORIES);
-  const [newNewsCategoryInput, setNewNewsCategoryInput] = useState('');
   const [memberTypesList, setMemberTypesList] = useState<MemberType[]>(DEFAULT_MEMBER_TYPES);
   const [commissionColors, setCommissionColors] = useState<Record<string, string>>(
     () => ({ ...DEFAULT_COMMISSION_COLORS })
   );
-  const [colorDrafts, setColorDrafts] = useState<Record<string, string>>({});
   const [commissionTypesList, setCommissionTypesList] =
     useState<string[]>(DEFAULT_COMMISSION_TYPES);
-  const [newCommissionTypeInput, setNewCommissionTypeInput] = useState('');
-  const [configSaving, setConfigSaving] = useState(false);
-  const [newVilleInput, setNewVilleInput] = useState('');
-  const [newTypeInput, setNewTypeInput] = useState({ letter: '', label: '' });
-  const [editingTypeLetter, setEditingTypeLetter] = useState<string | null>(null);
-  const [editTypeInput, setEditTypeInput] = useState({ letter: '', label: '' });
-  const [configMessage, setConfigMessage] = useState<{
-    type: 'success' | 'error';
-    text: string;
-  } | null>(null);
-
   // Forced password change on first login (admin-issued temp password).
   const [forcePwdForm, setForcePwdForm] = useState({ password: '', confirm: '' });
   const [forcePwdError, setForcePwdError] = useState<string | null>(null);
@@ -753,18 +680,6 @@ export const MemberSpacePage = () => {
     };
   }, [canReviewCards, cardLoginEnabled]);
 
-  const profileFileInputRef = useRef<HTMLInputElement>(null);
-  const newsFileInputRef = useRef<HTMLInputElement>(null);
-
-  const [newNews, setNewNews] = useState({
-    title: '',
-    content: '',
-    category: '',
-    fileUrl: '',
-    fileName: '',
-    fileMimeType: '',
-  });
-  const [newsUploading, setNewsUploading] = useState(false);
 
   // Preview modal state — used when a member clicks an attachment in the
   // Avis Commissions list. Holds the file list to navigate through and the
@@ -960,18 +875,9 @@ export const MemberSpacePage = () => {
     });
 
     const qPartners = query(collection(db, 'partners'), orderBy('name', 'asc'));
-    const unsubscribePartners = onSnapshot(qPartners, async (snapshot) => {
-      if (snapshot.empty && isAdmin) {
-        // Initial Seed
-        const initialPartners = [
-          { name: 'Bati Jerba', level: 'Platine', joined: '2024', isVisible: true },
-          { name: 'Sika Tunisia', level: 'Or', joined: '2025', isVisible: true },
-          { name: 'Meuble Art', level: 'Argent', joined: '2024', isVisible: true },
-        ];
-        for (const p of initialPartners) {
-          await addDoc(collection(db, 'partners'), { ...p, createdAt: serverTimestamp() });
-        }
-      }
+    // Plus de partenaires d'exemple créés automatiquement : la liste est
+    // gérée depuis « Gérer Partenaires » (création / modification / retrait).
+    const unsubscribePartners = onSnapshot(qPartners, (snapshot) => {
       setPartnersList(snapshot.docs.map((doc) => ({ id: doc.id, ...doc.data() })));
     });
 
@@ -1358,181 +1264,6 @@ export const MemberSpacePage = () => {
     setResetSent(false);
   };
 
-  const handleNewsFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setNewsUploading(true);
-    try {
-      const res = await apiClient.uploadFile(file, 'news', 'members');
-      setNewNews({
-        ...newNews,
-        fileUrl: res.url,
-        fileName: res.name,
-        fileMimeType: res.type || file.type || '',
-      });
-    } catch (err: any) {
-      console.error('Error uploading news file:', err);
-      alert(err?.message || "Erreur lors de l'upload du fichier.");
-    } finally {
-      setNewsUploading(false);
-      if (newsFileInputRef.current) newsFileInputRef.current.value = '';
-    }
-  };
-
-  const handleAddNews = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!can('news_manage')) return;
-    setIsSaving(true);
-    try {
-      await addDoc(collection(db, 'news'), {
-        ...newNews,
-        createdAt: serverTimestamp(),
-        authorEmail: user?.email,
-        authorDisplayName: userProfile?.displayName || user?.email || '',
-        authorPhotoBase64: userProfile?.photoBase64 || '',
-      });
-      setNewNews({
-        title: '',
-        content: '',
-        category: '',
-        fileUrl: '',
-        fileName: '',
-        fileMimeType: '',
-      });
-      if (newsFileInputRef.current) newsFileInputRef.current.value = '';
-      alert('Annonce publiée !');
-    } catch (err) {
-      console.error('Error adding news:', err);
-      alert('Erreur lors de la diffusion.');
-    } finally {
-      setIsSaving(false);
-    }
-  };
-
-  const handleAddNewsCategory = async (raw: string) => {
-    const cat = raw.trim();
-    if (!cat) return;
-    if (newsCategoriesList.some((c) => c.toLowerCase() === cat.toLowerCase())) {
-      setConfigMessage({ type: 'error', text: 'Cette catégorie existe déjà.' });
-      return;
-    }
-    const next = [...newsCategoriesList, cat];
-    setConfigSaving(true);
-    try {
-      await saveNewsCategories(next);
-      setNewsCategoriesList(next);
-      setNewNewsCategoryInput('');
-      setConfigMessage({ type: 'success', text: `Catégorie "${cat}" ajoutée.` });
-    } catch (err) {
-      console.error('Error saving news category:', err);
-      setConfigMessage({
-        type: 'error',
-        text: describeFirestoreError(err, "Erreur lors de l'enregistrement de la catégorie."),
-      });
-    } finally {
-      setConfigSaving(false);
-    }
-  };
-
-  const handleRemoveNewsCategory = async (cat: string) => {
-    if (!window.confirm(`Supprimer la catégorie "${cat}" ?`)) return;
-    const next = newsCategoriesList.filter((c) => c !== cat);
-    setConfigSaving(true);
-    try {
-      await saveNewsCategories(next);
-      setNewsCategoriesList(next);
-      setConfigMessage({ type: 'success', text: `Catégorie "${cat}" supprimée.` });
-    } catch (err) {
-      console.error('Error removing news category:', err);
-      setConfigMessage({
-        type: 'error',
-        text: describeFirestoreError(err, 'Erreur lors de la suppression.'),
-      });
-    } finally {
-      setConfigSaving(false);
-    }
-  };
-
-  const handleResetNewsCategories = async () => {
-    if (!window.confirm('Réinitialiser la liste des catégories aux valeurs par défaut ?')) return;
-    setConfigSaving(true);
-    try {
-      await saveNewsCategories(DEFAULT_NEWS_CATEGORIES);
-      setNewsCategoriesList([...DEFAULT_NEWS_CATEGORIES]);
-      setConfigMessage({ type: 'success', text: 'Catégories réinitialisées.' });
-    } catch (err) {
-      console.error('Error resetting news categories:', err);
-      setConfigMessage({
-        type: 'error',
-        text: describeFirestoreError(err, 'Erreur lors de la réinitialisation.'),
-      });
-    } finally {
-      setConfigSaving(false);
-    }
-  };
-
-  const handleAddCommissionType = async (raw: string) => {
-    const t = raw.trim();
-    if (!t) return;
-    if (commissionTypesList.some((x) => x.toLowerCase() === t.toLowerCase())) {
-      setConfigMessage({ type: 'error', text: 'Ce type de commission existe déjà.' });
-      return;
-    }
-    const next = [...commissionTypesList, t];
-    setConfigSaving(true);
-    try {
-      await saveCommissionTypes(next);
-      setCommissionTypesList(next);
-      setNewCommissionTypeInput('');
-      setConfigMessage({ type: 'success', text: `Type "${t}" ajouté.` });
-    } catch (err) {
-      console.error('Error saving commission type:', err);
-      setConfigMessage({
-        type: 'error',
-        text: describeFirestoreError(err, "Erreur lors de l'enregistrement du type."),
-      });
-    } finally {
-      setConfigSaving(false);
-    }
-  };
-
-  const handleRemoveCommissionType = async (t: string) => {
-    if (!window.confirm(`Supprimer le type de commission "${t}" ?`)) return;
-    const next = commissionTypesList.filter((x) => x !== t);
-    setConfigSaving(true);
-    try {
-      await saveCommissionTypes(next);
-      setCommissionTypesList(next);
-      setConfigMessage({ type: 'success', text: `Type "${t}" supprimé.` });
-    } catch (err) {
-      console.error('Error removing commission type:', err);
-      setConfigMessage({
-        type: 'error',
-        text: describeFirestoreError(err, 'Erreur lors de la suppression.'),
-      });
-    } finally {
-      setConfigSaving(false);
-    }
-  };
-
-  const handleResetCommissionTypes = async () => {
-    if (!window.confirm('Réinitialiser les types de commissions aux valeurs par défaut ?')) return;
-    setConfigSaving(true);
-    try {
-      await saveCommissionTypes(DEFAULT_COMMISSION_TYPES);
-      setCommissionTypesList([...DEFAULT_COMMISSION_TYPES]);
-      setConfigMessage({ type: 'success', text: 'Types de commissions réinitialisés.' });
-    } catch (err) {
-      console.error('Error resetting commission types:', err);
-      setConfigMessage({
-        type: 'error',
-        text: describeFirestoreError(err, 'Erreur lors de la réinitialisation.'),
-      });
-    } finally {
-      setConfigSaving(false);
-    }
-  };
-
   // Open the FilePreview modal on a specific file. Used everywhere we
   // previously had `<a download>` links so members can review the attachment
   // before grabbing it.
@@ -1686,272 +1417,6 @@ export const MemberSpacePage = () => {
       alert("Erreur lors de la mise à jour de l'adhérent.");
     } finally {
       setIsSaving(false);
-    }
-  };
-
-  const describeFirestoreError = (err: unknown, fallback: string): string => {
-    const anyErr = err as { code?: string; message?: string } | null;
-    if (anyErr?.code === 'permission-denied') {
-      return 'Permissions insuffisantes : déployez les règles Firestore (`firebase deploy --only firestore:rules`).';
-    }
-    if (anyErr?.message) return `${fallback} — ${anyErr.message}`;
-    return fallback;
-  };
-
-  const handleAddVille = async (raw: string) => {
-    const ville = raw.trim();
-    if (!ville) return;
-    if (villesList.some((v) => v.toLowerCase() === ville.toLowerCase())) {
-      setConfigMessage({ type: 'error', text: 'Cette ville existe déjà.' });
-      return;
-    }
-    const next = [...villesList, ville].sort((a, b) => a.localeCompare(b, 'fr'));
-    setConfigSaving(true);
-    try {
-      await saveVilles(next);
-      setVillesList(next);
-      setNewVilleInput('');
-      setConfigMessage({ type: 'success', text: `Ville "${ville}" ajoutée.` });
-    } catch (err) {
-      console.error('Error saving ville:', err);
-      setConfigMessage({
-        type: 'error',
-        text: describeFirestoreError(err, "Erreur lors de l'enregistrement de la ville."),
-      });
-    } finally {
-      setConfigSaving(false);
-    }
-  };
-
-  const handleRemoveVille = async (ville: string) => {
-    if (!window.confirm(`Supprimer la ville "${ville}" de la liste ?`)) return;
-    const next = villesList.filter((v) => v !== ville);
-    setConfigSaving(true);
-    try {
-      await saveVilles(next);
-      setVillesList(next);
-      setConfigMessage({ type: 'success', text: `Ville "${ville}" supprimée.` });
-    } catch (err) {
-      console.error('Error removing ville:', err);
-      setConfigMessage({
-        type: 'error',
-        text: describeFirestoreError(err, 'Erreur lors de la suppression.'),
-      });
-    } finally {
-      setConfigSaving(false);
-    }
-  };
-
-  const handleResetVilles = async () => {
-    if (
-      !window.confirm('Réinitialiser la liste des villes avec toutes les délégations tunisiennes ?')
-    )
-      return;
-    setConfigSaving(true);
-    try {
-      await saveVilles(DEFAULT_VILLES);
-      setVillesList(DEFAULT_VILLES);
-      setConfigMessage({ type: 'success', text: 'Liste des villes réinitialisée.' });
-    } catch (err) {
-      console.error('Error resetting villes:', err);
-      setConfigMessage({
-        type: 'error',
-        text: describeFirestoreError(err, 'Erreur lors de la réinitialisation.'),
-      });
-    } finally {
-      setConfigSaving(false);
-    }
-  };
-
-  const handleAddMemberType = async () => {
-    const letter = newTypeInput.letter.trim().toUpperCase().slice(0, 1);
-    const label = newTypeInput.label.trim();
-    if (!letter || !label) {
-      setConfigMessage({ type: 'error', text: 'La lettre et le libellé sont requis.' });
-      return;
-    }
-    if (memberTypesList.some((t) => t.letter === letter)) {
-      setConfigMessage({ type: 'error', text: `La lettre "${letter}" est déjà utilisée.` });
-      return;
-    }
-    const next = [...memberTypesList, { letter, label }];
-    setConfigSaving(true);
-    try {
-      await saveMemberTypes(next);
-      setMemberTypesList(next);
-      setNewTypeInput({ letter: '', label: '' });
-      setConfigMessage({ type: 'success', text: `Type "${label}" (${letter}) ajouté.` });
-    } catch (err) {
-      console.error('Error saving member type:', err);
-      setConfigMessage({
-        type: 'error',
-        text: describeFirestoreError(err, "Erreur lors de l'enregistrement du type."),
-      });
-    } finally {
-      setConfigSaving(false);
-    }
-  };
-
-  const startEditMemberType = (t: MemberType) => {
-    setEditingTypeLetter(t.letter);
-    setEditTypeInput({ letter: t.letter, label: t.label });
-    setConfigMessage(null);
-  };
-
-  const cancelEditMemberType = () => {
-    setEditingTypeLetter(null);
-    setEditTypeInput({ letter: '', label: '' });
-  };
-
-  const handleUpdateMemberType = async () => {
-    if (!editingTypeLetter) return;
-    const newLetter = editTypeInput.letter.trim().toUpperCase().slice(0, 1);
-    const newLabel = editTypeInput.label.trim();
-    if (!newLetter || !newLabel) {
-      setConfigMessage({ type: 'error', text: 'La lettre et le libellé sont requis.' });
-      return;
-    }
-    if (newLetter !== editingTypeLetter && memberTypesList.some((t) => t.letter === newLetter)) {
-      setConfigMessage({ type: 'error', text: `La lettre "${newLetter}" est déjà utilisée.` });
-      return;
-    }
-    const next = memberTypesList.map((t) =>
-      t.letter === editingTypeLetter ? { letter: newLetter, label: newLabel } : t
-    );
-    setConfigSaving(true);
-    try {
-      await saveMemberTypes(next);
-      setMemberTypesList(next);
-      setEditingTypeLetter(null);
-      setEditTypeInput({ letter: '', label: '' });
-      setConfigMessage({
-        type: 'success',
-        text: `Type "${newLabel}" (${newLetter}) mis à jour.`,
-      });
-    } catch (err) {
-      console.error('Error updating member type:', err);
-      setConfigMessage({
-        type: 'error',
-        text: describeFirestoreError(err, 'Erreur lors de la mise à jour du type.'),
-      });
-    } finally {
-      setConfigSaving(false);
-    }
-  };
-
-  const handleRemoveMemberType = async (letter: string) => {
-    const t = memberTypesList.find((x) => x.letter === letter);
-    if (!t) return;
-    if (!window.confirm(`Supprimer le type "${t.label}" (${letter}) ?`)) return;
-    const next = memberTypesList.filter((x) => x.letter !== letter);
-    setConfigSaving(true);
-    try {
-      await saveMemberTypes(next);
-      setMemberTypesList(next);
-      setConfigMessage({ type: 'success', text: `Type "${t.label}" supprimé.` });
-    } catch (err) {
-      console.error('Error removing member type:', err);
-      setConfigMessage({
-        type: 'error',
-        text: describeFirestoreError(err, 'Erreur lors de la suppression.'),
-      });
-    } finally {
-      setConfigSaving(false);
-    }
-  };
-
-  const handleResetMemberTypes = async () => {
-    if (!window.confirm('Réinitialiser les types de membres par défaut ?')) return;
-    setConfigSaving(true);
-    try {
-      await saveMemberTypes(DEFAULT_MEMBER_TYPES);
-      setMemberTypesList(DEFAULT_MEMBER_TYPES);
-      setConfigMessage({ type: 'success', text: 'Types de membres réinitialisés.' });
-    } catch (err) {
-      console.error('Error resetting member types:', err);
-      setConfigMessage({
-        type: 'error',
-        text: describeFirestoreError(err, 'Erreur lors de la réinitialisation.'),
-      });
-    } finally {
-      setConfigSaving(false);
-    }
-  };
-
-  const handleSaveCommissionColors = async () => {
-    setConfigSaving(true);
-    try {
-      // Merge drafts on top of the live colours map.
-      const merged: Record<string, string> = { ...commissionColors };
-      for (const [town, hex] of Object.entries(colorDrafts)) {
-        if (typeof hex === 'string' && /^#[0-9a-fA-F]{6}$/.test(hex)) merged[town] = hex;
-      }
-      await saveCommissionColors(merged);
-      setCommissionColors(merged);
-      setColorDrafts({});
-      setConfigMessage({
-        type: 'success',
-        text: 'Couleurs des commissions enregistrées.',
-      });
-    } catch (err) {
-      console.error('Error saving commission colors:', err);
-      setConfigMessage({
-        type: 'error',
-        text: describeFirestoreError(err, 'Erreur lors de l’enregistrement des couleurs.'),
-      });
-    } finally {
-      setConfigSaving(false);
-    }
-  };
-
-  const handleResetCommissionColors = async () => {
-    if (!window.confirm('Réinitialiser les couleurs des commissions par défaut ?')) return;
-    setConfigSaving(true);
-    try {
-      await saveCommissionColors({ ...DEFAULT_COMMISSION_COLORS });
-      setCommissionColors({ ...DEFAULT_COMMISSION_COLORS });
-      setColorDrafts({});
-      setConfigMessage({
-        type: 'success',
-        text: 'Couleurs des commissions réinitialisées.',
-      });
-    } catch (err) {
-      console.error('Error resetting commission colors:', err);
-      setConfigMessage({
-        type: 'error',
-        text: describeFirestoreError(err, 'Erreur lors de la réinitialisation.'),
-      });
-    } finally {
-      setConfigSaving(false);
-    }
-  };
-
-
-  const handleTestMail = async () => {
-    if (!can('config_manage')) return;
-    setMailTest((s) => ({ ...s, sending: true, result: null, error: null }));
-    try {
-      const target = mailTest.to.trim() || user?.email || '';
-      const result = await apiClient.testMail(target || undefined);
-      setMailTest({
-        to: result.to,
-        sending: false,
-        result: {
-          ok: result.ok,
-          tcpOk: result.tcpOk,
-          elapsedMs: result.elapsedMs,
-          smtp: result.smtp,
-          log: result.log,
-        },
-        error: null,
-      });
-    } catch (err: any) {
-      setMailTest((s) => ({
-        ...s,
-        sending: false,
-        error: err?.message || String(err),
-        result: null,
-      }));
     }
   };
 
@@ -2110,17 +1575,6 @@ export const MemberSpacePage = () => {
     }
   };
 
-  const handleDeleteApplication = async (app: any) => {
-    if (!can('members_manage')) return;
-    if (!window.confirm('Supprimer définitivement cette demande ?')) return;
-    try {
-      await deleteDoc(doc(db, 'membership_applications', app.id));
-    } catch (err) {
-      console.error('Error deleting application:', err);
-      alert('Erreur lors de la suppression de la demande.');
-    }
-  };
-
   const getMemberLabel = (m: any) =>
     m?.displayName ||
     `${m?.firstName || ''} ${m?.lastName || ''}`.trim() ||
@@ -2235,99 +1689,6 @@ export const MemberSpacePage = () => {
     }
   };
 
-  const handleToggleSuspense = async (targetUser: any) => {
-    if (!can('users_editStatus')) return;
-    const newStatus = targetUser.status === 'suspended' ? 'active' : 'suspended';
-    const action = newStatus === 'suspended' ? 'suspendre' : 'reprendre';
-
-    if (
-      window.confirm(`Êtes-vous sûr de vouloir ${action} l'accès pour ${targetUser.displayName}?`)
-    ) {
-      try {
-        await updateDoc(doc(db, 'users', targetUser.uid), {
-          status: newStatus,
-        });
-      } catch (err) {
-        console.error('Error toggling suspense:', err);
-        alert('Erreur lors de la mise à jour du statut.');
-      }
-    }
-  };
-
-  const handleUpdateRole = async (targetUser: any, newRole: string) => {
-    if (!can('users_editRole')) return;
-    if (targetUser.uid === user?.uid) {
-      alert('Vous ne pouvez pas modifier votre propre rôle.');
-      return;
-    }
-    if ((targetUser.role || 'member') === newRole) return;
-    if (!window.confirm(`Changer le rôle de ${targetUser.displayName} en « ${newRole} » ?`)) {
-      return;
-    }
-    setRolesUpdatingUid(targetUser.uid);
-    try {
-      await updateDoc(doc(db, 'users', targetUser.uid), { role: newRole });
-    } catch (err) {
-      console.error('Error updating role:', err);
-      alert('Erreur lors de la mise à jour du rôle.');
-    } finally {
-      setRolesUpdatingUid(null);
-    }
-  };
-
-  const handleUpdateStatus = async (
-    targetUser: any,
-    newStatus: 'pending' | 'active' | 'suspended'
-  ) => {
-    if (!can('users_editStatus')) return;
-    if (targetUser.uid === user?.uid) {
-      alert('Vous ne pouvez pas modifier votre propre statut.');
-      return;
-    }
-    if ((targetUser.status || 'pending') === newStatus) return;
-    setRolesUpdatingUid(targetUser.uid);
-    try {
-      await updateDoc(doc(db, 'users', targetUser.uid), { status: newStatus });
-    } catch (err) {
-      console.error('Error updating status:', err);
-      alert('Erreur lors de la mise à jour du statut.');
-    } finally {
-      setRolesUpdatingUid(null);
-    }
-  };
-
-  const handleTogglePermission = async (role: Role, permKey: string, value: boolean) => {
-    if (!can('roles_manage')) return;
-    if (role.isAllAccess) return;
-    setSavingRoleId(role.id);
-    // Optimistic update so the checkbox flips immediately, even while the
-    // request is in flight.
-    setRolesList((prev) =>
-      prev.map((r) =>
-        r.id === role.id
-          ? { ...r, permissions: { ...(r.permissions ?? {}), [permKey]: value } }
-          : r
-      )
-    );
-    try {
-      const nextPermissions = { ...(role.permissions ?? {}), [permKey]: value };
-      await updateDoc(doc(db, 'roles', role.id), { permissions: nextPermissions });
-    } catch (err) {
-      console.error('Error toggling permission:', err);
-      alert('Erreur lors de la mise à jour de la permission.');
-      // Roll back optimistic change on failure.
-      setRolesList((prev) =>
-        prev.map((r) =>
-          r.id === role.id
-            ? { ...r, permissions: { ...(r.permissions ?? {}), [permKey]: !value } }
-            : r
-        )
-      );
-    } finally {
-      setSavingRoleId(null);
-    }
-  };
-
   const handleCreateRole = async () => {
     if (!can('roles_manage')) return;
     const name = newRoleForm.name.trim();
@@ -2365,26 +1726,6 @@ export const MemberSpacePage = () => {
       alert(`Erreur lors de la création du rôle.\n${err?.code || ''} ${err?.message || err}`);
     } finally {
       setIsSaving(false);
-    }
-  };
-
-  const handleDeleteRole = async (role: Role) => {
-    if (!can('roles_manage')) return;
-    if (role.isSystem) {
-      alert('Les rôles système ne peuvent pas être supprimés.');
-      return;
-    }
-    const affected = allUsers.filter((u) => (u.role || 'member') === role.id).length;
-    if (affected > 0) {
-      alert(`${affected} utilisateur(s) ont ce rôle. Réassignez-les avant de supprimer le rôle.`);
-      return;
-    }
-    if (!window.confirm(`Supprimer le rôle « ${role.name} » ?`)) return;
-    try {
-      await deleteDoc(doc(db, 'roles', role.id));
-    } catch (err) {
-      console.error('Error deleting role:', err);
-      alert('Erreur lors de la suppression du rôle.');
     }
   };
 
@@ -2985,185 +2326,18 @@ export const MemberSpacePage = () => {
                     exit={{ opacity: 0, x: -10 }}
                     className="space-y-12"
                   >
-                    {/* Bento Grid Info */}
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
-                      <div className="md:col-span-2 border border-aaj-border p-10 bg-slate-50/50 rounded flex flex-col justify-between">
-                        <div>
-                          <div className="flex justify-between items-center mb-6">
-                            <h3 className="text-[10px] uppercase tracking-[3px] text-aaj-royal font-black flex items-center gap-4 flex-1">
-                              Annonces Internes <span className="h-px flex-1 bg-aaj-border"></span>
-                            </h3>
-                            <button
-                              onClick={() => setActiveTab('news-history')}
-                              className="text-[10px] font-black uppercase tracking-widest text-aaj-royal ml-4 hover:underline"
-                            >
-                              Voir Historique
-                            </button>
-                          </div>
-                          <div className="space-y-4">
-                            {newsItems.slice(0, 2).map((item, idx) => (
-                              <NewsPostCard
-                                key={item.id || idx}
-                                item={item}
-                                compact
-                                onClick={() => setSelectedNews(item)}
-                              />
-                            ))}
-                            {newsItems.length === 0 && (
-                              <p className="text-[10px] text-aaj-gray font-bold uppercase tracking-widest italic py-4">
-                                Aucune annonce publiée
-                              </p>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="space-y-6">
-                        <div className="border border-aaj-border p-10 flex flex-col text-center justify-center bg-white rounded">
-                          <span className="text-[10px] uppercase tracking-[3px] text-aaj-royal font-black mb-4">
-                            Cotisation
-                          </span>
-                          <div className="text-4xl font-black text-aaj-dark mb-2">2026</div>
-                          <div className="inline-block px-3 py-1 bg-green-50 text-green-600 text-[10px] font-black uppercase tracking-[2px] rounded border border-green-100 mx-auto">
-                            À jour
-                          </div>
-                          <p className="text-[10px] text-aaj-gray mt-6 font-bold uppercase tracking-widest leading-relaxed">
-                            Prochain renouvellement : <br /> Janvier 2027
-                          </p>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Espace publicitaire : offres & nouveaux produits des partenaires */}
-                    <AdCarousel
-                      ads={liveAds}
-                      onSeeAll={can('partners_view') ? () => setActiveTab('member-partners') : undefined}
+                    <DashboardOverview
+                      newsItems={newsItems}
+                      commissionPVs={commissionPVs}
+                      commissionColors={commissionColors}
+                      liveAds={liveAds}
+                      can={can}
+                      unescoPendingReview={unescoPendingReview}
+                      unescoStatusCounts={unescoStatusCounts}
+                      setActiveTab={setActiveTab}
+                      setSelectedCommune={setSelectedCommune}
+                      setSelectedNews={setSelectedNews}
                     />
-
-                    {/* Quick Access Stats */}
-                    <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
-                      {['Houmt Souk', 'Midoun', 'Ajim'].map((town) => {
-                        const townPVs = commissionPVs.filter((pv) => pv.town === town);
-                        const latestPV = townPVs[0];
-                        const totalAvis = townPVs.reduce(
-                          (acc, curr) => acc + (parseInt(curr.count) || 0),
-                          0
-                        );
-                        const townColor = colorForTown(town, commissionColors);
-                        const formattedDate = latestPV?.date
-                          ? new Date(latestPV.date).toLocaleDateString('fr-FR', {
-                              day: '2-digit',
-                              month: 'short',
-                              year: 'numeric',
-                            })
-                          : null;
-
-                        return (
-                          <div
-                            key={town}
-                            onClick={() => {
-                              setSelectedCommune(town);
-                              setActiveTab('commissions');
-                            }}
-                            className="border border-aaj-border rounded bg-white group hover:border-aaj-royal transition-all cursor-pointer overflow-hidden"
-                          >
-                            <div
-                              className="h-1.5"
-                              style={{ backgroundColor: townColor }}
-                              aria-hidden="true"
-                            />
-                            <div className="p-6">
-                              <span
-                                className="text-[9px] font-black uppercase tracking-widest mb-2 block"
-                                style={{ color: townColor }}
-                              >
-                                {town}
-                              </span>
-                              <div className="flex justify-between items-end">
-                                <div>
-                                  <p className="text-2xl font-black uppercase tracking-tighter">
-                                    {totalAvis} Avis
-                                  </p>
-                                  {latestPV ? (
-                                    <p className="text-[10px] font-bold text-aaj-gray uppercase mt-1">
-                                      Dernière : {formattedDate}
-                                      {latestPV.type ? ` · ${latestPV.type}` : ''}
-                                    </p>
-                                  ) : (
-                                    <p className="text-[10px] font-bold text-aaj-gray uppercase mt-1 italic">
-                                      Aucun avis
-                                    </p>
-                                  )}
-                                </div>
-                                <div
-                                  className={`text-[9px] font-black px-2 py-1 uppercase rounded bg-green-50 text-green-600 group-hover:bg-aaj-royal group-hover:text-white transition-all`}
-                                >
-                                  Consulter
-                                </div>
-                              </div>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-
-                    {/* Carte Administration : gestion des demandes UNESCO.
-                        Visible uniquement pour les rôles ayant accès à
-                        l'onglet "Demandes UNESCO" (Agent d'administration
-                        ou Administrateur). Click → ouvre l'onglet de gestion. */}
-                    {(can('unesco_requests_manage') || can('unesco_permits_review')) && (
-                      <div>
-                        <h3 className="text-[10px] uppercase tracking-[3px] text-aaj-royal font-black flex items-center gap-4 mb-6">
-                          Administration <span className="h-px flex-1 bg-aaj-border"></span>
-                        </h3>
-                        <button
-                          type="button"
-                          onClick={() => setActiveTab('admin-unesco-requests')}
-                          aria-label="Ouvrir la gestion des demandes UNESCO"
-                          className="w-full text-left border border-aaj-border rounded bg-white group hover:border-aaj-royal transition-all overflow-hidden"
-                        >
-                          <div className="h-1.5 bg-aaj-royal" aria-hidden="true" />
-                          <div className="p-6 flex flex-col md:flex-row md:items-center gap-6 md:gap-10">
-                            <div className="flex items-center gap-4 md:flex-1">
-                              <div className="w-12 h-12 rounded bg-blue-50 border border-blue-100 flex items-center justify-center text-aaj-royal group-hover:bg-aaj-royal group-hover:text-white transition-colors shrink-0">
-                                <ClipboardList size={20} />
-                              </div>
-                              <div className="min-w-0">
-                                <span className="text-[9px] font-black uppercase tracking-widest text-aaj-royal block">
-                                  Djerba UNESCO
-                                </span>
-                                <p className="text-lg font-black uppercase tracking-tight">
-                                  Gestion des demandes
-                                </p>
-                                <p className="text-[10px] font-bold text-aaj-gray uppercase tracking-wide mt-0.5">
-                                  Consultation, instruction, décision
-                                </p>
-                              </div>
-                            </div>
-                            <div className="flex items-center gap-4 md:gap-6 flex-wrap">
-                              <DashStat
-                                label="En attente"
-                                value={unescoPendingReview}
-                                tone="indigo"
-                              />
-                              <DashStat
-                                label="Favorables"
-                                value={unescoStatusCounts.approved || 0}
-                                tone="emerald"
-                              />
-                              <DashStat
-                                label="Défavorables"
-                                value={unescoStatusCounts.rejected || 0}
-                                tone="red"
-                              />
-                            </div>
-                            <div className="text-[10px] font-black uppercase tracking-[2px] px-4 py-2 rounded bg-blue-50 text-aaj-royal group-hover:bg-aaj-royal group-hover:text-white transition-all md:ml-auto">
-                              Gérer →
-                            </div>
-                          </div>
-                        </button>
-                      </div>
-                    )}
                   </motion.div>
                 )}
 
@@ -3308,208 +2482,12 @@ export const MemberSpacePage = () => {
                     exit={{ opacity: 0, x: -10 }}
                     className="space-y-12"
                   >
-                    <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-8 border-b border-aaj-border pb-8">
-                      <h2 className="text-2xl font-black uppercase tracking-tighter">Mon Profil</h2>
-                      <button
-                        onClick={() => setIsRequestModalOpen(true)}
-                        className="bg-aaj-dark text-white px-8 py-3 rounded text-[11px] font-black uppercase tracking-widest hover:bg-aaj-royal transition-all flex items-center gap-3"
-                      >
-                        <Settings size={16} />
-                        Demander une modification
-                      </button>
-                    </div>
-
-                    {pendingUserRequests.some((r) => r.status === 'pending') && (
-                      <div className="p-4 bg-amber-50 border border-amber-100 rounded flex items-center justify-between">
-                        <div className="flex items-center gap-3">
-                          <Loader2 size={16} className="text-amber-600 animate-spin" />
-                          <p className="text-[10px] font-black uppercase tracking-widest text-amber-700">
-                            Une demande de modification est en cours d&apos;examen
-                          </p>
-                        </div>
-                        <span className="text-[9px] font-bold text-amber-600 italic">
-                          Soumis le{' '}
-                          {pendingUserRequests
-                            .find((r) => r.status === 'pending')
-                            ?.createdAt?.toDate?.()
-                            ?.toLocaleDateString() || 'récemment'}
-                        </span>
-                      </div>
-                    )}
-
-                    <div className="grid grid-cols-1 lg:grid-cols-3 gap-16">
-                      {/* Left side: Photo and basic info */}
-                      <div className="flex flex-col items-center text-center space-y-8">
-                        <div
-                          className="relative group cursor-pointer"
-                          onClick={() => profileFileInputRef.current?.click()}
-                        >
-                          <input
-                            type="file"
-                            ref={profileFileInputRef}
-                            onChange={handleUpdatePhoto}
-                            accept="image/*"
-                            className="hidden"
-                          />
-                          <div className="w-48 h-48 rounded bg-slate-100 border-2 border-aaj-border flex items-center justify-center overflow-hidden">
-                            {userProfile?.photoBase64 ? (
-                              <img
-                                src={userProfile.photoBase64}
-                                alt="Profile"
-                                className="w-full h-full object-cover"
-                                referrerPolicy="no-referrer"
-                              />
-                            ) : (
-                              <UserCircle size={120} className="text-aaj-gray" />
-                            )}
-                          </div>
-                          <div className="absolute inset-0 bg-aaj-dark/40 text-white opacity-0 group-hover:opacity-100 transition-opacity flex flex-col items-center justify-center gap-2">
-                            <Camera size={24} />
-                            <span className="text-[9px] font-black uppercase tracking-widest text-center px-4">
-                              Changer la photo
-                            </span>
-                          </div>
-                        </div>
-                        <div>
-                          <p className="text-xs font-black uppercase tracking-widest text-aaj-royal">
-                            {userProfile?.category}
-                          </p>
-                          <h3 className="text-xl font-black uppercase tracking-tight mt-1">
-                            {userProfile?.displayName || 'Architecte AAJ'}
-                          </h3>
-                        </div>
-                      </div>
-
-                      {/* Right side: Form details (Read only) */}
-                      <div className="lg:col-span-2 space-y-8">
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                          <div>
-                            <label className="text-[10px] uppercase font-black tracking-widest text-aaj-gray ml-1">
-                              Prénom
-                            </label>
-                            <p className="mt-2 text-sm font-bold uppercase border-b border-slate-100 pb-2">
-                              {userProfile?.firstName || '-'}
-                            </p>
-                          </div>
-                          <div>
-                            <label className="text-[10px] uppercase font-black tracking-widest text-aaj-gray ml-1">
-                              Nom
-                            </label>
-                            <p className="mt-2 text-sm font-bold uppercase border-b border-slate-100 pb-2">
-                              {userProfile?.lastName || '-'}
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                          <div>
-                            <label className="text-[10px] uppercase font-black tracking-widest text-aaj-gray ml-1">
-                              Mobile / WhatsApp
-                            </label>
-                            <p className="mt-2 text-sm font-bold uppercase border-b border-slate-100 pb-2">
-                              {userProfile?.mobile || '-'}
-                            </p>
-                          </div>
-                          <div>
-                            <label className="text-[10px] uppercase font-black tracking-widest text-aaj-gray ml-1">
-                              Email de contact
-                            </label>
-                            <p className="mt-2 text-sm font-bold border-b border-slate-100 pb-2">
-                              {userProfile?.email || '-'}
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                          <div>
-                            <label className="text-[10px] uppercase font-black tracking-widest text-aaj-gray ml-1">
-                              Catégorie
-                            </label>
-                            <p className="mt-2 text-sm font-bold uppercase border-b border-slate-100 pb-2">
-                              {userProfile?.category || '-'}
-                            </p>
-                          </div>
-                          <div>
-                            <label className="text-[10px] uppercase font-black tracking-widest text-aaj-gray ml-1">
-                              {userProfile?.category === 'Architecte'
-                                ? 'Matricule AAJ'
-                                : 'Matricule Étudiant'}
-                            </label>
-                            <p className="mt-2 text-sm font-bold uppercase border-b border-slate-100 pb-2">
-                              {userProfile?.licenseNumber || '-'}
-                            </p>
-                          </div>
-                        </div>
-
-                        <div>
-                          <label className="text-[10px] uppercase font-black tracking-widest text-aaj-gray ml-1">
-                            Adresse professionnelle
-                          </label>
-                          <p className="mt-2 text-sm font-bold uppercase border-b border-slate-100 pb-2">
-                            {userProfile?.address || '-'}
-                          </p>
-                        </div>
-
-                        {(() => {
-                          const entries = Object.entries(userProfile?.cotisations || {})
-                            .filter(([, e]: [string, any]) => e?.paid || Number(e?.don) > 0)
-                            .sort(([a], [b]) => b.localeCompare(a));
-                          const totalDons = entries.reduce(
-                            (sum, [, e]: [string, any]) => sum + (Number(e?.don) || 0),
-                            0
-                          );
-                          return (
-                            <div>
-                              <label className="text-[10px] uppercase font-black tracking-widest text-aaj-gray ml-1">
-                                Cotisations &amp; dons
-                              </label>
-                              {entries.length === 0 ? (
-                                <p className="mt-2 text-sm font-bold border-b border-slate-100 pb-2">-</p>
-                              ) : (
-                                <table className="mt-2 w-full text-left text-xs">
-                                  <thead>
-                                    <tr className="text-[9px] font-black uppercase tracking-widest text-aaj-gray">
-                                      <th className="py-1">Année</th>
-                                      <th className="py-1">Cotisation</th>
-                                      <th className="py-1 text-right">Don (TND)</th>
-                                    </tr>
-                                  </thead>
-                                  <tbody className="divide-y divide-slate-100">
-                                    {entries.map(([year, e]: [string, any]) => (
-                                      <tr key={year}>
-                                        <td className="py-2 font-black">{year}</td>
-                                        <td className="py-2 font-bold">
-                                          {e?.paid ? (
-                                            <span className="text-green-700">
-                                              Payée{e?.amount ? ` (${e.amount} TND)` : ''}
-                                            </span>
-                                          ) : (
-                                            <span className="text-amber-700">Non payée</span>
-                                          )}
-                                        </td>
-                                        <td className="py-2 font-bold text-right">
-                                          {Number(e?.don) > 0 ? e.don : '-'}
-                                        </td>
-                                      </tr>
-                                    ))}
-                                  </tbody>
-                                  {totalDons > 0 && (
-                                    <tfoot>
-                                      <tr>
-                                        <td colSpan={2} className="pt-2 text-[10px] font-black uppercase tracking-widest text-aaj-gray">
-                                          Total des dons
-                                        </td>
-                                        <td className="pt-2 font-black text-right">{totalDons} TND</td>
-                                      </tr>
-                                    </tfoot>
-                                  )}
-                                </table>
-                              )}
-                            </div>
-                          );
-                        })()}
-                      </div>
-                    </div>
+                    <ProfileTab
+                      userProfile={userProfile}
+                      pendingUserRequests={pendingUserRequests}
+                      onRequestChange={() => setIsRequestModalOpen(true)}
+                      onPhotoSelected={handleUpdatePhoto}
+                    />
                   </motion.div>
                 )}
 
@@ -3522,154 +2500,24 @@ export const MemberSpacePage = () => {
                     exit={{ opacity: 0, x: -10 }}
                     className="space-y-8"
                   >
-                    <div className="flex flex-col md:flex-row md:justify-between md:items-center gap-3 md:gap-4">
-                      <h2 className="text-xl sm:text-2xl font-black uppercase tracking-tighter break-words">
-                        Gestion des Adhésions
-                      </h2>
-                      <div className="flex flex-wrap items-center gap-2 md:gap-3">
-                        <button
-                          onClick={() => setShowArchivedMembers((v) => !v)}
-                          className={`px-3 sm:px-4 py-2.5 sm:py-3 rounded text-[10px] font-black uppercase tracking-widest transition-all flex items-center gap-2 border ${
-                            showArchivedMembers
-                              ? 'bg-slate-200 text-aaj-dark border-slate-300'
-                              : 'bg-white text-aaj-gray border-aaj-border hover:text-aaj-dark'
-                          }`}
-                          title={
-                            showArchivedMembers
-                              ? 'Revenir aux membres actifs'
-                              : 'Afficher les membres archivés'
-                          }
-                        >
-                          {showArchivedMembers
-                            ? `Membres actifs (${allUsers.filter((m) => m.status !== 'archived').length})`
-                            : `Archivés (${allUsers.filter((m) => m.status === 'archived').length})`}
-                        </button>
-                        <button
-                          onClick={() => setIsAddMemberModalOpen(true)}
-                          className="bg-aaj-dark text-white px-4 sm:px-6 py-2.5 sm:py-3 rounded text-[10px] font-black uppercase tracking-widest hover:bg-aaj-royal transition-all flex items-center gap-2"
-                        >
-                          <Plus size={14} /> Ajouter un Membre
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Demandes d'adhésion en attente (/demander-adhesion) */}
-                    {(() => {
-                      const pendingApps = membershipApplications.filter(
-                        (a: any) => (a.status || 'pending') === 'pending'
-                      );
-                      if (pendingApps.length === 0) return null;
-                      return (
-                        <div className="border border-amber-200 rounded overflow-hidden bg-amber-50/50">
-                          <div className="bg-amber-100/60 px-5 py-3 border-b border-amber-200 flex items-center gap-3">
-                            <Shield size={16} className="text-amber-700" />
-                            <h3 className="text-[11px] font-black uppercase tracking-widest text-amber-800">
-                              Demandes d&apos;adhésion en attente ({pendingApps.length})
-                            </h3>
-                          </div>
-                          <ul className="divide-y divide-amber-100">
-                            {pendingApps.map((app: any) => {
-                              const displayName =
-                                app.fullName ||
-                                `${app.firstName ?? ''} ${app.lastName ?? ''}`.trim() ||
-                                app.email;
-                              const createdAtIso =
-                                typeof app.createdAt?.toDate === 'function'
-                                  ? app.createdAt.toDate().toISOString()
-                                  : app.createdAt;
-                              return (
-                                <li
-                                  key={app.id}
-                                  data-notif-target={app.id}
-                                  className="p-5 flex flex-col md:flex-row md:items-center md:justify-between gap-4"
-                                >
-                                  <div className="flex-1 min-w-0">
-                                    <p className="text-sm font-black uppercase tracking-tight text-aaj-dark truncate">
-                                      {displayName}
-                                    </p>
-                                    <div className="mt-1 flex flex-wrap gap-x-5 gap-y-1 text-[10px] font-bold uppercase tracking-widest text-aaj-gray">
-                                      <span>{app.email}</span>
-                                      {app.phone && <span>{app.phone}</span>}
-                                      {app.category && (
-                                        <span>
-                                          {app.category}
-                                          {app.memberTypeLetter ? ` (${app.memberTypeLetter})` : ''}
-                                        </span>
-                                      )}
-                                      {app.city && <span>{app.city}</span>}
-                                      {app.birthDate && <span>Né(e) {app.birthDate}</span>}
-                                      {app.cvFileName && <span>CV : {app.cvFileName}</span>}
-                                      {createdAtIso && (
-                                        <span className="text-aaj-gray/60">
-                                          {new Date(createdAtIso).toLocaleDateString('fr-FR')}
-                                        </span>
-                                      )}
-                                    </div>
-                                  </div>
-                                  <div className="flex gap-2 flex-shrink-0 flex-wrap">
-                                    <button
-                                      onClick={() => handleApproveApplication(app)}
-                                      disabled={approvingApplicationId === app.id}
-                                      className="px-4 py-2 bg-green-600 text-white rounded text-[10px] font-black uppercase tracking-widest hover:bg-green-700 transition-colors flex items-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed"
-                                    >
-                                      {approvingApplicationId === app.id ? (
-                                        <Loader2 size={12} className="animate-spin" />
-                                      ) : (
-                                        <CheckCircle2 size={12} />
-                                      )}
-                                      Valider
-                                    </button>
-                                    <button
-                                      onClick={() => handleGrantTrialApplication(app)}
-                                      disabled={approvingApplicationId === app.id}
-                                      title="Créer le compte avec un accès d'essai de 24h à partir de la première connexion"
-                                      className="px-4 py-2 bg-aaj-royal text-white rounded text-[10px] font-black uppercase tracking-widest hover:bg-aaj-dark transition-colors flex items-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed"
-                                    >
-                                      <Clock size={12} />
-                                      Essai 24h
-                                    </button>
-                                    <button
-                                      onClick={() => handleRejectApplication(app)}
-                                      disabled={approvingApplicationId === app.id}
-                                      className="px-4 py-2 border border-aaj-border rounded text-[10px] font-black uppercase tracking-widest text-aaj-gray hover:bg-white transition-colors flex items-center gap-2 disabled:opacity-60 disabled:cursor-not-allowed"
-                                    >
-                                      <XCircle size={12} /> Rejeter
-                                    </button>
-                                    <button
-                                      onClick={() => handleDeleteApplication(app)}
-                                      disabled={approvingApplicationId === app.id}
-                                      className="px-3 py-2 text-aaj-gray hover:text-red-600 transition-colors"
-                                      title="Supprimer"
-                                    >
-                                      <Trash2 size={14} />
-                                    </button>
-                                  </div>
-                                </li>
-                              );
-                            })}
-                          </ul>
-                        </div>
-                      );
-                    })()}
-
-                    <MembersAdminList
+                    <MembersAdmin
                       allUsers={allUsers}
+                      setAllUsers={setAllUsers}
+                      membershipApplications={membershipApplications}
                       rolesList={rolesList}
-                      memberTypes={memberTypesList}
-                      villes={villesList}
-                      showArchived={showArchivedMembers}
-                      currentUserUid={user?.uid}
-                      canEditStatus={can('users_editStatus')}
-                      onEdit={openMemberEditor}
-                      onToggleSuspense={handleToggleSuspense}
-                      onArchive={handleArchiveMember}
-                      onRestore={handleRestoreMember}
-                      onDelete={handleDeleteMember}
-                      onPatched={(uid, patch) =>
-                        setAllUsers((prev) =>
-                          prev.map((m) => (m.uid === uid ? { ...m, ...patch } : m))
-                        )
-                      }
+                      memberTypesList={memberTypesList}
+                      villesList={villesList}
+                      can={can}
+                      currentUid={user?.uid}
+                      approvingApplicationId={approvingApplicationId}
+                      onApproveApplication={handleApproveApplication}
+                      onGrantTrialApplication={handleGrantTrialApplication}
+                      onRejectApplication={handleRejectApplication}
+                      onAddMember={() => setIsAddMemberModalOpen(true)}
+                      onEditMember={openMemberEditor}
+                      onArchiveMember={handleArchiveMember}
+                      onRestoreMember={handleRestoreMember}
+                      onDeleteMember={handleDeleteMember}
                     />
                   </motion.div>
                 )}
@@ -3682,292 +2530,14 @@ export const MemberSpacePage = () => {
                     exit={{ opacity: 0, x: -10 }}
                     className="space-y-8"
                   >
-                    <div className="flex flex-col md:flex-row md:justify-between md:items-end gap-4">
-                      <div>
-                        <span className="text-[10px] uppercase tracking-[3px] text-aaj-royal font-black mb-2 block">
-                          Super Admin
-                        </span>
-                        <h2 className="text-2xl font-black uppercase tracking-tighter">
-                          Rôles & Permissions
-                        </h2>
-                        <p className="text-[11px] text-aaj-gray font-bold uppercase tracking-wider mt-2">
-                          Gérer finement les autorisations de chaque rôle
-                        </p>
-                      </div>
-                      <button
-                        onClick={() => setIsAddRoleModalOpen(true)}
-                        className="bg-aaj-dark text-white px-6 py-3 rounded text-[10px] font-black uppercase tracking-widest hover:bg-aaj-royal transition-all flex items-center gap-2"
-                      >
-                        <Plus size={14} /> Ajouter un rôle
-                      </button>
-                    </div>
-
-                    {/* Permission Matrix */}
-                    <div className="border border-aaj-border rounded overflow-hidden">
-                      <div className="p-4 bg-slate-50 border-b border-aaj-border">
-                        <h3 className="text-[11px] font-black uppercase tracking-widest text-aaj-dark">
-                          Matrice des permissions
-                        </h3>
-                        <p className="text-[10px] text-aaj-gray font-bold uppercase tracking-wider mt-1">
-                          Cochez pour activer une permission sur un rôle. Le super-admin a toujours
-                          tous les droits.
-                        </p>
-                      </div>
-                      <div className="overflow-x-auto">
-                        <table className="w-full text-left border-collapse">
-                          <thead className="bg-white border-b border-aaj-border">
-                            <tr>
-                              <th className="sticky left-0 bg-white p-3 text-[10px] font-black uppercase tracking-widest text-aaj-gray min-w-[220px] border-r border-aaj-border">
-                                Permission
-                              </th>
-                              {rolesList.map((r) => (
-                                <th
-                                  key={r.id}
-                                  className="p-3 text-center text-[10px] font-black uppercase tracking-widest text-aaj-dark min-w-[140px]"
-                                >
-                                  <div className="flex flex-col items-center gap-1">
-                                    <span>{r.name}</span>
-                                    {!r.isSystem && (
-                                      <button
-                                        onClick={() => handleDeleteRole(r)}
-                                        className="text-red-500 hover:text-red-700 transition-colors"
-                                        title="Supprimer ce rôle"
-                                      >
-                                        <Trash2 size={12} />
-                                      </button>
-                                    )}
-                                    {r.isSystem && (
-                                      <span className="text-[8px] font-bold text-aaj-gray">
-                                        Système
-                                      </span>
-                                    )}
-                                  </div>
-                                </th>
-                              ))}
-                              {rolesList.length === 0 && (
-                                <th className="p-3 text-[10px] text-aaj-gray italic">
-                                  Chargement des rôles...
-                                </th>
-                              )}
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-aaj-border">
-                            {PERMISSION_GROUPS.map((group) => (
-                              <Fragment key={group.label}>
-                                <tr className="bg-slate-50/60">
-                                  <td
-                                    colSpan={rolesList.length + 1}
-                                    className="p-3 text-[10px] font-black uppercase tracking-[2px] text-aaj-royal"
-                                  >
-                                    {group.label}
-                                  </td>
-                                </tr>
-                                {group.permissions.map((perm) => (
-                                  <tr
-                                    key={perm.key}
-                                    className="hover:bg-slate-50/30 transition-colors"
-                                  >
-                                    <td className="sticky left-0 bg-white p-3 text-[11px] font-bold text-aaj-dark border-r border-aaj-border">
-                                      <div>{perm.label}</div>
-                                      <div className="text-[9px] text-aaj-gray font-mono mt-0.5">
-                                        {perm.key}
-                                      </div>
-                                    </td>
-                                    {rolesList.map((r) => {
-                                      const checked =
-                                        r.isAllAccess === true ||
-                                        r.permissions?.[perm.key] === true;
-                                      const disabled =
-                                        r.isAllAccess === true || savingRoleId === r.id;
-                                      return (
-                                        <td key={r.id} className="p-3 text-center">
-                                          <input
-                                            type="checkbox"
-                                            checked={checked}
-                                            disabled={disabled}
-                                            onChange={(e) =>
-                                              handleTogglePermission(r, perm.key, e.target.checked)
-                                            }
-                                            className={`w-4 h-4 accent-aaj-royal ${
-                                              disabled
-                                                ? 'cursor-not-allowed opacity-60'
-                                                : 'cursor-pointer'
-                                            }`}
-                                          />
-                                        </td>
-                                      );
-                                    })}
-                                  </tr>
-                                ))}
-                              </Fragment>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    </div>
-
-                    {/* User role assignment */}
-                    <div className="border border-aaj-border rounded overflow-hidden">
-                      <div className="p-4 bg-slate-50 border-b border-aaj-border">
-                        <h3 className="text-[11px] font-black uppercase tracking-widest text-aaj-dark">
-                          Attribution des rôles aux utilisateurs
-                        </h3>
-                      </div>
-                      <div className="p-4 flex flex-col md:flex-row gap-4 border-b border-aaj-border">
-                        <div className="flex-1 relative">
-                          <Search
-                            size={14}
-                            className="absolute left-4 top-1/2 -translate-y-1/2 text-aaj-gray"
-                          />
-                          <input
-                            type="text"
-                            value={rolesSearch}
-                            onChange={(e) => setRolesSearch(e.target.value)}
-                            placeholder="Rechercher par nom ou email..."
-                            className="w-full pl-11 pr-4 py-3 border border-aaj-border rounded text-sm font-medium focus:border-aaj-royal focus:outline-none"
-                          />
-                        </div>
-                        <select
-                          value={rolesRoleFilter}
-                          onChange={(e) => setRolesRoleFilter(e.target.value)}
-                          className="px-4 py-3 border border-aaj-border rounded text-[10px] font-black uppercase tracking-widest bg-white text-aaj-dark focus:outline-none focus:border-aaj-royal"
-                        >
-                          <option value="all">Tous les rôles</option>
-                          {rolesList.map((r) => (
-                            <option key={r.id} value={r.id}>
-                              {r.name}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                      <table className="w-full text-left border-collapse">
-                        <thead className="bg-white border-b border-aaj-border">
-                          <tr>
-                            <th className="p-4 text-[10px] font-black uppercase tracking-widest text-aaj-gray">
-                              Utilisateur
-                            </th>
-                            <th className="p-4 text-[10px] font-black uppercase tracking-widest text-aaj-gray">
-                              Rôle
-                            </th>
-                            <th className="p-4 text-[10px] font-black uppercase tracking-widest text-aaj-gray">
-                              Statut
-                            </th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-aaj-border">
-                          {allUsers
-                            .filter((m) => m.status !== 'archived')
-                            .filter(
-                              (m) =>
-                                rolesRoleFilter === 'all' ||
-                                (m.role || 'member') === rolesRoleFilter
-                            )
-                            .filter((m) => {
-                              const s = rolesSearch.trim().toLowerCase();
-                              if (!s) return true;
-                              return (
-                                (m.displayName || '').toLowerCase().includes(s) ||
-                                (m.email || '').toLowerCase().includes(s)
-                              );
-                            })
-                            .map((member) => {
-                              const isSelf = member.uid === user?.uid;
-                              const isUpdating = rolesUpdatingUid === member.uid;
-                              const currentRole = member.role || 'member';
-                              const currentStatus = member.status || 'pending';
-                              return (
-                                <tr
-                                  key={member.uid}
-                                  className="hover:bg-slate-50/50 transition-colors"
-                                >
-                                  <td className="p-4">
-                                    <div className="flex items-center gap-3">
-                                      <div className="w-8 h-8 rounded bg-slate-100 flex items-center justify-center text-aaj-gray flex-shrink-0 overflow-hidden">
-                                        {member.photoBase64 ? (
-                                          <img
-                                            src={member.photoBase64}
-                                            alt={member.displayName || ''}
-                                            className="w-full h-full object-cover"
-                                          />
-                                        ) : (
-                                          <UserCircle size={18} />
-                                        )}
-                                      </div>
-                                      <div className="min-w-0">
-                                        <div className="flex items-center gap-2 flex-wrap">
-                                          <p className="text-sm font-black uppercase tracking-tight">
-                                            {member.displayName || '—'}
-                                          </p>
-                                          {isSelf && (
-                                            <span className="px-2 py-0.5 rounded-full bg-blue-50 text-aaj-royal text-[8px] font-black uppercase tracking-widest border border-blue-100">
-                                              Vous
-                                            </span>
-                                          )}
-                                        </div>
-                                        <p className="text-[10px] text-aaj-gray font-bold uppercase tracking-widest">
-                                          {member.email}
-                                        </p>
-                                      </div>
-                                    </div>
-                                  </td>
-                                  <td className="p-4">
-                                    <select
-                                      value={currentRole}
-                                      disabled={isSelf || isUpdating}
-                                      onChange={(e) => handleUpdateRole(member, e.target.value)}
-                                      className={`w-full border rounded px-3 py-2 text-[10px] font-black uppercase tracking-widest bg-white ${
-                                        isSelf || isUpdating
-                                          ? 'text-aaj-gray border-aaj-border cursor-not-allowed'
-                                          : 'text-aaj-dark border-aaj-border hover:border-aaj-royal focus:outline-none focus:border-aaj-royal'
-                                      }`}
-                                    >
-                                      {rolesList.length === 0 && (
-                                        <option value={currentRole}>{currentRole}</option>
-                                      )}
-                                      {rolesList.map((r) => (
-                                        <option key={r.id} value={r.id}>
-                                          {r.name}
-                                        </option>
-                                      ))}
-                                    </select>
-                                  </td>
-                                  <td className="p-4">
-                                    <select
-                                      value={currentStatus}
-                                      disabled={isSelf || isUpdating}
-                                      onChange={(e) =>
-                                        handleUpdateStatus(
-                                          member,
-                                          e.target.value as 'pending' | 'active' | 'suspended'
-                                        )
-                                      }
-                                      className={`w-full border rounded px-3 py-2 text-[10px] font-black uppercase tracking-widest bg-white ${
-                                        isSelf || isUpdating
-                                          ? 'text-aaj-gray border-aaj-border cursor-not-allowed'
-                                          : 'text-aaj-dark border-aaj-border hover:border-aaj-royal focus:outline-none focus:border-aaj-royal'
-                                      }`}
-                                    >
-                                      <option value="pending">En attente</option>
-                                      <option value="active">Actif</option>
-                                      <option value="suspended">Suspendu</option>
-                                    </select>
-                                  </td>
-                                </tr>
-                              );
-                            })}
-                          {allUsers.length === 0 && (
-                            <tr>
-                              <td
-                                colSpan={3}
-                                className="p-8 text-center text-[11px] font-bold text-aaj-gray uppercase tracking-widest"
-                              >
-                                Aucun utilisateur
-                              </td>
-                            </tr>
-                          )}
-                        </tbody>
-                      </table>
-                    </div>
+                    <RolesAdmin
+                      allUsers={allUsers}
+                      rolesList={rolesList}
+                      setRolesList={setRolesList}
+                      can={can}
+                      currentUid={user?.uid}
+                      onAddRole={() => setIsAddRoleModalOpen(true)}
+                    />
                   </motion.div>
                 )}
 
@@ -3979,546 +2549,21 @@ export const MemberSpacePage = () => {
                     exit={{ opacity: 0, x: -10 }}
                     className="space-y-10"
                   >
-                    <div>
-                      <span className="text-[10px] uppercase tracking-[3px] text-aaj-royal font-black mb-2 block">
-                        Super Admin
-                      </span>
-                      <h2 className="text-2xl font-black uppercase tracking-tighter">Paramètres</h2>
-                      <p className="text-[11px] text-aaj-gray font-bold uppercase tracking-wider mt-2">
-                        Configurer les listes utilisées lors de l&apos;ajout des adhérents
-                      </p>
-                    </div>
-
-                    {configMessage && (
-                      <div
-                        className={`p-4 rounded border text-[11px] font-bold uppercase tracking-widest ${
-                          configMessage.type === 'success'
-                            ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
-                            : 'bg-red-50 border-red-200 text-red-700'
-                        }`}
-                      >
-                        {configMessage.text}
-                      </div>
-                    )}
-
-                    {isSuperAdmin && <CardLoginSettings />}
-
-                    {/* SMTP diagnostic */}
-                    <section className="border border-aaj-border rounded overflow-hidden">
-                      <div className="p-5 bg-slate-50 border-b border-aaj-border">
-                        <h3 className="text-sm font-black uppercase tracking-widest text-aaj-dark">
-                          Diagnostic SMTP
-                        </h3>
-                        <p className="text-[10px] text-aaj-gray font-bold uppercase tracking-wider mt-1">
-                          Tester l&apos;envoi d&apos;email (adhésion, mot de passe oublié, compte
-                          créé)
-                        </p>
-                      </div>
-                      <div className="p-5 space-y-3">
-                        <div className="flex flex-col md:flex-row gap-3">
-                          <input
-                            type="email"
-                            value={mailTest.to}
-                            onChange={(e) =>
-                              setMailTest((s) => ({ ...s, to: e.target.value }))
-                            }
-                            placeholder={user?.email || 'destinataire@exemple.com'}
-                            className="flex-1 bg-white border border-aaj-border rounded px-4 py-2 text-xs font-medium focus:outline-none focus:border-aaj-royal"
-                          />
-                          <button
-                            type="button"
-                            onClick={handleTestMail}
-                            disabled={mailTest.sending}
-                            className="bg-aaj-dark text-white px-6 py-2 rounded text-[10px] font-black uppercase tracking-widest hover:bg-aaj-royal transition-all flex items-center justify-center gap-2 disabled:opacity-60"
-                          >
-                            {mailTest.sending ? (
-                              <Loader2 className="animate-spin" size={12} />
-                            ) : (
-                              <Send size={12} />
-                            )}
-                            Envoyer un email de test
-                          </button>
-                        </div>
-
-                        {mailTest.error && (
-                          <div className="p-3 rounded border bg-red-50 border-red-200 text-red-700 text-[11px] font-bold uppercase tracking-widest">
-                            {mailTest.error}
-                          </div>
-                        )}
-
-                        {mailTest.result && (
-                          <div
-                            className={`p-3 rounded border text-[11px] ${
-                              mailTest.result.ok
-                                ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
-                                : 'bg-red-50 border-red-200 text-red-800'
-                            }`}
-                          >
-                            <div className="font-black uppercase tracking-widest mb-2">
-                              {mailTest.result.ok
-                                ? `Email envoyé en ${mailTest.result.elapsedMs} ms`
-                                : `Échec d'envoi après ${mailTest.result.elapsedMs} ms`}
-                            </div>
-                            <div className="font-mono text-[10px] leading-relaxed">
-                              host : {mailTest.result.smtp.host}:
-                              {mailTest.result.smtp.port} ({mailTest.result.smtp.encryption ||
-                                'plain'})
-                              <br />
-                              from : {mailTest.result.smtp.from_email} (
-                              {mailTest.result.smtp.from_name})
-                              <br />
-                              password :{' '}
-                              {mailTest.result.smtp.has_password ? 'configuré' : 'VIDE ⚠'}
-                              <br />
-                              tcp :{' '}
-                              {mailTest.result.tcpOk === null
-                                ? 'non testé'
-                                : mailTest.result.tcpOk
-                                  ? 'port ouvert ✓'
-                                  : 'port injoignable ✗'}
-                            </div>
-                            {mailTest.result.log.length > 0 && (
-                              <pre className="mt-2 p-2 bg-white/60 rounded border border-slate-200 text-[10px] overflow-x-auto whitespace-pre-wrap break-all">
-                                {mailTest.result.log.join('\n')}
-                              </pre>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    </section>
-
-                    {/* Mails de notifications */}
-                    <NotificationSettingsPanel />
-
-                    {/* Member Types */}
-                    <section className="border border-aaj-border rounded overflow-hidden">
-                      <div className="p-5 bg-slate-50 border-b border-aaj-border flex flex-wrap items-center justify-between gap-3">
-                        <div>
-                          <h3 className="text-sm font-black uppercase tracking-widest text-aaj-dark">
-                            Types de membres
-                          </h3>
-                          <p className="text-[10px] text-aaj-gray font-bold uppercase tracking-wider mt-1">
-                            Lettre utilisée dans le matricule AAJ + libellé
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={handleResetMemberTypes}
-                          disabled={configSaving}
-                          className="text-[10px] font-black uppercase tracking-widest text-aaj-gray hover:text-aaj-dark border border-aaj-border px-4 py-2 rounded"
-                        >
-                          Réinitialiser
-                        </button>
-                      </div>
-                      <div className="divide-y divide-aaj-border">
-                        {memberTypesList.map((t) =>
-                          editingTypeLetter === t.letter ? (
-                            <div
-                              key={t.letter}
-                              className="px-5 py-3 bg-slate-50 grid grid-cols-1 md:grid-cols-[80px_1fr_auto_auto] gap-3 items-center"
-                            >
-                              <input
-                                type="text"
-                                value={editTypeInput.letter}
-                                onChange={(e) =>
-                                  setEditTypeInput({
-                                    ...editTypeInput,
-                                    letter: e.target.value.toUpperCase().slice(0, 1),
-                                  })
-                                }
-                                placeholder="Lettre"
-                                maxLength={1}
-                                className="bg-white border border-aaj-border rounded px-3 py-2 text-xs font-black uppercase text-center tracking-widest"
-                              />
-                              <input
-                                type="text"
-                                value={editTypeInput.label}
-                                onChange={(e) =>
-                                  setEditTypeInput({ ...editTypeInput, label: e.target.value })
-                                }
-                                placeholder="Libellé"
-                                className="bg-white border border-aaj-border rounded px-3 py-2 text-xs font-bold"
-                              />
-                              <button
-                                type="button"
-                                onClick={handleUpdateMemberType}
-                                disabled={configSaving}
-                                className="bg-aaj-dark text-white px-4 py-2 rounded text-[10px] font-black uppercase tracking-widest hover:bg-aaj-royal transition-all flex items-center justify-center gap-2"
-                              >
-                                <CheckCircle2 size={12} /> Enregistrer
-                              </button>
-                              <button
-                                type="button"
-                                onClick={cancelEditMemberType}
-                                disabled={configSaving}
-                                className="border border-aaj-border text-aaj-gray px-4 py-2 rounded text-[10px] font-black uppercase tracking-widest hover:bg-white transition-all"
-                              >
-                                Annuler
-                              </button>
-                            </div>
-                          ) : (
-                            <div
-                              key={t.letter}
-                              className="flex items-center justify-between px-5 py-3"
-                            >
-                              <div className="flex items-center gap-4">
-                                <span className="w-10 h-10 rounded bg-aaj-dark text-white flex items-center justify-center font-black">
-                                  {t.letter}
-                                </span>
-                                <span className="text-xs font-bold text-aaj-dark">{t.label}</span>
-                              </div>
-                              <div className="flex items-center gap-3">
-                                <button
-                                  type="button"
-                                  onClick={() => startEditMemberType(t)}
-                                  disabled={configSaving}
-                                  className="text-aaj-gray hover:text-aaj-royal transition-colors"
-                                  title="Modifier"
-                                >
-                                  <Pencil size={14} />
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleRemoveMemberType(t.letter)}
-                                  disabled={configSaving}
-                                  className="text-red-500 hover:text-red-700 transition-colors"
-                                  title="Supprimer"
-                                >
-                                  <Trash2 size={14} />
-                                </button>
-                              </div>
-                            </div>
-                          )
-                        )}
-                        {memberTypesList.length === 0 && (
-                          <div className="px-5 py-4 text-[11px] text-aaj-gray italic">
-                            Aucun type configuré.
-                          </div>
-                        )}
-                      </div>
-                      <div className="p-5 bg-slate-50 border-t border-aaj-border grid grid-cols-1 md:grid-cols-[80px_1fr_auto] gap-3">
-                        <input
-                          type="text"
-                          value={newTypeInput.letter}
-                          onChange={(e) =>
-                            setNewTypeInput({
-                              ...newTypeInput,
-                              letter: e.target.value.toUpperCase().slice(0, 1),
-                            })
-                          }
-                          placeholder="Lettre"
-                          maxLength={1}
-                          className="bg-white border border-aaj-border rounded px-3 py-2 text-xs font-black uppercase text-center tracking-widest"
-                        />
-                        <input
-                          type="text"
-                          value={newTypeInput.label}
-                          onChange={(e) =>
-                            setNewTypeInput({ ...newTypeInput, label: e.target.value })
-                          }
-                          placeholder="Libellé du type (ex: Architecte)"
-                          className="bg-white border border-aaj-border rounded px-3 py-2 text-xs font-bold"
-                        />
-                        <button
-                          type="button"
-                          onClick={handleAddMemberType}
-                          disabled={configSaving}
-                          className="bg-aaj-dark text-white px-5 py-2 rounded text-[10px] font-black uppercase tracking-widest hover:bg-aaj-royal transition-all flex items-center justify-center gap-2"
-                        >
-                          <Plus size={12} /> Ajouter
-                        </button>
-                      </div>
-                    </section>
-
-                    {/* Villes / Délégations */}
-                    <section className="border border-aaj-border rounded overflow-hidden">
-                      <div className="p-5 bg-slate-50 border-b border-aaj-border flex flex-wrap items-center justify-between gap-3">
-                        <div>
-                          <h3 className="text-sm font-black uppercase tracking-widest text-aaj-dark">
-                            Villes / Délégations
-                          </h3>
-                          <p className="text-[10px] text-aaj-gray font-bold uppercase tracking-wider mt-1">
-                            {villesList.length} délégation{villesList.length > 1 ? 's' : ''}{' '}
-                            disponible
-                            {villesList.length > 1 ? 's' : ''}
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={handleResetVilles}
-                          disabled={configSaving}
-                          className="text-[10px] font-black uppercase tracking-widest text-aaj-gray hover:text-aaj-dark border border-aaj-border px-4 py-2 rounded"
-                        >
-                          Restaurer liste complète
-                        </button>
-                      </div>
-                      <div className="p-5 bg-slate-50 border-b border-aaj-border flex gap-3">
-                        <input
-                          type="text"
-                          value={newVilleInput}
-                          onChange={(e) => setNewVilleInput(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              e.preventDefault();
-                              handleAddVille(newVilleInput);
-                            }
-                          }}
-                          placeholder="Ajouter une ville / délégation"
-                          className="flex-1 bg-white border border-aaj-border rounded px-3 py-2 text-xs font-bold"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => handleAddVille(newVilleInput)}
-                          disabled={configSaving}
-                          className="bg-aaj-dark text-white px-5 py-2 rounded text-[10px] font-black uppercase tracking-widest hover:bg-aaj-royal transition-all flex items-center justify-center gap-2"
-                        >
-                          <Plus size={12} /> Ajouter
-                        </button>
-                      </div>
-                      <div className="max-h-96 overflow-y-auto custom-scrollbar divide-y divide-aaj-border">
-                        {villesList.map((v) => (
-                          <div key={v} className="flex items-center justify-between px-5 py-2.5">
-                            <span className="text-xs font-bold text-aaj-dark">{v}</span>
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveVille(v)}
-                              disabled={configSaving}
-                              className="text-red-500 hover:text-red-700 transition-colors"
-                              title="Supprimer"
-                            >
-                              <Trash2 size={12} />
-                            </button>
-                          </div>
-                        ))}
-                        {villesList.length === 0 && (
-                          <div className="px-5 py-4 text-[11px] text-aaj-gray italic">
-                            Aucune ville configurée.
-                          </div>
-                        )}
-                      </div>
-                    </section>
-
-                    {/* Catégories d'annonces */}
-                    <section className="border border-aaj-border rounded overflow-hidden">
-                      <div className="p-5 bg-slate-50 border-b border-aaj-border flex flex-wrap items-center justify-between gap-3">
-                        <div>
-                          <h3 className="text-sm font-black uppercase tracking-widest text-aaj-dark">
-                            Catégories d&apos;annonces
-                          </h3>
-                          <p className="text-[10px] text-aaj-gray font-bold uppercase tracking-wider mt-1">
-                            {newsCategoriesList.length} catégorie
-                            {newsCategoriesList.length > 1 ? 's' : ''} disponible
-                            {newsCategoriesList.length > 1 ? 's' : ''}
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={handleResetNewsCategories}
-                          disabled={configSaving}
-                          className="text-[10px] font-black uppercase tracking-widest text-aaj-gray hover:text-aaj-dark border border-aaj-border px-4 py-2 rounded"
-                        >
-                          Réinitialiser
-                        </button>
-                      </div>
-                      <div className="p-5 bg-slate-50 border-b border-aaj-border flex gap-3">
-                        <input
-                          type="text"
-                          value={newNewsCategoryInput}
-                          onChange={(e) => setNewNewsCategoryInput(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              e.preventDefault();
-                              handleAddNewsCategory(newNewsCategoryInput);
-                            }
-                          }}
-                          placeholder="Ajouter une catégorie (ex: Important)"
-                          className="flex-1 bg-white border border-aaj-border rounded px-3 py-2 text-xs font-bold"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => handleAddNewsCategory(newNewsCategoryInput)}
-                          disabled={configSaving}
-                          className="bg-aaj-dark text-white px-5 py-2 rounded text-[10px] font-black uppercase tracking-widest hover:bg-aaj-royal transition-all flex items-center justify-center gap-2"
-                        >
-                          <Plus size={12} /> Ajouter
-                        </button>
-                      </div>
-                      <div className="max-h-96 overflow-y-auto custom-scrollbar divide-y divide-aaj-border">
-                        {newsCategoriesList.map((cat) => {
-                          const style = newsCategoryStyle(cat);
-                          return (
-                            <div
-                              key={cat}
-                              className="flex items-center justify-between px-5 py-2.5"
-                            >
-                              <span
-                                className="inline-flex items-center text-[10px] font-black uppercase tracking-widest px-3 py-1 rounded-full"
-                                style={{ backgroundColor: style.bg, color: style.text }}
-                              >
-                                {cat}
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => handleRemoveNewsCategory(cat)}
-                                disabled={configSaving}
-                                className="text-red-500 hover:text-red-700 transition-colors"
-                                title="Supprimer"
-                              >
-                                <Trash2 size={12} />
-                              </button>
-                            </div>
-                          );
-                        })}
-                        {newsCategoriesList.length === 0 && (
-                          <div className="px-5 py-4 text-[11px] text-aaj-gray italic">
-                            Aucune catégorie configurée.
-                          </div>
-                        )}
-                      </div>
-                    </section>
-
-                    <CallCategoriesSettings />
-
-                    {/* Types de commissions */}
-                    <section className="border border-aaj-border rounded overflow-hidden">
-                      <div className="p-5 bg-slate-50 border-b border-aaj-border flex flex-wrap items-center justify-between gap-3">
-                        <div>
-                          <h3 className="text-sm font-black uppercase tracking-widest text-aaj-dark">
-                            Types de commissions
-                          </h3>
-                          <p className="text-[10px] text-aaj-gray font-bold uppercase tracking-wider mt-1">
-                            {commissionTypesList.length} type
-                            {commissionTypesList.length > 1 ? 's' : ''} disponible
-                            {commissionTypesList.length > 1 ? 's' : ''} pour les avis de commissions
-                          </p>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={handleResetCommissionTypes}
-                          disabled={configSaving}
-                          className="text-[10px] font-black uppercase tracking-widest text-aaj-gray hover:text-aaj-dark border border-aaj-border px-4 py-2 rounded"
-                        >
-                          Réinitialiser
-                        </button>
-                      </div>
-                      <div className="p-5 bg-slate-50 border-b border-aaj-border flex gap-3">
-                        <input
-                          type="text"
-                          value={newCommissionTypeInput}
-                          onChange={(e) => setNewCommissionTypeInput(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              e.preventDefault();
-                              handleAddCommissionType(newCommissionTypeInput);
-                            }
-                          }}
-                          placeholder="Ajouter un type (ex: Ordinaire)"
-                          className="flex-1 bg-white border border-aaj-border rounded px-3 py-2 text-xs font-bold"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => handleAddCommissionType(newCommissionTypeInput)}
-                          disabled={configSaving}
-                          className="bg-aaj-dark text-white px-5 py-2 rounded text-[10px] font-black uppercase tracking-widest hover:bg-aaj-royal transition-all flex items-center justify-center gap-2"
-                        >
-                          <Plus size={12} /> Ajouter
-                        </button>
-                      </div>
-                      <div className="max-h-96 overflow-y-auto custom-scrollbar divide-y divide-aaj-border">
-                        {commissionTypesList.map((t) => (
-                          <div key={t} className="flex items-center justify-between px-5 py-2.5">
-                            <span className="text-xs font-bold text-aaj-dark">{t}</span>
-                            <button
-                              type="button"
-                              onClick={() => handleRemoveCommissionType(t)}
-                              disabled={configSaving}
-                              className="text-red-500 hover:text-red-700 transition-colors"
-                              title="Supprimer"
-                            >
-                              <Trash2 size={12} />
-                            </button>
-                          </div>
-                        ))}
-                        {commissionTypesList.length === 0 && (
-                          <div className="px-5 py-4 text-[11px] text-aaj-gray italic">
-                            Aucun type configuré.
-                          </div>
-                        )}
-                      </div>
-                    </section>
-
-                    {/* Couleurs des commissions */}
-                    <section className="border border-aaj-border rounded overflow-hidden">
-                      <div className="p-5 bg-slate-50 border-b border-aaj-border flex flex-wrap items-center justify-between gap-3">
-                        <div>
-                          <h3 className="text-sm font-black uppercase tracking-widest text-aaj-dark">
-                            Couleurs des commissions
-                          </h3>
-                          <p className="text-[10px] text-aaj-gray font-bold uppercase tracking-wider mt-1">
-                            Couleur affichée sur le calendrier et les cartes de commune
-                          </p>
-                        </div>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <button
-                            type="button"
-                            onClick={handleResetCommissionColors}
-                            disabled={configSaving}
-                            className="text-[10px] font-black uppercase tracking-widest text-aaj-gray hover:text-aaj-dark border border-aaj-border px-4 py-2 rounded"
-                          >
-                            Réinitialiser
-                          </button>
-                          <button
-                            type="button"
-                            onClick={handleSaveCommissionColors}
-                            disabled={configSaving || Object.keys(colorDrafts).length === 0}
-                            className="bg-aaj-dark text-white px-5 py-2 rounded text-[10px] font-black uppercase tracking-widest hover:bg-aaj-royal transition-all disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center gap-2"
-                          >
-                            <Save size={12} /> Enregistrer
-                          </button>
-                        </div>
-                      </div>
-                      <div className="divide-y divide-aaj-border">
-                        {['Houmt Souk', 'Midoun', 'Ajim'].map((town) => {
-                          const current =
-                            colorDrafts[town] ?? colorForTown(town, commissionColors);
-                          const isDirty = colorDrafts[town] !== undefined;
-                          return (
-                            <div
-                              key={town}
-                              className="flex items-center justify-between px-5 py-3 gap-4"
-                            >
-                              <div className="flex items-center gap-3 flex-1">
-                                <span
-                                  className="w-8 h-8 rounded border border-aaj-border flex-shrink-0"
-                                  style={{ backgroundColor: current }}
-                                />
-                                <div>
-                                  <span className="text-xs font-black uppercase tracking-widest text-aaj-dark block">
-                                    {town}
-                                  </span>
-                                  <span className="text-[10px] font-bold uppercase tracking-wider text-aaj-gray">
-                                    {current}
-                                    {isDirty && (
-                                      <span className="ml-2 text-amber-600">· Non enregistré</span>
-                                    )}
-                                  </span>
-                                </div>
-                              </div>
-                              <input
-                                type="color"
-                                value={current}
-                                onChange={(e) =>
-                                  setColorDrafts((d) => ({ ...d, [town]: e.target.value }))
-                                }
-                                disabled={configSaving}
-                                className="h-9 w-16 cursor-pointer rounded border border-aaj-border bg-white"
-                                aria-label={`Couleur pour ${town}`}
-                              />
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </section>
+                    <ConfigAdmin
+                      villesList={villesList}
+                      setVillesList={setVillesList}
+                      newsCategoriesList={newsCategoriesList}
+                      setNewsCategoriesList={setNewsCategoriesList}
+                      memberTypesList={memberTypesList}
+                      setMemberTypesList={setMemberTypesList}
+                      commissionTypesList={commissionTypesList}
+                      setCommissionTypesList={setCommissionTypesList}
+                      commissionColors={commissionColors}
+                      setCommissionColors={setCommissionColors}
+                      can={can}
+                      isSuperAdmin={isSuperAdmin}
+                      userEmail={user?.email}
+                    />
                   </motion.div>
                 )}
 
@@ -4777,176 +2822,13 @@ export const MemberSpacePage = () => {
                     exit={{ opacity: 0, x: -10 }}
                     className="space-y-8"
                   >
-                    <h2 className="text-2xl font-black uppercase tracking-tighter">
-                      Actions & Informations Internes
-                    </h2>
-                    <form
-                      onSubmit={handleAddNews}
-                      className="max-w-2xl bg-white p-10 border border-aaj-border rounded space-y-8 shadow-sm"
-                    >
-                      <div className="space-y-2">
-                        <label className="text-[10px] uppercase font-black tracking-widest text-aaj-gray ml-1">
-                          Titre de l&apos;annonce
-                        </label>
-                        <input
-                          type="text"
-                          required
-                          value={newNews.title}
-                          onChange={(e) => setNewNews({ ...newNews, title: e.target.value })}
-                          placeholder="Ex: Réunion extraordinaire..."
-                          className="w-full bg-slate-50 border border-aaj-border rounded px-4 py-3 text-xs font-bold focus:ring-1 focus:ring-aaj-royal outline-none transition-all"
-                        />
-                      </div>
-                      <div className="space-y-2">
-                        <label className="text-[10px] uppercase font-black tracking-widest text-aaj-gray ml-1">
-                          Catégorie
-                        </label>
-                        <select
-                          value={newNews.category}
-                          onChange={(e) => setNewNews({ ...newNews, category: e.target.value })}
-                          className="w-full bg-slate-50 border border-aaj-border rounded px-4 py-3 text-xs font-bold focus:ring-1 focus:ring-aaj-royal outline-none transition-all"
-                        >
-                          <option value="">— Aucune catégorie —</option>
-                          {newsCategoriesList.map((cat) => (
-                            <option key={cat} value={cat}>
-                              {cat}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-
-                      <div className="space-y-2">
-                        <label className="text-[10px] uppercase font-black tracking-widest text-aaj-gray ml-1">
-                          Message (Détails)
-                        </label>
-                        <textarea
-                          rows={6}
-                          required
-                          value={newNews.content}
-                          onChange={(e) => setNewNews({ ...newNews, content: e.target.value })}
-                          className="w-full bg-slate-50 border border-aaj-border rounded px-4 py-3 text-xs font-bold leading-relaxed resize-none focus:ring-1 focus:ring-aaj-royal outline-none transition-all"
-                        ></textarea>
-                      </div>
-
-                      <div className="space-y-2">
-                        <label className="text-[10px] uppercase font-black tracking-widest text-aaj-gray ml-1">
-                          Document Joint (Optionnel)
-                        </label>
-                        <div className="flex gap-4">
-                          <input
-                            type="file"
-                            ref={newsFileInputRef}
-                            onChange={handleNewsFileChange}
-                            className="hidden"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => newsFileInputRef.current?.click()}
-                            disabled={newsUploading}
-                            className="flex-1 bg-slate-50 border border-dashed border-aaj-border hover:border-aaj-royal hover:bg-white px-5 py-3.5 rounded text-left flex items-center justify-between group transition-all disabled:opacity-60"
-                          >
-                            <span className="text-[10px] font-bold uppercase tracking-widest text-aaj-gray group-hover:text-aaj-royal truncate">
-                              {newsUploading
-                                ? 'Envoi en cours...'
-                                : newNews.fileName || 'Uploader une image, un PDF...'}
-                            </span>
-                            {newsUploading ? (
-                              <Loader2 size={14} className="animate-spin text-aaj-gray shrink-0" />
-                            ) : (
-                              <Upload
-                                size={14}
-                                className="text-aaj-gray group-hover:text-aaj-royal shrink-0"
-                              />
-                            )}
-                          </button>
-                          {newNews.fileUrl && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setNewNews({
-                                  ...newNews,
-                                  fileUrl: '',
-                                  fileName: '',
-                                  fileMimeType: '',
-                                })
-                              }
-                              className="bg-red-50 text-red-500 px-4 rounded hover:bg-red-100 transition-colors"
-                            >
-                              <XCircle size={16} />
-                            </button>
-                          )}
-                        </div>
-                      </div>
-
-                      <button
-                        type="submit"
-                        disabled={isSaving || newsUploading}
-                        className="w-full bg-aaj-dark text-white px-12 py-4 rounded font-black uppercase tracking-widest text-[11px] hover:bg-aaj-royal transition-all flex items-center justify-center gap-2 disabled:opacity-60"
-                      >
-                        {isSaving ? (
-                          <Loader2 size={14} className="animate-spin" />
-                        ) : (
-                          <Send size={14} />
-                        )}
-                        Diffuser le message
-                      </button>
-                    </form>
-
-                    <div className="pt-12 border-t border-aaj-border">
-                      <h3 className="text-[10px] uppercase tracking-[3px] text-aaj-royal font-black mb-8 flex items-center gap-4">
-                        Dernières Diffusions <span className="h-px flex-1 bg-aaj-border"></span>
-                      </h3>
-                      <div className="space-y-4">
-                        {newsItems.map((item, idx) => {
-                          const catStyle = item.category
-                            ? newsCategoryStyle(item.category)
-                            : null;
-                          return (
-                            <div
-                              key={idx}
-                              className="p-6 border border-aaj-border rounded bg-white flex justify-between items-center gap-4 group"
-                            >
-                              <div className="min-w-0 flex-1">
-                                <div className="flex items-center gap-2 flex-wrap mb-1">
-                                  {catStyle && item.category && (
-                                    <span
-                                      className="inline-flex items-center text-[9px] font-black uppercase tracking-widest px-2 py-0.5 rounded-full"
-                                      style={{
-                                        backgroundColor: catStyle.bg,
-                                        color: catStyle.text,
-                                      }}
-                                    >
-                                      {item.category}
-                                    </span>
-                                  )}
-                                  <p className="text-[11px] font-black uppercase tracking-widest truncate">
-                                    {item.title}
-                                  </p>
-                                </div>
-                                <p className="text-[9px] font-bold text-aaj-gray uppercase tracking-widest">
-                                  {item.createdAt?.toDate?.()?.toLocaleDateString('fr-FR')}
-                                </p>
-                              </div>
-                              <div className="flex gap-2 shrink-0">
-                                {(item.fileUrl || item.fileBase64) && (
-                                  <FileText size={16} className="text-aaj-gray" />
-                                )}
-                                <button
-                                  onClick={async () => {
-                                    if (window.confirm('Supprimer cette annonce ?')) {
-                                      await deleteDoc(doc(db, 'news', item.id));
-                                    }
-                                  }}
-                                  className="text-aaj-gray hover:text-red-500 transition-colors"
-                                >
-                                  <Trash2 size={16} />
-                                </button>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
+                    <NewsAdmin
+                      newsItems={newsItems}
+                      newsCategoriesList={newsCategoriesList}
+                      can={can}
+                      user={user}
+                      userProfile={userProfile}
+                    />
                   </motion.div>
                 )}
                 {activeTab === 'admin-page-home' && can('config_manage') && (

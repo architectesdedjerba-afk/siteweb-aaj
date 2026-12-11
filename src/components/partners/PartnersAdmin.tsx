@@ -3,15 +3,14 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-// Onglet « Gérer Partenaires » (admin) : demandes « Devenir partenaire » et
-// visibilité des partenaires. Extrait de MemberSpace.tsx ; la liste est
-// chargée par la page parente.
+// Onglet « Gérer Partenaires » (admin) : demandes « Devenir partenaire »,
+// création / modification / retrait des partenaires et visibilité.
+// La liste est chargée par la page parente.
 
-import { useState } from 'react';
-import { Plus, ImagePlus, Trash2, Loader2, X, Globe } from 'lucide-react';
-import { doc, updateDoc, db } from '../../lib/firebase';
+import { useState, type FormEvent } from 'react';
+import { Plus, X, Upload, Loader2, Globe, KeyRound } from 'lucide-react';
+import { doc, updateDoc, addDoc, deleteDoc, collection, db } from '../../lib/firebase';
 import { api } from '../../lib/api';
-import { useToast } from '../../lib/toast';
 import { PartnerApplicationsPanel } from '../PartnerApplicationsPanel';
 
 interface PartnersAdminProps {
@@ -20,84 +19,195 @@ interface PartnersAdminProps {
   focusId: string | null;
 }
 
-interface PartnerForm {
+const LEVELS = ['Platine', 'Or', 'Argent'] as const;
+
+interface PartnerDraft {
   name: string;
   level: string;
   joined: string;
   website: string;
   logoUrl: string;
+  isVisible: boolean;
 }
 
-const LOGO_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
+const emptyDraft = (): PartnerDraft => ({
+  name: '',
+  level: 'Argent',
+  joined: String(new Date().getFullYear()),
+  website: '',
+  logoUrl: '',
+  isVisible: true,
+});
 
-export const PartnersAdmin = ({ partners: rawPartners, can, focusId }: PartnersAdminProps) => {
-  const toast = useToast();
-  // Modifications enregistrées, affichées tout de suite en attendant le
-  // prochain rafraîchissement de la liste par la page parente (~8 s).
-  const [overrides, setOverrides] = useState<Record<string, Partial<PartnerForm>>>({});
-  const partnersList = rawPartners.map((p) => ({ ...p, ...(overrides[p.id] || {}) }));
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [form, setForm] = useState<PartnerForm | null>(null);
-  const [uploading, setUploading] = useState(false);
+const inputCls =
+  'w-full border border-aaj-border rounded px-4 py-3 text-sm focus:outline-none focus:border-aaj-royal';
+const labelCls = 'block text-[10px] font-black uppercase tracking-widest text-aaj-gray mb-2';
+
+const PartnerFormModal = ({
+  initial,
+  editingId,
+  onClose,
+}: {
+  initial: PartnerDraft;
+  editingId: string | null;
+  onClose: () => void;
+}) => {
+  const [draft, setDraft] = useState<PartnerDraft>(initial);
   const [saving, setSaving] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const set = <K extends keyof PartnerDraft>(k: K, v: PartnerDraft[K]) =>
+    setDraft((d) => ({ ...d, [k]: v }));
 
-  const startEdit = (partner: any) => {
-    setEditingId(partner.id);
-    setForm({
-      name: partner.name || '',
-      level: partner.level || 'Argent',
-      joined: partner.joined || '',
-      website: partner.website || '',
-      logoUrl: partner.logoUrl || '',
-    });
-  };
-
-  const onLogoFile = async (file: File | undefined) => {
-    if (!file || !form) return;
-    if (!LOGO_TYPES.includes(file.type)) {
-      toast.error('Formats acceptés : PNG, JPG, WebP ou GIF.');
-      return;
-    }
+  const onLogo = async (file: File | undefined) => {
+    if (!file) return;
     setUploading(true);
+    setError(null);
     try {
-      const res = await api.uploadFile(file, 'partners', 'public');
-      setForm({ ...form, logoUrl: res.url });
-    } catch (err: any) {
-      toast.error(err?.message || 'Envoi du logo impossible.');
+      const r = await api.uploadFile(file, 'partners', 'public');
+      set('logoUrl', r.url);
+    } catch (e: any) {
+      setError(e?.message || 'Échec du téléversement du logo.');
     } finally {
       setUploading(false);
     }
   };
 
-  const save = async () => {
-    if (!editingId || !form || !can('partners_manage')) return;
-    if (!form.name.trim()) {
-      toast.error('Le nom est obligatoire.');
-      return;
-    }
-    setSaving(true);
-    const patch = {
-      name: form.name.trim(),
-      level: form.level,
-      joined: form.joined.trim(),
-      website: form.website.trim() || null,
-      logoUrl: form.logoUrl || null,
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    const name = draft.name.trim();
+    if (!name) return setError('Le nom est obligatoire.');
+    let website = draft.website.trim();
+    if (website && !/^https?:\/\//i.test(website)) website = 'https://' + website;
+    const payload = {
+      name,
+      level: draft.level,
+      joined: draft.joined.trim(),
+      website: website || null,
+      logoUrl: draft.logoUrl || null,
+      isVisible: draft.isVisible,
     };
+    setSaving(true);
+    setError(null);
     try {
-      await api.update('partners', editingId, patch);
-      setOverrides((o) => ({ ...o, [editingId]: patch as Partial<PartnerForm> }));
-      toast.success('Partenaire mis à jour.');
-      setEditingId(null);
-      setForm(null);
-    } catch (err: any) {
-      toast.error(err?.message || 'Enregistrement impossible.');
-    } finally {
+      if (editingId) await updateDoc(doc(db, 'partners', editingId), payload);
+      else await addDoc(collection(db, 'partners'), payload);
+      onClose();
+    } catch (e: any) {
+      setError(e?.message || 'Erreur lors de l’enregistrement.');
       setSaving(false);
     }
   };
 
+  return (
+    <div className="fixed inset-0 z-[100] bg-black/50 flex items-center justify-center p-4" onClick={onClose}>
+      <form
+        onSubmit={submit}
+        onClick={(e) => e.stopPropagation()}
+        className="bg-white rounded w-full max-w-lg max-h-[90vh] overflow-y-auto p-8 space-y-5"
+      >
+        <div className="flex items-center justify-between">
+          <h3 className="text-xl font-black uppercase tracking-tighter">
+            {editingId ? 'Modifier le partenaire' : 'Nouveau partenaire'}
+          </h3>
+          <button type="button" onClick={onClose} aria-label="Fermer" className="text-aaj-gray hover:text-aaj-dark">
+            <X size={20} />
+          </button>
+        </div>
+
+        <div className="flex items-center gap-4">
+          <div className="w-20 h-20 border border-aaj-border rounded flex items-center justify-center overflow-hidden bg-slate-50 shrink-0">
+            {draft.logoUrl ? (
+              <img src={draft.logoUrl} alt="" className="max-w-full max-h-full object-contain" />
+            ) : (
+              <span className="text-2xl font-black text-aaj-gray">{draft.name.charAt(0) || '?'}</span>
+            )}
+          </div>
+          <div className="space-y-2">
+            <label className="inline-flex items-center gap-2 cursor-pointer text-[10px] font-black uppercase tracking-widest text-aaj-royal border border-aaj-royal/20 px-4 py-2 rounded hover:bg-aaj-royal hover:text-white transition-all">
+              {uploading ? <Loader2 size={12} className="animate-spin" /> : <Upload size={12} />}
+              {draft.logoUrl ? 'Changer le logo' : 'Ajouter un logo'}
+              <input type="file" accept="image/*" className="hidden" onChange={(e) => onLogo(e.target.files?.[0])} />
+            </label>
+            {draft.logoUrl && (
+              <button
+                type="button"
+                onClick={() => set('logoUrl', '')}
+                className="block text-[10px] font-bold uppercase tracking-widest text-red-500"
+              >
+                Retirer le logo
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div>
+          <label className={labelCls}>Nom *</label>
+          <input className={inputCls} value={draft.name} onChange={(e) => set('name', e.target.value)} maxLength={200} required />
+        </div>
+
+        <div>
+          <label className={labelCls}>Niveau</label>
+          <div className="grid grid-cols-3 gap-2">
+            {LEVELS.map((l) => (
+              <button
+                key={l}
+                type="button"
+                onClick={() => set('level', l)}
+                className={`py-3 rounded text-[10px] font-black uppercase tracking-widest border transition-all ${
+                  draft.level === l ? 'bg-aaj-dark text-white border-aaj-dark' : 'border-aaj-border text-aaj-gray hover:border-aaj-royal'
+                }`}
+              >
+                {l}
+              </button>
+            ))}
+          </div>
+          <p className="text-[11px] text-aaj-gray mt-2">
+            Quota de publicités actives : Platine 3 · Or 2 · Argent 1.
+          </p>
+        </div>
+
+        <div className="grid grid-cols-2 gap-4">
+          <div>
+            <label className={labelCls}>Partenaire depuis</label>
+            <input className={inputCls} value={draft.joined} onChange={(e) => set('joined', e.target.value)} placeholder="2025" maxLength={32} />
+          </div>
+          <div>
+            <label className={labelCls}>Site web</label>
+            <input className={inputCls} value={draft.website} onChange={(e) => set('website', e.target.value)} placeholder="www.exemple.tn" maxLength={300} />
+          </div>
+        </div>
+
+        <label className="flex items-center gap-3 text-sm cursor-pointer">
+          <input type="checkbox" checked={draft.isVisible} onChange={(e) => set('isVisible', e.target.checked)} />
+          Visible par les membres
+        </label>
+
+        {error && <p className="text-sm text-red-600">{error}</p>}
+
+        <div className="flex gap-3 pt-2">
+          <button type="button" onClick={onClose} className="flex-1 border border-aaj-border py-3 rounded text-[10px] font-black uppercase tracking-widest">
+            Annuler
+          </button>
+          <button
+            type="submit"
+            disabled={saving || uploading}
+            className="flex-1 bg-aaj-dark text-white py-3 rounded text-[10px] font-black uppercase tracking-widest hover:bg-aaj-royal transition-all disabled:opacity-50"
+          >
+            {saving ? 'Enregistrement…' : 'Enregistrer'}
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+};
+
+export const PartnersAdmin = ({ partners: partnersList, can, focusId }: PartnersAdminProps) => {
+  const canManage = can('partners_manage');
+  const [editor, setEditor] = useState<{ id: string | null; draft: PartnerDraft } | null>(null);
+
   const handleTogglePartnerVisibility = async (partnerId: string, currentVisibility: boolean) => {
-    if (!can('partners_manage')) return;
+    if (!canManage) return;
     try {
       await updateDoc(doc(db, 'partners', partnerId), {
         isVisible: !currentVisibility,
@@ -108,6 +218,32 @@ export const PartnersAdmin = ({ partners: rawPartners, can, focusId }: PartnersA
     }
   };
 
+  const openEdit = (p: any) =>
+    setEditor({
+      id: p.id,
+      draft: {
+        name: p.name || '',
+        level: p.level || 'Argent',
+        joined: p.joined || '',
+        website: p.website || '',
+        logoUrl: p.logoUrl || '',
+        isVisible: p.isVisible !== false,
+      },
+    });
+
+  const handleRemove = async (p: any) => {
+    const msg =
+      `Retirer définitivement le partenaire « ${p.name} » ?\n\n` +
+      'Ses publicités seront supprimées' +
+      (p.accountUid ? ' et son accès partenaire sera suspendu.' : '.') +
+      '\nAstuce : pour le masquer temporairement, utilisez plutôt « Visibilité membres ».';
+    if (!window.confirm(msg)) return;
+    try {
+      await deleteDoc(doc(db, 'partners', p.id));
+    } catch (err: any) {
+      alert(err?.message || 'Erreur lors du retrait du partenaire.');
+    }
+  };
 
   return (
     <>
@@ -115,13 +251,24 @@ export const PartnersAdmin = ({ partners: rawPartners, can, focusId }: PartnersA
         <h2 className="text-2xl font-black uppercase tracking-tighter">
           Gestion des Partenaires
         </h2>
-        <button className="bg-aaj-dark text-white px-6 py-3 rounded text-[10px] font-black uppercase tracking-widest hover:bg-aaj-royal transition-all flex items-center gap-2">
-          <Plus size={14} /> Nouveau Partenaire
-        </button>
+        {canManage && (
+          <button
+            onClick={() => setEditor({ id: null, draft: emptyDraft() })}
+            className="bg-aaj-dark text-white px-6 py-3 rounded text-[10px] font-black uppercase tracking-widest hover:bg-aaj-royal transition-all flex items-center gap-2"
+          >
+            <Plus size={14} /> Nouveau Partenaire
+          </button>
+        )}
       </div>
 
       {/* Demandes reçues via le formulaire « Devenir partenaire » */}
       <PartnerApplicationsPanel focusId={focusId} />
+
+      {partnersList.length === 0 && (
+        <p className="text-sm text-aaj-gray border border-dashed border-aaj-border rounded p-8 text-center">
+          Aucun partenaire pour l’instant. Cliquez sur « Nouveau Partenaire » pour en ajouter un.
+        </p>
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
         {partnersList.map((partner) => (
@@ -140,25 +287,28 @@ export const PartnersAdmin = ({ partners: rawPartners, can, focusId }: PartnersA
             >
               {partner.level}
             </div>
-            <div className="h-16 mb-4 flex items-center">
-              {partner.logoUrl ? (
-                <img
-                  src={partner.logoUrl}
-                  alt={`Logo ${partner.name}`}
-                  className="max-h-16 max-w-[70%] object-contain"
-                />
-              ) : (
-                <span className="text-[9px] font-black uppercase tracking-widest text-aaj-gray-light border border-dashed border-aaj-border rounded px-3 py-2">
-                  Pas de logo
-                </span>
+            <div className="flex items-center gap-3 mb-2 pr-16">
+              {partner.logoUrl && (
+                <img src={partner.logoUrl} alt="" className="w-10 h-10 object-contain border border-aaj-border rounded bg-white" />
               )}
+              <h3 className="text-lg font-black uppercase tracking-tight">
+                {partner.name}
+              </h3>
             </div>
-            <h3 className="text-lg font-black uppercase tracking-tight mb-2">
-              {partner.name}
-            </h3>
             <p className="text-[10px] font-bold text-aaj-gray uppercase tracking-widest mb-4 border-b border-aaj-border pb-2">
-              Actif depuis : {partner.joined}
+              Actif depuis : {partner.joined || '—'}
             </p>
+            <div className="space-y-1 mb-4 text-[11px] text-aaj-gray">
+              {partner.website && (
+                <a href={partner.website} target="_blank" rel="noopener noreferrer" className="flex items-center gap-2 hover:text-aaj-royal truncate">
+                  <Globe size={12} /> {partner.website.replace(/^https?:\/\//, '')}
+                </a>
+              )}
+              <p className="flex items-center gap-2">
+                <KeyRound size={12} />
+                {partner.accountUid ? 'Accès partenaire actif' : 'Pas d’accès partenaire'}
+              </p>
+            </div>
 
             <div className="flex items-center justify-between gap-4 mb-6">
               <span className="text-[10px] font-black uppercase tracking-widest text-aaj-gray">
@@ -168,6 +318,7 @@ export const PartnersAdmin = ({ partners: rawPartners, can, focusId }: PartnersA
                 onClick={() =>
                   handleTogglePartnerVisibility(partner.id, partner.isVisible)
                 }
+                aria-label="Basculer la visibilité"
                 className={`w-10 h-5 rounded-full relative transition-all ${partner.isVisible ? 'bg-aaj-royal' : 'bg-slate-200'}`}
               >
                 <div
@@ -176,138 +327,34 @@ export const PartnersAdmin = ({ partners: rawPartners, can, focusId }: PartnersA
               </button>
             </div>
 
-            <div className="flex gap-4">
-              <button
-                type="button"
-                onClick={() => startEdit(partner)}
-                className="flex-1 text-[9px] font-black uppercase tracking-widest text-aaj-royal border border-aaj-royal/20 py-2 rounded hover:bg-aaj-royal hover:text-white transition-all"
-              >
-                Gérer
-              </button>
-              <button className="flex-1 text-[9px] font-black uppercase tracking-widest text-red-500 border border-red-500/20 py-2 rounded hover:bg-red-50 transition-all">
-                Retirer
-              </button>
-            </div>
-
-            {editingId === partner.id && form && (
-              <div className="mt-6 pt-6 border-t border-aaj-border space-y-4">
-                <div className="flex items-center justify-between">
-                  <span className="text-[10px] font-black uppercase tracking-widest text-aaj-dark">
-                    Modifier le partenaire
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setEditingId(null);
-                      setForm(null);
-                    }}
-                    className="p-1 text-aaj-gray hover:text-aaj-dark"
-                    aria-label="Fermer"
-                  >
-                    <X size={14} />
-                  </button>
-                </div>
-
-                <div>
-                  <span className="block text-[9px] font-black uppercase tracking-widest text-aaj-gray mb-2">
-                    Logo
-                  </span>
-                  <div className="flex items-center gap-3">
-                    <div className="w-24 h-16 border border-aaj-border rounded bg-slate-50 flex items-center justify-center overflow-hidden">
-                      {form.logoUrl ? (
-                        <img src={form.logoUrl} alt="Aperçu du logo" className="max-h-14 max-w-[90%] object-contain" />
-                      ) : (
-                        <ImagePlus size={18} className="text-aaj-gray-light" />
-                      )}
-                    </div>
-                    <div className="flex flex-col gap-2">
-                      <label className="inline-flex items-center gap-1.5 cursor-pointer text-[9px] font-black uppercase tracking-widest text-aaj-royal border border-aaj-royal/20 px-3 py-2 rounded hover:bg-aaj-royal hover:text-white transition-all">
-                        {uploading ? <Loader2 size={12} className="animate-spin" /> : <ImagePlus size={12} />}
-                        {form.logoUrl ? 'Remplacer' : 'Choisir une image'}
-                        <input
-                          type="file"
-                          accept="image/png,image/jpeg,image/webp,image/gif"
-                          className="hidden"
-                          disabled={uploading}
-                          onChange={(e) => {
-                            void onLogoFile(e.target.files?.[0]);
-                            e.target.value = '';
-                          }}
-                        />
-                      </label>
-                      {form.logoUrl && (
-                        <button
-                          type="button"
-                          onClick={() => setForm({ ...form, logoUrl: '' })}
-                          className="inline-flex items-center gap-1.5 text-[9px] font-black uppercase tracking-widest text-red-500 hover:text-red-700"
-                        >
-                          <Trash2 size={12} /> Retirer le logo
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                  <p className="mt-2 text-[10px] text-slate-500">
-                    PNG à fond transparent conseillé. Affiché sur la page publique « Partenaires ».
-                  </p>
-                </div>
-
-                <label className="block">
-                  <span className="block text-[9px] font-black uppercase tracking-widest text-aaj-gray mb-1">Nom</span>
-                  <input
-                    value={form.name}
-                    onChange={(e) => setForm({ ...form, name: e.target.value })}
-                    className="w-full border border-aaj-border rounded px-3 py-2 text-sm"
-                  />
-                </label>
-                <div className="grid grid-cols-2 gap-3">
-                  <label className="block">
-                    <span className="block text-[9px] font-black uppercase tracking-widest text-aaj-gray mb-1">Niveau</span>
-                    <select
-                      value={form.level}
-                      onChange={(e) => setForm({ ...form, level: e.target.value })}
-                      className="w-full border border-aaj-border rounded px-3 py-2 text-sm bg-white"
-                    >
-                      <option value="Platine">Platine</option>
-                      <option value="Or">Or</option>
-                      <option value="Argent">Argent</option>
-                    </select>
-                  </label>
-                  <label className="block">
-                    <span className="block text-[9px] font-black uppercase tracking-widest text-aaj-gray mb-1">Depuis</span>
-                    <input
-                      value={form.joined}
-                      onChange={(e) => setForm({ ...form, joined: e.target.value })}
-                      placeholder="2025"
-                      className="w-full border border-aaj-border rounded px-3 py-2 text-sm"
-                    />
-                  </label>
-                </div>
-                <label className="block">
-                  <span className="block text-[9px] font-black uppercase tracking-widest text-aaj-gray mb-1">Site web</span>
-                  <div className="flex items-center gap-2 border border-aaj-border rounded px-3">
-                    <Globe size={14} className="text-aaj-gray shrink-0" />
-                    <input
-                      value={form.website}
-                      onChange={(e) => setForm({ ...form, website: e.target.value })}
-                      placeholder="www.exemple.tn"
-                      className="w-full py-2 text-sm outline-none"
-                    />
-                  </div>
-                </label>
-
+            {canManage && (
+              <div className="flex gap-4">
                 <button
-                  type="button"
-                  onClick={save}
-                  disabled={saving || uploading}
-                  className="w-full inline-flex items-center justify-center gap-2 bg-aaj-dark text-white py-3 rounded text-[10px] font-black uppercase tracking-widest hover:bg-aaj-royal transition-all disabled:opacity-50"
+                  onClick={() => openEdit(partner)}
+                  className="flex-1 text-[9px] font-black uppercase tracking-widest text-aaj-royal border border-aaj-royal/20 py-2 rounded hover:bg-aaj-royal hover:text-white transition-all"
                 >
-                  {saving && <Loader2 size={12} className="animate-spin" />} Enregistrer
+                  Gérer
+                </button>
+                <button
+                  onClick={() => handleRemove(partner)}
+                  className="flex-1 text-[9px] font-black uppercase tracking-widest text-red-500 border border-red-500/20 py-2 rounded hover:bg-red-50 transition-all"
+                >
+                  Retirer
                 </button>
               </div>
             )}
           </div>
         ))}
       </div>
+
+      {editor && (
+        <PartnerFormModal
+          key={editor.id ?? 'new'}
+          initial={editor.draft}
+          editingId={editor.id}
+          onClose={() => setEditor(null)}
+        />
+      )}
     </>
   );
 };
