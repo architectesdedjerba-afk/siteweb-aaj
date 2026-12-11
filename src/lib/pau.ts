@@ -62,7 +62,7 @@ export interface PauCarte {
   reglement: PauReglement | null;
   docIds: string[];
   calage: PauCalage;
-  layers: Partial<Record<PauLayerPart, { size: number; version: string }>>;
+  layers: Partial<Record<PauLayerPart | 'image', { size: number; version: string }>>;
   updatedAt: string | null;
 }
 
@@ -90,12 +90,18 @@ export const pauApi = {
     }),
   remove: (id: string) =>
     http<{ ok: true }>(`/pau/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-  putLayer: (id: string, part: PauLayerPart, gj: GeoJSON.GeoJSON) =>
+  putLayer: (id: string, part: PauLayerPart | 'image', gj: unknown) =>
     http<{ item: PauCarte }>(`/pau/${encodeURIComponent(id)}/layers/${part}`, {
       method: 'PUT',
       body: JSON.stringify(gj),
     }),
-  deleteLayer: (id: string, part: PauLayerPart) =>
+  putImage: (id: string, blob: Blob) =>
+    http<{ ok: true; w: number; h: number; size: number }>(`/pau/${encodeURIComponent(id)}/image`, {
+      method: 'PUT',
+      body: blob,
+      headers: { 'Content-Type': blob.type || 'application/octet-stream' },
+    }),
+  deleteLayer: (id: string, part: PauLayerPart | 'image') =>
     http<{ item: PauCarte }>(`/pau/${encodeURIComponent(id)}/layers/${part}`, {
       method: 'DELETE',
     }),
@@ -107,7 +113,7 @@ export const pauApi = {
 
 const layerCache = new Map<string, Promise<any>>();
 
-export function fetchPauLayer(carte: PauCarte, part: PauLayerPart): Promise<any> | null {
+export function fetchPauLayer(carte: PauCarte, part: PauLayerPart | 'image'): Promise<any> | null {
   const meta = carte.layers[part];
   if (!meta) return null;
   const url = `/pau/${encodeURIComponent(carte.id)}/layers/${part}?v=${meta.version}`;
@@ -120,6 +126,140 @@ export function fetchPauLayer(carte: PauCarte, part: PauLayerPart): Promise<any>
     layerCache.set(url, p);
   }
   return p;
+}
+
+// ---------------------------------------------------------------------------
+// Plan scanné (image calée par points, comme dans Cortoba)
+// ---------------------------------------------------------------------------
+
+export interface PauImageCfg {
+  w: number;
+  h: number;
+  /** px : position dans l'image ; ll : [lat, lng] sur la carte */
+  points: { px?: [number, number]; ll?: [number, number] }[];
+  mode?: 'affine' | 'perspective';
+}
+
+export interface PauImageFit {
+  /** pixel (x, y) -> [lng, lat] */
+  M: number[];
+  /** [lng, lat] -> pixel */
+  Mi: number[];
+}
+
+export function pauImageUrl(carte: PauCarte): string | null {
+  const meta = carte.layers.image;
+  return meta ? `/api/pau/${encodeURIComponent(carte.id)}/image?v=${meta.version}` : null;
+}
+
+const m3mul = (A: number[], B: number[]) => {
+  const R: number[] = [];
+  for (let i = 0; i < 3; i++)
+    for (let j = 0; j < 3; j++) {
+      let s = 0;
+      for (let k = 0; k < 3; k++) s += A[i * 3 + k] * B[k * 3 + j];
+      R[i * 3 + j] = s;
+    }
+  return R;
+};
+const m3inv = (m: number[]): number[] | null => {
+  const [a, b, c, d, e, f, g, h, i] = m;
+  const A = e * i - f * h, B = -(d * i - f * g), C = d * h - e * g;
+  const det = a * A + b * B + c * C;
+  if (Math.abs(det) < 1e-18) return null;
+  return [A / det, -(b * i - c * h) / det, (b * f - c * e) / det, B / det, (a * i - c * g) / det,
+    -(a * f - c * d) / det, C / det, -(a * h - b * g) / det, (a * e - b * d) / det];
+};
+export const pauMapply = (M: number[], x: number, y: number): [number, number] => {
+  const w = M[6] * x + M[7] * y + M[8];
+  return [(M[0] * x + M[1] * y + M[2]) / w, (M[3] * x + M[4] * y + M[5]) / w];
+};
+const solve = (A: number[][], b: number[]): number[] | null => {
+  const n = b.length;
+  const M = A.map((r, i) => r.concat([b[i]]));
+  for (let c = 0; c < n; c++) {
+    let p = c;
+    for (let r = c + 1; r < n; r++) if (Math.abs(M[r][c]) > Math.abs(M[p][c])) p = r;
+    if (Math.abs(M[p][c]) < 1e-14) return null;
+    [M[c], M[p]] = [M[p], M[c]];
+    for (let r = 0; r < n; r++) {
+      if (r === c) continue;
+      const f = M[r][c] / M[c][c];
+      for (let k = c; k <= n; k++) M[r][k] -= f * M[c][k];
+    }
+  }
+  return M.map((r, i) => r[n] / r[i]);
+};
+const norm = (P: number[][]) => {
+  let mx = 0, my = 0;
+  P.forEach((p) => { mx += p[0]; my += p[1]; });
+  mx /= P.length; my /= P.length;
+  let d = 0;
+  P.forEach((p) => { d += Math.hypot(p[0] - mx, p[1] - my); });
+  d = d / P.length || 1;
+  const s = Math.SQRT2 / d;
+  return { T: [s, 0, -s * mx, 0, s, -s * my, 0, 0, 1], P: P.map((p) => [(p[0] - mx) * s, (p[1] - my) * s]) };
+};
+
+/** Moindres carrés : pixels -> [lng, lat], affine (≥ 3 points) ou perspective (≥ 4). */
+export function pauImageFit(cfg: PauImageCfg | null | undefined): PauImageFit | null {
+  if (!cfg?.points) return null;
+  const pts = cfg.points.filter((p) => p.px && p.ll) as { px: [number, number]; ll: [number, number] }[];
+  const mode = cfg.mode === 'perspective' && pts.length >= 4 ? 'perspective' : 'affine';
+  const src = pts.map((p) => p.px);
+  const dst = pts.map((p) => [p.ll[1], p.ll[0]]);
+  const n = src.length;
+  if (n < 3) return null;
+  const S = norm(src), D = norm(dst);
+  let H: number[];
+  if (mode === 'perspective') {
+    const AtA = Array.from({ length: 8 }, () => [0, 0, 0, 0, 0, 0, 0, 0]);
+    const Atb = [0, 0, 0, 0, 0, 0, 0, 0];
+    const add = (row: number[], v: number) => {
+      for (let i = 0; i < 8; i++) {
+        for (let j = 0; j < 8; j++) AtA[i][j] += row[i] * row[j];
+        Atb[i] += row[i] * v;
+      }
+    };
+    for (let k = 0; k < n; k++) {
+      const [x, y] = S.P[k], [u, v] = D.P[k];
+      add([x, y, 1, 0, 0, 0, -x * u, -y * u], u);
+      add([0, 0, 0, x, y, 1, -x * v, -y * v], v);
+    }
+    const h = solve(AtA, Atb);
+    if (!h) return null;
+    H = [h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7], 1];
+  } else {
+    const A3 = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], bu = [0, 0, 0], bv = [0, 0, 0];
+    for (let k = 0; k < n; k++) {
+      const r = [S.P[k][0], S.P[k][1], 1];
+      for (let i = 0; i < 3; i++) {
+        for (let j = 0; j < 3; j++) A3[i][j] += r[i] * r[j];
+        bu[i] += r[i] * D.P[k][0];
+        bv[i] += r[i] * D.P[k][1];
+      }
+    }
+    const pu = solve(A3, bu), pv = solve(A3.map((r) => r.slice()), bv);
+    if (!pu || !pv) return null;
+    H = [pu[0], pu[1], pu[2], pv[0], pv[1], pv[2], 0, 0, 1];
+  }
+  const Dinv = m3inv(D.T);
+  if (!Dinv) return null;
+  const M = m3mul(Dinv, m3mul(H, S.T));
+  const Mi = m3inv(M);
+  return Mi ? { M, Mi } : null;
+}
+
+/** Homographie exacte par 4 couples (matrice CSS du calque image). */
+export function pauHomog4(src: number[][], dst: number[][]): number[] | null {
+  const A: number[][] = [], b: number[] = [];
+  for (let k = 0; k < 4; k++) {
+    const [x, y] = src[k], [u, v] = dst[k];
+    A.push([x, y, 1, 0, 0, 0, -x * u, -y * u]); b.push(u);
+    A.push([0, 0, 0, x, y, 1, -x * v, -y * v]); b.push(v);
+  }
+  const h = solve(A, b);
+  return h ? [h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7], 1] : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -412,8 +552,17 @@ export const CORTOBA_EXPORT_SNIPPET = `(async () => {
         try { couches[p] = await _pauFetchJSON(c.couches[p]); } catch (e) { console.warn(c.nom, p, e); }
       }
     }
+    let image = null;
+    if (c.couches && c.couches.image) {
+      try {
+        const ic = await _pauFetchJSON(c.couches.image);
+        const blob = await (await fetch(ic.disp || ic.url)).blob();
+        const data = await new Promise((ok, ko) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.onerror = ko; fr.readAsDataURL(blob); });
+        image = { cfg: { w: ic.w, h: ic.h, points: ic.points || [], mode: ic.mode || 'affine' }, data };
+      } catch (e) { console.warn(c.nom, 'plan scanné', e); }
+    }
     out.push({ id: c.id, nom: c.nom, actif: c.actif, ordre: c.ordre, reglement: c.reglement,
-      calage: cal[c.id] || null, planImage: !!(c.couches && c.couches.image), couches });
+      calage: cal[c.id] || null, planImage: !!(c.couches && c.couches.image), image, couches });
     console.log('Carte exportée :', c.nom, Object.keys(couches).join(', '));
   }
   const blob = new Blob([JSON.stringify({ format: 'cortoba-pau', version: 1, date: new Date().toISOString(), cartes: out })], { type: 'application/json' });
@@ -432,6 +581,8 @@ export interface CortobaBundleCarte {
   reglement?: PauReglement | null;
   calage?: Partial<PauCalage> | null;
   planImage?: boolean;
+  /** Plan scanné : calage + image en data URL */
+  image?: { cfg: PauImageCfg; data: string } | null;
   couches?: Partial<Record<PauLayerPart, any>>;
 }
 
@@ -475,13 +626,15 @@ export async function importCortobaBundle(
   for (const src of cartes) {
     const nom = String(src.nom || src.id || 'Carte');
     const couches = src.couches || {};
-    if (!couches.zones || !countPauFeatures(couches.zones)) {
+    const hasZones = !!couches.zones && countPauFeatures(couches.zones) > 0;
+    const hasImage = !!src.image?.data && !!pauImageFit(src.image.cfg);
+    if (!hasZones && !hasImage) {
       report.push({
         nom,
         status: 'ignore',
         detail: src.planImage
-          ? 'Plan scanné sans zones tracées : tracez les zones dans Cortoba puis réexportez'
-          : 'Aucune zone',
+          ? 'Plan scanné non calé ou illisible (réexportez avec la dernière version du script)'
+          : 'Aucune zone ni plan',
       });
       continue;
     }
@@ -509,6 +662,17 @@ export async function importCortobaBundle(
           done.push(PAU_PART_LABELS[part].toLowerCase());
         } catch (e: any) {
           errors.push(`${PAU_PART_LABELS[part]} : ${e?.message || 'échec'}`);
+        }
+      }
+      if (hasImage && src.image) {
+        onProgress(`${nom} : plan scanné…`);
+        try {
+          const blob = await (await fetch(src.image.data)).blob();
+          await pauApi.putImage(item.id, blob);
+          await pauApi.putLayer(item.id, 'image', src.image.cfg);
+          done.push('plan scanné');
+        } catch (e: any) {
+          errors.push(`Plan scanné : ${e?.message || 'échec'}`);
         }
       }
       const nz = Object.keys(src.reglement?.zones || {}).length;

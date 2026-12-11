@@ -160,6 +160,11 @@ export const PauAdmin = ({ docs }: { docs: any[] }) => {
                           {PAU_PART_LABELS[p]}
                         </span>
                       ))}
+                      {c.layers.image && (
+                        <span className="px-2 py-0.5 rounded border text-[10px] border-aaj-royal text-aaj-royal">
+                          Plan scanné
+                        </span>
+                      )}
                     </div>
                   </td>
                   <td className="px-4 py-3">{nz ? `${nz} zones` : 'Aucun'}</td>
@@ -247,7 +252,7 @@ const PauEditModal = ({
   const [newZone, setNewZone] = useState('');
   const [openZone, setOpenZone] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [busyPart, setBusyPart] = useState<PauLayerPart | null>(null);
+  const [busyPart, setBusyPart] = useState<PauLayerPart | 'image' | null>(null);
   const regInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -274,8 +279,9 @@ const PauEditModal = ({
     }
   };
 
-  const deleteLayer = async (part: PauLayerPart) => {
-    if (!window.confirm(`Retirer la couche « ${PAU_PART_LABELS[part]} » ?`)) return;
+  const deleteLayer = async (part: PauLayerPart | 'image') => {
+    const label = part === 'image' ? 'Plan scanné' : PAU_PART_LABELS[part];
+    if (!window.confirm(`Retirer la couche « ${label} » ?`)) return;
     setBusyPart(part);
     try {
       const { item } = await pauApi.deleteLayer(carte.id, part);
@@ -442,6 +448,25 @@ const PauEditModal = ({
                   </div>
                 );
               })}
+              {carte.layers.image && (
+                <div className="flex flex-wrap items-center gap-3 px-4 py-3">
+                  <div className="flex-1 min-w-[220px]">
+                    <div className="text-xs font-black">Plan scanné</div>
+                    <div className="text-[10px] text-aaj-gray">
+                      Importé depuis Cortoba avec son calage — affiché sous les zones, blanc transparent.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={busyPart !== null}
+                    onClick={() => deleteLayer('image')}
+                    className="p-1.5 border border-red-200 text-red-600 rounded hover:bg-red-50"
+                    title="Retirer le plan scanné"
+                  >
+                    <Trash2 size={12} />
+                  </button>
+                </div>
+              )}
             </div>
           </div>
 
