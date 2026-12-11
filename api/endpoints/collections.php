@@ -87,6 +87,14 @@ function build_specs(): array
             if (array_key_exists('address', $p))           $row['address'] = $p['address'];
             if (array_key_exists('photoBase64', $p))       $row['photo_url'] = $p['photoBase64'];
             if (array_key_exists('cotisations', $p))       $row['cotisations'] = $p['cotisations'] === null ? null : json_encode($p['cotisations'], JSON_UNESCAPED_UNICODE);
+            if (array_key_exists('dashboardLayout', $p)) {
+                // Disposition personnalisée de l'écran d'accueil (widgets).
+                // Colonne créée à la volée au premier enregistrement.
+                ensure_column('users', 'dashboard_layout', 'TEXT NULL');
+                $layout = $p['dashboardLayout'];
+                $json = $layout === null ? null : json_encode($layout, JSON_UNESCAPED_UNICODE);
+                $row['dashboard_layout'] = ($json !== null && strlen($json) > 20000) ? null : $json;
+            }
             foreach (['trialStartedAt' => 'trial_started_at', 'trialFirstUsedAt' => 'trial_first_used_at'] as $jsonKey => $col) {
                 if (!array_key_exists($jsonKey, $p)) continue;
                 ensure_column('users', $col, 'DATETIME NULL');

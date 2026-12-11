@@ -10,7 +10,8 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, Copy, Download, Loader2, Map as MapIcon, Pencil, PlusCircle, Save, Trash2, Upload, X } from 'lucide-react';
+import { Check, Copy, Crosshair, Download, FileUp, Loader2, Map as MapIcon, Pencil, PlusCircle, Save, Trash2, Upload, X } from 'lucide-react';
+import { PauPlanImport } from './PauPlanImport';
 import { useToast } from '../../../lib/toast';
 import {
   CORTOBA_EXPORT_SNIPPET,
@@ -23,6 +24,8 @@ import {
   pauApi,
   readPauLayerFile,
   type PauCalage,
+  type PauAffichage,
+  cleanPauAffichage,
   type PauCarte,
   type PauLayerPart,
   type PauReglement,
@@ -248,18 +251,21 @@ const PauEditModal = ({
   const [actif, setActif] = useState(carte.actif);
   const [docIds, setDocIds] = useState<string[]>(carte.docIds);
   const [calage, setCalage] = useState<PauCalage>(carte.calage);
+  const [affichage, setAffichage] = useState<PauAffichage>(cleanPauAffichage(carte.affichage));
   const [reglement, setReglement] = useState<PauReglement | null>(carte.reglement);
   const [newZone, setNewZone] = useState('');
   const [openZone, setOpenZone] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [busyPart, setBusyPart] = useState<PauLayerPart | 'image' | null>(null);
   const regInput = useRef<HTMLInputElement>(null);
+  const [planTool, setPlanTool] = useState<null | 'import' | 'recaler'>(null);
 
   useEffect(() => {
+    if (planTool) return;
     const k = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
     document.addEventListener('keydown', k);
     return () => document.removeEventListener('keydown', k);
-  }, [onClose]);
+  }, [onClose, planTool]);
 
   const planDocs = docs.filter((d) => d.category === "Plan d'Aménagement");
 
@@ -350,6 +356,7 @@ const PauEditModal = ({
         actif,
         docIds,
         calage,
+        affichage,
         reglement,
       });
       onSaved(item);
@@ -371,6 +378,14 @@ const PauEditModal = ({
       className="fixed inset-0 z-[150] bg-aaj-dark/60 flex items-start justify-center p-4 md:p-8 overflow-auto"
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
     >
+      {planTool && (
+        <PauPlanImport
+          carte={carte}
+          recaler={planTool === 'recaler'}
+          onSaved={onSaved}
+          onClose={() => setPlanTool(null)}
+        />
+      )}
       <div className="bg-white rounded shadow-2xl w-full max-w-4xl">
         <div className="flex items-center justify-between px-6 py-4 border-b border-aaj-border">
           <h3 className="text-lg font-black uppercase tracking-tight">{carte.nom}</h3>
@@ -407,7 +422,17 @@ const PauEditModal = ({
 
           {/* Couches */}
           <div>
-            <div className={`${labelCls} mb-2`}>Couches</div>
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-2">
+              <div className={labelCls}>Couches</div>
+              <button
+                type="button"
+                onClick={() => setPlanTool('import')}
+                disabled={busyPart !== null}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-aaj-dark text-white rounded text-[10px] font-black uppercase tracking-widest hover:bg-aaj-royal"
+              >
+                <FileUp size={12} /> Importer un plan (PDF, DWG, DXF, KMZ, image…)
+              </button>
+            </div>
             <div className="border border-aaj-border rounded divide-y divide-aaj-border">
               {PARTS.map((part) => {
                 const meta = carte.layers[part];
@@ -453,9 +478,17 @@ const PauEditModal = ({
                   <div className="flex-1 min-w-[220px]">
                     <div className="text-xs font-black">Plan scanné</div>
                     <div className="text-[10px] text-aaj-gray">
-                      Importé depuis Cortoba avec son calage — affiché sous les zones, blanc transparent.
+                      Calé sur le satellite — affiché sous les zones, blanc transparent (sauf avec le fond blanc).
                     </div>
                   </div>
+                  <button
+                    type="button"
+                    disabled={busyPart !== null}
+                    onClick={() => setPlanTool('recaler')}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-aaj-border rounded text-[10px] font-black uppercase tracking-widest hover:border-aaj-royal hover:text-aaj-royal"
+                  >
+                    <Crosshair size={12} /> Recaler
+                  </button>
                   <button
                     type="button"
                     disabled={busyPart !== null}
@@ -615,6 +648,39 @@ const PauEditModal = ({
                   + Zone
                 </button>
               </div>
+            </div>
+          </div>
+
+          {/* Affichage par défaut */}
+          <div>
+            <div className={`${labelCls} mb-1`}>Affichage par défaut</div>
+            <p className="text-[10px] text-aaj-gray mb-2">
+              Réglages de cette carte sur la carte de la Bibliothèque. Chaque membre peut ensuite les
+              ajuster pour lui-même. Le fond blanc masque le satellite à l&apos;intérieur du périmètre.
+            </p>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              {(
+                [
+                  ['zones', 'Opacité des zones'],
+                  ['image', 'Opacité du plan scanné'],
+                  ['fond', 'Fond blanc'],
+                ] as [keyof PauAffichage, string][]
+              ).map(([k, label]) => (
+                <label key={k} className="space-y-1">
+                  <span className={labelCls}>
+                    {label} · {Math.round(affichage[k] * 100)} %
+                  </span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.05}
+                    value={affichage[k]}
+                    onChange={(e) => setAffichage((a) => ({ ...a, [k]: parseFloat(e.target.value) }))}
+                    className="w-full accent-aaj-royal"
+                  />
+                </label>
+              ))}
             </div>
           </div>
 

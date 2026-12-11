@@ -9,6 +9,7 @@
 import { useState } from 'react';
 import { Building2, Grid, List } from 'lucide-react';
 import { AdShowcase } from '../ads/AdSpace';
+import { PartnerDetailsModal } from './PartnerDetailsModal';
 
 export const PartnersView = ({
   partners: partnersList,
@@ -18,6 +19,7 @@ export const PartnersView = ({
   ads: Parameters<typeof AdShowcase>[0]['ads'];
 }) => {
   const [partnersViewMode, setPartnersViewMode] = useState<'grid' | 'list'>('grid');
+  const [detailsPartner, setDetailsPartner] = useState<any | null>(null);
 
   return (
     <>
@@ -81,7 +83,11 @@ export const PartnersView = ({
                 <p className="text-[10px] font-bold text-aaj-gray uppercase tracking-widest mb-6">
                   Actif depuis : {partner.joined}
                 </p>
-                <button className="w-full py-3 border border-aaj-border rounded text-[10px] font-black uppercase tracking-widest text-aaj-dark hover:bg-aaj-dark hover:text-white transition-all">
+                <button
+                  type="button"
+                  onClick={() => setDetailsPartner(partner)}
+                  className="w-full py-3 border border-aaj-border rounded text-[10px] font-black uppercase tracking-widest text-aaj-dark hover:bg-aaj-dark hover:text-white transition-all"
+                >
                   Consulter l&apos;offre
                 </button>
               </div>
@@ -125,12 +131,19 @@ export const PartnersView = ({
                     </div>
                   </div>
                 </div>
-                <button className="px-6 py-3 border border-aaj-border rounded text-[10px] font-black uppercase tracking-widest text-aaj-dark hover:bg-aaj-dark hover:text-white transition-all">
+                <button
+                  type="button"
+                  onClick={() => setDetailsPartner(partner)}
+                  className="px-6 py-3 border border-aaj-border rounded text-[10px] font-black uppercase tracking-widest text-aaj-dark hover:bg-aaj-dark hover:text-white transition-all"
+                >
                   Détails
                 </button>
               </div>
             ))}
         </div>
+      )}
+      {detailsPartner && (
+        <PartnerDetailsModal partner={detailsPartner} onClose={() => setDetailsPartner(null)} />
       )}
     </>
   );

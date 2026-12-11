@@ -1026,11 +1026,23 @@ function migration_024_call_reminders(): void
 }
 
 /**
- * Emplacements et formats par publicité (bannière, vitrine, menu latéral) :
- * JSON { banner: {enabled, format, fit, bg, imageUrl?, imageFileId?}, ... }.
- * NULL = tous les emplacements au format par défaut.
+ * Migration 025 — réglages d'affichage par carte PAU (opacité des zones,
+ * du plan scanné, fond blanc), valeurs par défaut pour les visiteurs.
  */
-function migration_025_partner_ads_placements(): void
+function migration_025_pau_affichage(): void
+{
+    if (!table_exists('pau_cartes')) return;
+    if (!column_exists('pau_cartes', 'affichage')) {
+        db()->exec('ALTER TABLE `pau_cartes` ADD COLUMN `affichage` VARCHAR(255) NULL AFTER `calage`');
+    }
+}
+
+/**
+ * Migration 027 — emplacements et formats par publicité (bannière, vitrine,
+ * menu latéral) : JSON { banner: {enabled, format, fit, bg, imageUrl?,
+ * imageFileId?}, ... }. NULL = tous les emplacements au format par défaut.
+ */
+function migration_027_partner_ads_placements(): void
 {
     if (!table_exists('partner_ads')) return;
     if (!column_exists('partner_ads', 'placements')) {
@@ -1163,7 +1175,12 @@ function run_auto_migrations(): void
         error_log('[migrations] ' . $e->getMessage());
     }
     try {
-        migration_025_partner_ads_placements();
+        migration_025_pau_affichage();
+    } catch (Throwable $e) {
+        error_log('[migrations] ' . $e->getMessage());
+    }
+    try {
+        migration_027_partner_ads_placements();
     } catch (Throwable $e) {
         error_log('[migrations] ' . $e->getMessage());
     }

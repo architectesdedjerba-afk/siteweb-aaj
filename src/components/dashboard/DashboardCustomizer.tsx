@@ -1,0 +1,320 @@
+/**
+ * @license
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+// Réglage de l'écran d'accueil : widgets affichés, ordre (glisser-déposer
+// ou flèches), largeur, et raccourcis du widget « Accès rapides ».
+// Sert pour la disposition personnelle (Mon profil) comme pour la
+// disposition par défaut fixée par l'administration (Paramètres).
+
+import { useEffect, useState } from 'react';
+import { ArrowDown, ArrowUp, Check, GripVertical, Loader2, RotateCcw, Save } from 'lucide-react';
+import {
+  WIDGET_CATALOG,
+  WIDGET_SIZE_LABELS,
+  normalizeLayout,
+  type DashboardLayout,
+  type WidgetSize,
+} from '../../lib/dashboardLayout';
+import type { NavItem } from '../memberspace/memberNav';
+
+const CATALOG_BY_ID = new Map(WIDGET_CATALOG.map((w) => [w.id, w]));
+
+interface DashboardCustomizerProps {
+  value: DashboardLayout;
+  onChange: (layout: DashboardLayout) => void;
+  can: (key: string) => boolean;
+  quickLinkOptions: NavItem[];
+  /** Mode administrateur : tous les widgets sont proposés, quels que soient les droits. */
+  showAll?: boolean;
+}
+
+export const DashboardCustomizer = ({
+  value,
+  onChange,
+  can,
+  quickLinkOptions,
+  showAll = false,
+}: DashboardCustomizerProps) => {
+  const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const [overIndex, setOverIndex] = useState<number | null>(null);
+
+  const isAvailable = (id: string) => {
+    if (showAll) return true;
+    const def = CATALOG_BY_ID.get(id as any);
+    return !!def && (!def.available || def.available(can));
+  };
+
+  const move = (from: number, to: number) => {
+    if (to < 0 || to >= value.widgets.length || from === to) return;
+    const widgets = [...value.widgets];
+    const [w] = widgets.splice(from, 1);
+    widgets.splice(to, 0, w);
+    onChange({ ...value, widgets });
+  };
+
+  const patch = (index: number, p: Partial<{ visible: boolean; size: WidgetSize }>) => {
+    const widgets = value.widgets.map((w, i) => (i === index ? { ...w, ...p } : w));
+    onChange({ ...value, widgets });
+  };
+
+  const toggleQuickLink = (id: string) => {
+    const has = value.quickLinks.includes(id);
+    onChange({
+      ...value,
+      quickLinks: has ? value.quickLinks.filter((x) => x !== id) : [...value.quickLinks, id],
+    });
+  };
+
+  return (
+    <div className="space-y-8">
+      <div>
+        <h3 className="text-[14px] font-bold text-aaj-dark">Widgets</h3>
+        <p className="text-[13px] text-aaj-gray mt-1">
+          Cochez les blocs à afficher, glissez-les pour changer l&apos;ordre et choisissez leur
+          largeur.
+        </p>
+        <ul className="mt-4 space-y-2">
+          {value.widgets.map((w, index) => {
+            const def = CATALOG_BY_ID.get(w.id);
+            if (!def || !isAvailable(w.id)) return null;
+            const inputId = `widget-visible-${w.id}`;
+            return (
+              <li
+                key={w.id}
+                draggable
+                onDragStart={(e) => {
+                  setDragIndex(index);
+                  e.dataTransfer.effectAllowed = 'move';
+                }}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setOverIndex(index);
+                }}
+                onDragLeave={() => setOverIndex((o) => (o === index ? null : o))}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  if (dragIndex !== null) move(dragIndex, index);
+                  setDragIndex(null);
+                  setOverIndex(null);
+                }}
+                onDragEnd={() => {
+                  setDragIndex(null);
+                  setOverIndex(null);
+                }}
+                className={`flex flex-wrap items-center gap-3 p-3 rounded-lg border bg-white transition-colors ${
+                  overIndex === index && dragIndex !== index
+                    ? 'border-aaj-royal bg-aaj-soft/40'
+                    : 'border-aaj-border'
+                } ${dragIndex === index ? 'opacity-50' : ''} ${w.visible ? '' : 'bg-slate-50'}`}
+              >
+                <GripVertical
+                  size={18}
+                  className="text-aaj-gray-light cursor-grab shrink-0"
+                  aria-hidden="true"
+                />
+                <input
+                  id={inputId}
+                  type="checkbox"
+                  checked={w.visible}
+                  onChange={(e) => patch(index, { visible: e.target.checked })}
+                  className="w-5 h-5 accent-aaj-royal shrink-0"
+                />
+                <label htmlFor={inputId} className="flex-1 min-w-[160px] cursor-pointer">
+                  <span
+                    className={`block text-[14px] font-semibold ${w.visible ? 'text-aaj-dark' : 'text-aaj-gray'}`}
+                  >
+                    {def.label}
+                  </span>
+                  <span className="block text-[12px] text-aaj-gray">{def.description}</span>
+                </label>
+                <div
+                  role="radiogroup"
+                  aria-label={`Largeur de « ${def.label} »`}
+                  className="flex rounded-lg border border-aaj-border overflow-hidden"
+                >
+                  {def.sizes.map((s) => (
+                    <button
+                      key={s}
+                      type="button"
+                      role="radio"
+                      aria-checked={w.size === s}
+                      disabled={!w.visible}
+                      onClick={() => patch(index, { size: s })}
+                      className={`h-8 px-2.5 text-[12px] font-semibold border-l first:border-l-0 border-aaj-border disabled:opacity-40 ${
+                        w.size === s
+                          ? 'bg-aaj-dark text-white'
+                          : 'bg-white text-aaj-gray hover:text-aaj-dark'
+                      }`}
+                    >
+                      {WIDGET_SIZE_LABELS[s]}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex gap-1">
+                  <button
+                    type="button"
+                    onClick={() => move(index, index - 1)}
+                    disabled={index === 0}
+                    aria-label={`Monter « ${def.label} »`}
+                    className="w-8 h-8 rounded-md border border-aaj-border flex items-center justify-center text-aaj-gray hover:text-aaj-royal disabled:opacity-30"
+                  >
+                    <ArrowUp size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => move(index, index + 1)}
+                    disabled={index === value.widgets.length - 1}
+                    aria-label={`Descendre « ${def.label} »`}
+                    className="w-8 h-8 rounded-md border border-aaj-border flex items-center justify-center text-aaj-gray hover:text-aaj-royal disabled:opacity-30"
+                  >
+                    <ArrowDown size={14} />
+                  </button>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+
+      <div>
+        <h3 className="text-[14px] font-bold text-aaj-dark">Accès rapides</h3>
+        <p className="text-[13px] text-aaj-gray mt-1">
+          Rubriques proposées dans le widget « Accès rapides ».
+        </p>
+        <div className="mt-3 flex flex-wrap gap-2">
+          {quickLinkOptions.map((it) => {
+            const on = value.quickLinks.includes(it.id);
+            return (
+              <button
+                key={it.id}
+                type="button"
+                aria-pressed={on}
+                onClick={() => toggleQuickLink(it.id)}
+                className={`h-9 inline-flex items-center gap-2 px-3 rounded-full border text-[13px] font-semibold transition-colors ${
+                  on
+                    ? 'border-aaj-royal bg-aaj-soft text-aaj-royal'
+                    : 'border-aaj-border bg-white text-aaj-gray hover:text-aaj-dark'
+                }`}
+              >
+                {on ? (
+                  <Check size={14} aria-hidden="true" />
+                ) : (
+                  <span className="opacity-70">{it.icon}</span>
+                )}
+                {it.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/**
+ * Panneau complet : éditeur + boutons Enregistrer / Rétablir. Garde un
+ * brouillon local jusqu'à l'enregistrement.
+ */
+export const DashboardSettingsPanel = ({
+  title,
+  description,
+  initial,
+  resetTo,
+  resetLabel = 'Rétablir la disposition par défaut',
+  onSave,
+  onSaved,
+  can,
+  quickLinkOptions,
+  showAll,
+}: {
+  title?: string;
+  description?: string;
+  initial: DashboardLayout;
+  resetTo: DashboardLayout;
+  resetLabel?: string;
+  onSave: (layout: DashboardLayout) => Promise<void>;
+  onSaved?: () => void;
+  can: (key: string) => boolean;
+  quickLinkOptions: NavItem[];
+  showAll?: boolean;
+}) => {
+  const [draft, setDraft] = useState<DashboardLayout>(() => normalizeLayout(initial));
+  const [saving, setSaving] = useState(false);
+  const [status, setStatus] = useState<null | { ok: boolean; text: string }>(null);
+  const initialKey = JSON.stringify(initial);
+  useEffect(() => {
+    setDraft(normalizeLayout(initial));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialKey]);
+  const dirty = JSON.stringify(normalizeLayout(initial)) !== JSON.stringify(draft);
+
+  const save = async () => {
+    setSaving(true);
+    setStatus(null);
+    try {
+      await onSave(draft);
+      setStatus({ ok: true, text: 'Disposition enregistrée.' });
+      onSaved?.();
+    } catch (err) {
+      console.error('Dashboard layout save failed:', err);
+      setStatus({ ok: false, text: "L'enregistrement a échoué. Réessayez." });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      {(title || description) && (
+        <div>
+          {title && (
+            <h2 className="text-xl font-extrabold tracking-tight text-aaj-dark">{title}</h2>
+          )}
+          {description && <p className="text-[13px] text-aaj-gray mt-1">{description}</p>}
+        </div>
+      )}
+      <DashboardCustomizer
+        value={draft}
+        onChange={(l) => {
+          setDraft(l);
+          setStatus(null);
+        }}
+        can={can}
+        quickLinkOptions={quickLinkOptions}
+        showAll={showAll}
+      />
+      <div className="flex flex-wrap items-center gap-3 pt-4 border-t border-aaj-border">
+        <button
+          type="button"
+          onClick={save}
+          disabled={saving || !dirty}
+          className="h-11 inline-flex items-center gap-2 px-5 rounded-lg bg-aaj-royal text-white text-[14px] font-semibold hover:bg-aaj-dark disabled:opacity-50"
+        >
+          {saving ? <Loader2 size={16} className="animate-spin" /> : <Save size={16} />}
+          Enregistrer
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setDraft(normalizeLayout(resetTo));
+            setStatus(null);
+          }}
+          className="h-11 inline-flex items-center gap-2 px-4 rounded-lg border border-aaj-border text-[14px] font-semibold text-aaj-gray hover:text-aaj-dark"
+        >
+          <RotateCcw size={16} />
+          {resetLabel}
+        </button>
+        {status && (
+          <span
+            className={`text-[13px] font-semibold ${status.ok ? 'text-emerald-700' : 'text-red-700'}`}
+            role="status"
+          >
+            {status.text}
+          </span>
+        )}
+      </div>
+    </div>
+  );
+};
