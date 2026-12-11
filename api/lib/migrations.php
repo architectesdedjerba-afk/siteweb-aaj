@@ -1025,6 +1025,18 @@ function migration_024_call_reminders(): void
     }
 }
 
+/**
+ * Migration 025 — réglages d'affichage par carte PAU (opacité des zones,
+ * du plan scanné, fond blanc), valeurs par défaut pour les visiteurs.
+ */
+function migration_025_pau_affichage(): void
+{
+    if (!table_exists('pau_cartes')) return;
+    if (!column_exists('pau_cartes', 'affichage')) {
+        db()->exec('ALTER TABLE `pau_cartes` ADD COLUMN `affichage` VARCHAR(255) NULL AFTER `calage`');
+    }
+}
+
 function run_auto_migrations(): void
 {
     try {
@@ -1146,6 +1158,11 @@ function run_auto_migrations(): void
     }
     try {
         migration_024_call_reminders();
+    } catch (Throwable $e) {
+        error_log('[migrations] ' . $e->getMessage());
+    }
+    try {
+        migration_025_pau_affichage();
     } catch (Throwable $e) {
         error_log('[migrations] ' . $e->getMessage());
     }
