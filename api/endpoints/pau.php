@@ -205,7 +205,10 @@ function pau_create(): void
     $b = read_json_body();
     if (trim((string)($b['nom'] ?? '')) === '') json_error('bad_request', 'Nom de la carte manquant.', 400);
     $f = pau_fields_from_body($b);
-    $id = pau_slug($f['nom']);
+    // Identifiant imposé (import Cortoba) s'il est valide et libre, sinon dérivé du nom
+    $want = strtolower(trim((string)($b['id'] ?? '')));
+    $id = ($want !== '' && preg_match('/^[a-z0-9-]{1,40}$/', $want) && !pau_fetch($want))
+        ? $want : pau_slug($f['nom']);
     $f['id'] = $id;
     $cols = array_keys($f);
     $sql = 'INSERT INTO pau_cartes (' . implode(',', array_map(fn($c) => "`$c`", $cols)) . ') VALUES ('
