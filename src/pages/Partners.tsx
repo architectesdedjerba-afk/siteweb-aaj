@@ -5,6 +5,7 @@
 
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { api } from "../lib/api";
 import { Trophy, Star, ShieldCheck, Megaphone, CalendarCheck, Building2, Users } from "lucide-react";
 import {
   DEFAULT_PAGE_PARTNERS,
@@ -30,8 +31,53 @@ const ICONS: Record<PartnerIconKey, typeof Trophy> = {
 
 const TIER_COLORS = ["bg-aaj-dark", "bg-aaj-royal", "bg-aaj-gray"];
 
+interface PublicPartner {
+  id: string;
+  name: string;
+  logoUrl: string | null;
+  level: string | null;
+  isVisible: boolean;
+  website: string | null;
+}
+
+const LEVEL_RANK: Record<string, number> = { platine: 0, or: 1, argent: 2 };
+
+const normalizeUrl = (url: string | null) => {
+  if (!url) return null;
+  const u = url.trim();
+  if (!u) return null;
+  return /^https?:\/\//i.test(u) ? u : `https://${u}`;
+};
+
 export const PartnersPage = () => {
   const [content, setContent] = useState<PagePartnersContent>(DEFAULT_PAGE_PARTNERS);
+  const [partners, setPartners] = useState<PublicPartner[]>([]);
+
+  // Partenaires actuels (collection « partners », lecture publique) pour
+  // le bloc « Ils nous font confiance ». Triés par niveau puis par nom.
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .list("partners")
+      .then((res) => {
+        if (cancelled) return;
+        const list = ((res?.items ?? []) as PublicPartner[])
+          .filter((p) => p.isVisible !== false && p.name)
+          .sort(
+            (a, b) =>
+              (LEVEL_RANK[(a.level || "").toLowerCase()] ?? 9) -
+                (LEVEL_RANK[(b.level || "").toLowerCase()] ?? 9) ||
+              a.name.localeCompare(b.name, "fr")
+          );
+        setPartners(list);
+      })
+      .catch(() => {
+        /* bloc affiché avec les seuls emplacements « à venir » */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -141,7 +187,49 @@ export const PartnersPage = () => {
              {content.trustTitle} <span className="flex-1 h-px bg-aaj-border" aria-hidden="true"></span>
           </h2>
           <div className="grid grid-cols-2 md:grid-cols-5 gap-6">
-            {Array.from({ length: content.trustPlaceholders }).map((_, i) => (
+            {partners.map((p) => {
+              const href = normalizeUrl(p.website);
+              const inner = (
+                <>
+                  {p.logoUrl ? (
+                    <img
+                      src={p.logoUrl}
+                      alt={p.name}
+                      loading="lazy"
+                      className="max-h-14 max-w-[80%] object-contain"
+                    />
+                  ) : (
+                    <span className="px-3 text-center text-sm font-black uppercase tracking-wider text-aaj-dark leading-tight">
+                      {p.name}
+                    </span>
+                  )}
+                  {p.level && (
+                    <span className="absolute bottom-2 text-[8px] uppercase tracking-[2px] font-black text-aaj-royal/70">
+                      {p.level}
+                    </span>
+                  )}
+                </>
+              );
+              const cls =
+                "relative aspect-[3/2] bg-white flex items-center justify-center border border-aaj-border rounded hover:border-aaj-royal hover:shadow-sm transition-all";
+              return href ? (
+                <a
+                  key={p.id}
+                  href={href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={cls}
+                  title={p.name}
+                >
+                  {inner}
+                </a>
+              ) : (
+                <div key={p.id} className={cls} title={p.name}>
+                  {inner}
+                </div>
+              );
+            })}
+            {Array.from({ length: Math.max(0, content.trustPlaceholders - partners.length) }).map((_, i) => (
               <div
                 key={i}
                 className="aspect-[3/2] bg-slate-50 flex items-center justify-center border border-aaj-border rounded hover:border-aaj-royal hover:bg-white transition-all"

@@ -733,7 +733,10 @@ export const PartnersPageEditor = () => {
           <h3 className={sectionTitleCls}>Bloc « Ils nous font confiance »</h3>
           <Field label="Titre" value={content.trustTitle} onChange={(v) => set('trustTitle', v)} />
           <div>
-            <label className={labelCls}>Nombre d'emplacements logos « à venir »</label>
+            <label className={labelCls}>Nombre total de cases (partenaires + emplacements « à venir »)</label>
+            <p className="text-[11px] text-slate-500 -mt-1 mb-2">
+              Les partenaires visibles de « Gérer partenaires » s'affichent automatiquement ; les cases restantes montrent « À venir ».
+            </p>
             <input
               type="number"
               min={0}
