@@ -20,7 +20,7 @@ declare(strict_types=1);
  */
 
 const COTISATION_REMINDER_BATCH = 10;
-const COTISATION_REMINDER_NON_MEMBER_ROLES = ['super-admin', 'agent-administration'];
+const COTISATION_REMINDER_NON_MEMBER_ROLES = ['super-admin', 'agent-administration', 'partner'];
 
 /** Année à rappeler si l'on est dans la fenêtre du 24 au 31 décembre, sinon null. */
 function cotisation_reminder_target_year(?DateTimeImmutable $now = null): ?int
@@ -106,7 +106,11 @@ function run_cotisation_reminders(int $batch = COTISATION_REMINDER_BATCH, ?DateT
     return $done;
 }
 
-function send_cotisation_reminder(array $u, int $year): bool
+/**
+ * $overdue = true : relance manuelle d'une cotisation déjà échue (année en
+ * cours ou passée), envoyée depuis « Gérer adhésions ».
+ */
+function send_cotisation_reminder(array $u, int $year, bool $overdue = false): bool
 {
     global $CONFIG;
     $email = (string)($u['email'] ?? '');
@@ -118,14 +122,53 @@ function send_cotisation_reminder(array $u, int $year): bool
     $h = fn(string $s) => htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
 
     $subject = "AAJ — Rappel : cotisation $year";
+    $intro = $overdue
+        ? "<p>Sauf erreur de notre part, votre cotisation à l'Association des Architectes de Jerba "
+            . "pour l'année <strong>$year</strong> n'est pas encore réglée.</p>"
+        : "<p>Votre cotisation à l'Association des Architectes de Jerba pour l'année <strong>$year</strong> "
+            . "arrive à échéance le <strong>1er janvier $year</strong>.</p>";
     $html = '<p>Bonjour ' . $h($name) . ',</p>'
-        . "<p>Votre cotisation à l'Association des Architectes de Jerba pour l'année <strong>$year</strong> "
-        . "arrive à échéance le <strong>1er janvier $year</strong>.</p>"
+        . $intro
         . "<p>Pour conserver votre accès à l'espace adhérents et votre place dans l'annuaire, "
         . "merci de la régler auprès du trésorier de l'association.</p>"
+        . cotisation_payment_contacts_html()
         . ($link !== '' ? '<p><a href="' . $h($link) . '">Accéder à mon espace adhérent</a></p>' : '')
         . "<p>Si vous avez déjà réglé votre cotisation, merci d'ignorer ce message.</p>"
         . "<p>L'équipe AAJ</p>";
 
     return send_mail($email, $name, $subject, $html);
+}
+
+/**
+ * Bloc HTML « trésoriers + RIB » lu depuis la section Comité directeur
+ * (config/pageComite) — vide si rien n'est renseigné.
+ */
+function cotisation_payment_contacts_html(): string
+{
+    try {
+        $stmt = db()->prepare("SELECT value FROM config WHERE id = 'pageComite' LIMIT 1");
+        $stmt->execute();
+        $raw = $stmt->fetchColumn();
+    } catch (Throwable $e) {
+        return '';
+    }
+    if (!$raw) return '';
+    $data = json_decode((string)$raw, true);
+    $c = is_array($data['content'] ?? null) ? $data['content'] : (is_array($data) ? $data : []);
+    $h = fn(string $s) => htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
+
+    $items = '';
+    foreach ((array)($c['members'] ?? []) as $m) {
+        if (!is_array($m) || empty($m['treasurer'])) continue;
+        $line = $h(trim((string)($m['name'] ?? '')));
+        if (!empty($m['city']))  $line .= ' (' . $h((string)$m['city']) . ')';
+        if (!empty($m['phone'])) $line .= ' — ' . $h((string)$m['phone']);
+        if (trim($line) !== '') $items .= '<li>' . $line . '</li>';
+    }
+    $out = $items !== '' ? '<p><strong>Trésoriers :</strong></p><ul>' . $items . '</ul>' : '';
+    if (!empty($c['rib'])) {
+        $bank = !empty($c['bankName']) ? ' — ' . $h((string)$c['bankName']) : '';
+        $out .= '<p><strong>Virement bancaire' . $bank . ' :</strong> RIB ' . $h((string)$c['rib']) . '</p>';
+    }
+    return $out;
 }

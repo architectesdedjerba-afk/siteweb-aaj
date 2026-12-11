@@ -16,6 +16,10 @@ interface PhotoCropperModalProps {
   quality?: number;
   /** Forme du masque de crop : "round" ou "rect". Défaut "round" (avatar). */
   cropShape?: 'round' | 'rect';
+  /** Ratio largeur/hauteur du cadre. Défaut 1 (carré). `outputSize` = largeur. */
+  aspect?: number;
+  /** Titre de la modal. Défaut « Recadrer votre photo ». */
+  title?: string;
 }
 
 /**
@@ -31,6 +35,8 @@ export function PhotoCropperModal({
   outputSize = 600,
   quality = 0.85,
   cropShape = 'round',
+  aspect = 1,
+  title = 'Recadrer votre photo',
 }: PhotoCropperModalProps) {
   const [imageSrc, setImageSrc] = useState<string | null>(null);
   const [crop, setCrop] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
@@ -77,7 +83,8 @@ export function PhotoCropperModal({
         imageSrc,
         croppedAreaPixels,
         outputSize,
-        quality
+        quality,
+        aspect
       );
       onConfirm(dataUrl);
     } catch (err) {
@@ -107,9 +114,7 @@ export function PhotoCropperModal({
       >
         <div className="p-8 border-b border-aaj-border flex justify-between items-center bg-slate-50">
           <div>
-            <h3 className="text-xl font-black uppercase tracking-tight">
-              Recadrer votre photo
-            </h3>
+            <h3 className="text-xl font-black uppercase tracking-tight">{title}</h3>
             <p className="text-[10px] text-aaj-gray font-bold uppercase tracking-widest mt-1">
               Glissez pour positionner · Molette ou slider pour zoomer
             </p>
@@ -130,7 +135,7 @@ export function PhotoCropperModal({
               image={imageSrc}
               crop={crop}
               zoom={zoom}
-              aspect={1}
+              aspect={aspect}
               cropShape={cropShape}
               showGrid={false}
               minZoom={1}
@@ -216,19 +221,22 @@ async function renderCroppedImage(
   imageSrc: string,
   cropPixels: Area,
   outputSize: number,
-  quality: number
+  quality: number,
+  aspect = 1
 ): Promise<string> {
   const image = await loadImage(imageSrc);
   const canvas = document.createElement('canvas');
-  canvas.width = outputSize;
-  canvas.height = outputSize;
+  const outW = outputSize;
+  const outH = Math.round(outputSize / aspect);
+  canvas.width = outW;
+  canvas.height = outH;
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Canvas 2D non supporté.');
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
   // Fond blanc pour les éventuels pixels transparents (PNG → JPEG).
   ctx.fillStyle = '#ffffff';
-  ctx.fillRect(0, 0, outputSize, outputSize);
+  ctx.fillRect(0, 0, outW, outH);
   ctx.drawImage(
     image,
     cropPixels.x,
@@ -237,8 +245,8 @@ async function renderCroppedImage(
     cropPixels.height,
     0,
     0,
-    outputSize,
-    outputSize
+    outW,
+    outH
   );
   return canvas.toDataURL('image/jpeg', quality);
 }

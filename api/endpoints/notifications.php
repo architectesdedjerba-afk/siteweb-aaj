@@ -31,6 +31,7 @@ function handle_notifications(string $method, array $rest): void
     if ($method === 'POST'   && $action === 'archive-all-read')  { notif_archive_all_read();   return; }
     if ($method === 'POST'   && $action === 'bulk')              { notif_bulk_action();        return; }
     if ($method === 'DELETE' && $action === 'clear-archived')    { notif_clear_archived();     return; }
+    if ($method === 'POST'   && $action === 'cotisation-reminder') { notif_cotisation_reminder(); return; }
 
     // Email template management
     if ($method === 'GET'  && $action === 'schema') { notifications_schema();    return; }
@@ -86,6 +87,9 @@ function notifications_label(string $event): string
         'account_created'        => 'Compte créé (bienvenue)',
         'unesco_permit_review_requested' => 'UNESCO — nouvelle demande à instruire',
         'unesco_permit_status_changed'   => 'UNESCO — statut mis à jour',
+        'call_published'                 => 'Appels — nouvel appel publié (adhérents)',
+        'call_application_received'      => 'Appels — candidature reçue',
+        'call_application_status_changed' => 'Appels — décision sur une candidature',
     ];
     return $labels[$event] ?? $event;
 }
@@ -204,6 +208,67 @@ function notif_broadcast(): void
         'targeted' => count($uids),
         'scope'    => $scope,
     ]);
+}
+
+/**
+ * POST /api/notifications/cotisation-reminder  { uids: string[], year?: int }
+ * Relance manuelle (« Gérer adhésions ») : e-mail + notification in-app à
+ * chaque adhérent dont la cotisation de l'année n'est pas payée. Les comptes
+ * techniques, inactifs ou déjà à jour sont ignorés.
+ */
+function notif_cotisation_reminder(): void
+{
+    $u = require_auth();
+    if (!is_admin($u) && !user_has_permission($u, 'members_manage')) {
+        json_error('forbidden', 'Relance non autorisée.', 403);
+    }
+    $p = read_json_body();
+    $year = (int)($p['year'] ?? 0);
+    if ($year < 2000 || $year > 2100) $year = (int)gmdate('Y');
+    $uids = array_values(array_unique(array_filter(
+        array_map('strval', is_array($p['uids'] ?? null) ? $p['uids'] : []),
+        fn($x) => $x !== ''
+    )));
+    if (!$uids) json_error('invalid_input', 'Aucun adhérent sélectionné.', 400);
+    if (count($uids) > 100) json_error('invalid_input', '100 adhérents maximum par relance.', 400);
+
+    @set_time_limit(300);
+    $placeholders = implode(',', array_fill(0, count($uids), '?'));
+    $stmt = db()->prepare(
+        "SELECT uid, email, display_name, first_name, role, status, cotisations
+           FROM users WHERE uid IN ($placeholders)"
+    );
+    $stmt->execute($uids);
+
+    // Délai de grâce (1er janvier – 31 mars, cf. src/lib/cotisation.ts) :
+    // un adhérent à jour de l'année précédente n'est pas relancé pour
+    // l'année en cours tant que le délai court.
+    $tunisNow = new DateTimeImmutable('now', new DateTimeZone('Africa/Tunis'));
+    $inGrace = $year === (int)$tunisNow->format('Y') && (int)$tunisNow->format('n') <= 3;
+
+    $sent = 0; $failed = 0; $skipped = 0;
+    while ($row = $stmt->fetch()) {
+        $cot = !empty($row['cotisations']) ? json_decode((string)$row['cotisations'], true) : [];
+        if (($row['status'] ?? '') !== 'active'
+            || in_array((string)$row['role'], COTISATION_REMINDER_NON_MEMBER_ROLES, true)
+            || !empty($cot[(string)$year]['paid'])
+            || ($inGrace && !empty($cot[(string)($year - 1)]['paid']))) {
+            $skipped++;
+            continue;
+        }
+        $ok = send_cotisation_reminder($row, $year, $year <= (int)$tunisNow->format('Y'));
+        create_notification((string)$row['uid'], [
+            'type'     => 'cotisation_reminder',
+            'title'    => "Cotisation $year à régler",
+            'body'     => "Votre cotisation AAJ $year n'est pas encore réglée. Merci de la régler auprès du trésorier.",
+            'link'     => '/espace-adherents?tab=settings',
+            'icon'     => 'bell',
+            'priority' => 'high',
+            'data'     => ['year' => $year],
+        ]);
+        $ok ? $sent++ : $failed++;
+    }
+    json_response(['ok' => true, 'sent' => $sent, 'failed' => $failed, 'skipped' => $skipped, 'year' => $year]);
 }
 
 function notif_mark_all_read(): void

@@ -4,13 +4,13 @@
  *
  * Page /application : installer l'espace adhérents comme application
  * mobile, gratuitement et sans passer par les stores.
- * - Android : APK téléchargé directement depuis le site.
+ * - Android : « Ajouter à l'écran d'accueil » depuis Chrome.
  * - iPhone / iPad : « Ajouter à l'écran d'accueil » depuis Safari.
  */
 
 import type { ReactNode } from 'react';
-import { Download, Share, PlusSquare, Smartphone, ShieldCheck } from 'lucide-react';
-import { ANDROID_APK_URL, isAndroidDevice, isIOSDevice } from '../lib/appMode';
+import { MoreVertical, Share, PlusSquare, Smartphone } from 'lucide-react';
+import { isAndroidDevice, isIOSDevice } from '../lib/appMode';
 
 const Step = ({ n, children }: { n: number; children: ReactNode }) => (
   <li className="flex gap-4">
@@ -31,28 +31,24 @@ export const MobileAppPage = () => {
         Android
       </h2>
       <p className="text-aaj-gray mb-6">
-        Téléchargez l&apos;application et installez-la directement sur votre téléphone.
+        Ajoutez l&apos;espace adhérents à votre écran d&apos;accueil : il s&apos;ouvre ensuite en
+        plein écran, comme une application.
       </p>
-      <a
-        href={ANDROID_APK_URL}
-        download="aaj-adherents.apk"
-        className="inline-flex items-center justify-center gap-3 w-full sm:w-auto bg-aaj-dark text-white px-8 py-4 text-[12px] font-black uppercase tracking-[3px] hover:bg-aaj-royal transition-colors"
-      >
-        <Download size={18} aria-hidden="true" />
-        Télécharger l&apos;APK
-      </a>
-      <ol className="mt-8 space-y-4">
-        <Step n={1}>Appuyez sur « Télécharger l&apos;APK » puis ouvrez le fichier téléchargé.</Step>
-        <Step n={2}>
-          Si Android le demande, autorisez l&apos;installation d&apos;applications depuis votre
-          navigateur (« Sources inconnues »).
+      <ol className="space-y-4">
+        <Step n={1}>
+          Ouvrez <strong>aaj-web.com/espace-adherents</strong> dans <strong>Chrome</strong>.
         </Step>
-        <Step n={3}>Appuyez sur « Installer », puis ouvrez « AAJ Adhérents ».</Step>
+        <Step n={2}>
+          Appuyez sur le menu{' '}
+          <MoreVertical size={18} className="inline -mt-1 text-aaj-royal" aria-label="Menu" /> en
+          haut à droite.
+        </Step>
+        <Step n={3}>
+          Choisissez « Ajouter à l&apos;écran d&apos;accueil » (ou « Installer l&apos;application »),
+          puis « Ajouter ».
+        </Step>
+        <Step n={4}>Ouvrez l&apos;icône « AAJ » qui apparaît sur votre écran d&apos;accueil.</Step>
       </ol>
-      <p className="mt-6 flex items-start gap-2 text-sm text-aaj-gray">
-        <ShieldCheck size={18} className="shrink-0 text-aaj-success mt-0.5" aria-hidden="true" />
-        L&apos;application est publiée par l&apos;AAJ. Téléchargez-la uniquement depuis ce site.
-      </p>
     </section>
   );
 
@@ -67,7 +63,7 @@ export const MobileAppPage = () => {
       </p>
       <ol className="space-y-4">
         <Step n={1}>
-          Ouvrez <strong>architectes-jerba.tn/espace-adherents</strong> dans <strong>Safari</strong>.
+          Ouvrez <strong>aaj-web.com/espace-adherents</strong> dans <strong>Safari</strong>.
         </Step>
         <Step n={2}>
           Appuyez sur le bouton Partager{' '}

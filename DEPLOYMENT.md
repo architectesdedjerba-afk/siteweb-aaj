@@ -57,7 +57,7 @@ de déploiement.
    # Puis éditer api/config.php :
    #  - db : identifiants MySQL
    #  - jwt.secret : openssl rand -base64 48
-   #  - site.url : https://architectes-jerba.tn
+   #  - site.url : https://aaj-web.com
    #  - smtp : identifiants du compte no-reply
    ```
 
@@ -132,8 +132,11 @@ Parcours :
    (« Chrome sur Windows ») et **tape le code à 2 chiffres** vu sur
    l'ordinateur. Un code erroné annule la demande (protection contre
    l'envoi d'un QR piégé).
-3. Le téléphone filme la carte pendant que le membre fait 3 gestes tirés au
-   hasard (une inclinaison + deux gestes du doigt). 8 images sont envoyées.
+3. Le téléphone photographie la carte en 2 étapes, chacune déclenchée par
+   le membre (bouton « Capturer ») : la face avec le nom et le QR code, puis
+   le pouce posé sur le QR code. 3 images par étape, 6 au total. Si la
+   carte part en validation admin, le membre voit les points non validés et
+   peut « Refaire un essai » (3 essais par demande).
 4. Le serveur demande à **Gemini** si c'est une vraie carte AAJ tenue en main
    (pas un écran, pas une photocopie), lit le nom, le matricule et la validité,
    puis vérifie en base : matricule connu (`users.license_number`), compte
@@ -151,8 +154,12 @@ par carte adhérent**.
    La clé est chiffrée en base (table `app_secrets`, clé dérivée de
    `jwt.secret`) et n'est jamais renvoyée au navigateur. Si `jwt.secret`
    change, il faut la saisir à nouveau.
-3. Après la phase de test, cocher « Carte obligatoire pour les membres »
-   (les admins gardent le mot de passe).
+3. Si le test indique « modèle introuvable » (Google retire régulièrement
+   des modèles), cliquer sur un des modèles proposés puis tester à nouveau.
+4. Après un premier essai réussi, cocher « Carte obligatoire pour les
+   membres », puis éventuellement « Carte obligatoire aussi pour les
+   administrateurs ». Le super-admin garde toujours son mot de passe (accès
+   de secours) ; personne ne peut valider sa propre connexion.
 
 Sans clé, toutes les connexions par carte passent par un admin. La section
 `card_login` de `api/config.php` reste possible (voir `config.example.php`),
@@ -166,13 +173,31 @@ Onglet admin **Connexions carte** :
   carte en cours, pour refuser les anciennes cartes après réémission).
 
 Limite connue : une carte imprimée ne contient aucun secret. L'analyse vidéo
-avec gestes aléatoires rend la fraude difficile (il faut une reproduction
+avec geste demandé rend la fraude difficile (il faut une reproduction
 physique convaincante de la carte), mais ne la rend pas impossible.
 
 Images : supprimées immédiatement après une validation automatique ; gardées
 `frames_retention_days` jours (30 par défaut) pour les cas validés par un
 admin ou refusés, dans `uploads-storage/card-login/` (accès HTTP interdit,
 consultables seulement par les admins via l'API).
+
+## 6 ter. File d'attente des emails
+
+Les envois en nombre (ex. publication d'un appel à candidatures, qui
+prévient tous les adhérents) passent par la table `email_queue` : l'API
+expédie un lot d'environ 25 messages après chaque réponse HTTP, sans faire
+attendre l'utilisateur (PHP-FPM / LiteSpeed). Un message est réessayé
+3 fois avant d'être marqué `failed`.
+
+Sur un site peu fréquenté, un cron rend l'envoi plus régulier (cPanel →
+**Cron Jobs**, toutes les 5 minutes) :
+
+```
+php /home/<compte>/public_html/api/scripts/process-email-queue.php
+```
+
+Les modèles (objet, texte, destinataires supplémentaires, activation) se
+règlent dans l'espace adhérents → Paramètres → Notifications email.
 
 ## 7. Dépannage
 
@@ -187,6 +212,8 @@ consultables seulement par les admins via l'API).
   (`upload_max_filesize`, `post_max_size`, `memory_limit`,
   `max_execution_time`). Le cap applicatif est dans
   `api/config.php → uploads.max_bytes` (0 pour désactiver).
+- **Emails d'appels non reçus** : `SELECT status, attempts, last_error
+  FROM email_queue ORDER BY id DESC LIMIT 20;` montre l'état de la file.
 - **SMTP muet** : vérifier cPanel → **Track Delivery** pour voir si le
   message est parti (Exim). Si oui mais mail jamais reçu côté Gmail,
   check cPanel → **Email Deliverability** : il faut que SPF + DKIM +

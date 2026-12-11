@@ -18,6 +18,9 @@ const ALL_PERMISSION_KEYS = [
     'chat_create_channel',
     'unesco_view',
     'unesco_permits_submit',
+    'calls_view',
+    'calls_apply',
+    'ads_submit',
     'commissions_create',
     'members_manage',
     'partners_manage',
@@ -29,6 +32,8 @@ const ALL_PERMISSION_KEYS = [
     'unesco_manage',
     'unesco_permits_review',
     'unesco_requests_manage',
+    'calls_manage',
+    'ads_manage',
     'accounts_create',
     'roles_manage',
     'config_manage',
@@ -75,6 +80,8 @@ function default_roles(): array
                 'chat_use', 'chat_create_channel', 'chat_manage',
                 'unesco_view', 'unesco_permits_submit',
                 'unesco_manage', 'unesco_permits_review', 'unesco_requests_manage',
+                'calls_view', 'calls_apply', 'calls_manage',
+                'ads_manage',
             ]),
         ],
         [
@@ -89,6 +96,18 @@ function default_roles(): array
             ]),
         ],
         [
+            // Compte « Partenaire » : accès limité à l'espace publicitaire.
+            // Le partenaire dépose ses visuels (offres / nouveaux produits),
+            // soumis à validation avant diffusion aux adhérents. Il ne voit
+            // ni l'annuaire, ni la bibliothèque, ni les avis, ni la messagerie.
+            'id' => 'partner',
+            'name' => 'Partenaire',
+            'description' => "Accès limité : dépôt de publicités (offres, nouveaux produits) dans l'espace adhérents.",
+            'isSystem' => true,
+            'isAllAccess' => false,
+            'permissions' => permissions_keys_for(['ads_submit']),
+        ],
+        [
             'id' => 'representative',
             'name' => 'Représentant',
             'description' => 'Membre avec droit de déposer les avis de commissions techniques.',
@@ -99,6 +118,7 @@ function default_roles(): array
                 'partners_view', 'messages_send', 'profile_edit', 'commissions_create',
                 'chat_use', 'chat_create_channel',
                 'unesco_view', 'unesco_permits_submit',
+                'calls_view', 'calls_apply',
             ]),
         ],
         [
@@ -112,6 +132,7 @@ function default_roles(): array
                 'partners_view', 'messages_send', 'profile_edit',
                 'chat_use', 'chat_create_channel',
                 'unesco_view', 'unesco_permits_submit',
+                'calls_view', 'calls_apply',
             ]),
         ],
     ];
@@ -166,6 +187,25 @@ function is_admin(array $user): bool
 {
     if (is_super_admin($user)) return true;
     return ($user['role'] ?? '') === 'admin';
+}
+
+/**
+ * Compte partenaire (sponsor) : accès restreint à l'espace publicitaire.
+ * Ces comptes sont « active » pour pouvoir se connecter, mais ne doivent
+ * jamais être traités comme des adhérents (bibliothèque, avis, discussions,
+ * fichiers réservés aux membres…).
+ */
+function is_partner_account(?array $user): bool
+{
+    return $user !== null && ($user['role'] ?? '') === 'partner';
+}
+
+/** Adhérent actif (hors comptes partenaires). */
+function is_active_member(?array $user): bool
+{
+    if (!$user) return false;
+    if (is_admin($user)) return true;
+    return ($user['status'] ?? '') === 'active' && !is_partner_account($user);
 }
 
 function is_representative(array $user): bool

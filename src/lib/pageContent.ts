@@ -313,3 +313,156 @@ export async function loadPagePartners(): Promise<PagePartnersContent> {
 export async function savePagePartners(content: PagePartnersContent): Promise<void> {
   await savePageDoc(PAGE_PARTNERS_DOC.col, PAGE_PARTNERS_DOC.id, content);
 }
+
+// ---------------- Comité directeur ----------------
+//
+// Section à part, modifiable par les admins (onglet « Comité directeur ») :
+// à chaque changement de comité après les élections, on met à jour ici les
+// rôles, noms et numéros. C'est la source unique utilisée par :
+//   - la page publique « À propos » (liste du comité),
+//   - les écrans « Cotisation requise » / « Essai 24h » (trésoriers + RIB),
+//   - l'email de rappel de cotisation (api/lib/cotisation_reminders.php).
+// Stocké dans config/pageComite (lecture publique). Côté serveur, les
+// numéros des membres non-trésoriers sont masqués aux visiteurs non connectés
+// sauf si « téléphone public » est coché.
+
+export interface ComiteMember {
+  role: string;
+  name: string;
+  city: string;
+  phone: string;
+  /** Contact pour le paiement des cotisations (écrans de blocage, email). */
+  treasurer: boolean;
+  /** Afficher le téléphone sur la page publique « À propos ». */
+  phonePublic: boolean;
+  /** Adhérent du site dont la fiche a servi à remplir ce membre (facultatif). */
+  uid?: string;
+  /**
+   * Années du mandat effectivement siégées (ex. ["2025"] si la personne n'a
+   * siégé que la 1re année). Absent = toutes les années du mandat.
+   */
+  years?: string[];
+}
+
+/** Ancien comité (historique public) — pas de téléphone conservé. */
+export interface ComitePastMember {
+  role: string;
+  name: string;
+  /** Années siégées ; absent = tout le mandat. */
+  years?: string[];
+}
+export interface ComitePast {
+  /** Ex. « 2021 – 2024 ». */
+  mandate: string;
+  members: ComitePastMember[];
+}
+
+export interface PageComiteContent {
+  eyebrow: string;
+  title: string;
+  /** Ex. « Mandat 2024 – 2027 ». */
+  mandate: string;
+  members: ComiteMember[];
+  bankName: string;
+  rib: string;
+  /** Anciens comités, du plus récent au plus ancien. */
+  history: ComitePast[];
+}
+
+export const COMITE_ROLE_SUGGESTIONS = [
+  'Président(e)',
+  'Vice-président(e)',
+  'Secrétaire général(e)',
+  'Secrétaire général(e) adjoint(e)',
+  'Trésorier(ère)',
+  'Trésorier(ère) adjoint(e)',
+  'Membre',
+];
+
+export const DEFAULT_PAGE_COMITE: PageComiteContent = {
+  eyebrow: 'Gouvernance',
+  title: 'Le Comité Directeur',
+  mandate: '',
+  members: [
+    { role: 'Trésorier', name: 'M. Salah Najaa', city: 'Houmt Souk', phone: '52 655 382', treasurer: true, phonePublic: false },
+    { role: 'Trésorière', name: 'Mme Oumayma Engadi', city: 'Midoun', phone: '94 053 286', treasurer: true, phonePublic: false },
+  ],
+  bankName: 'BNA',
+  rib: '03 902 013 0101 106688 12',
+  history: [],
+};
+
+/**
+ * Années couvertes par un mandat saisi en texte libre :
+ * « 2025 – 2026 » → ["2025", "2026"], « 2024-2027 » → 2024…2027,
+ * « 2025 » → ["2025"]. Vide si aucune année n'est reconnue.
+ */
+export function mandateYears(mandate: string): string[] {
+  const found = (mandate.match(/\b(19|20)\d{2}\b/g) ?? []).map(Number);
+  if (found.length === 0) return [];
+  const from = Math.min(...found);
+  const to = Math.max(...found);
+  if (to - from > 10) return [String(from), String(to)];
+  const out: string[] = [];
+  for (let y = from; y <= to; y++) out.push(String(y));
+  return out;
+}
+
+/** Années siégées par un membre (toutes celles du mandat si non précisé). */
+export function memberYears(member: { years?: string[] }, mandate: string): string[] {
+  const all = mandateYears(mandate);
+  return member.years ? all.filter((y) => member.years!.includes(y)) : all;
+}
+
+/**
+ * Libellé à afficher sous le nom quand la personne n'a pas siégé tout le
+ * mandat (ex. « 2025 ») ; vide sinon.
+ */
+export function partialYearsLabel(member: { years?: string[] }, mandate: string): string {
+  const all = mandateYears(mandate);
+  if (!member.years || all.length === 0) return '';
+  const mine = all.filter((y) => member.years!.includes(y));
+  return mine.length === all.length ? '' : mine.join(', ') || '—';
+}
+
+/**
+ * Le membre siège-t-il l'année en cours ? (vrai si le mandat n'indique pas
+ * d'années ou ne couvre pas l'année en cours : on ne masque rien par erreur).
+ */
+export function sitsThisYear(member: { years?: string[] }, mandate: string, now: Date = new Date()): boolean {
+  const all = mandateYears(mandate);
+  const y = String(now.getFullYear());
+  if (!member.years || !all.includes(y)) return true;
+  return member.years.includes(y);
+}
+
+export const PAGE_COMITE_DOC = { col: 'config', id: 'pageComite' } as const;
+
+export async function loadPageComite(): Promise<PageComiteContent> {
+  const c = await loadPageDoc(PAGE_COMITE_DOC.col, PAGE_COMITE_DOC.id, DEFAULT_PAGE_COMITE, (d) => d?.content ?? d);
+  // Normalise les entrées (anciens enregistrements, champs manquants).
+  return {
+    ...c,
+    members: (Array.isArray(c.members) ? c.members : []).map((m: any) => ({
+      role: String(m?.role ?? ''),
+      name: String(m?.name ?? ''),
+      city: String(m?.city ?? ''),
+      phone: String(m?.phone ?? ''),
+      treasurer: !!m?.treasurer,
+      phonePublic: !!m?.phonePublic,
+      ...(m?.uid ? { uid: String(m.uid) } : {}),
+      ...(Array.isArray(m?.years) ? { years: m.years.map(String) } : {}),
+    })),
+    history: (Array.isArray(c.history) ? c.history : []).map((h: any) => ({
+      mandate: String(h?.mandate ?? ''),
+      members: (Array.isArray(h?.members) ? h.members : []).map((m: any) => ({
+        role: String(m?.role ?? ''),
+        name: String(m?.name ?? ''),
+        ...(Array.isArray(m?.years) ? { years: m.years.map(String) } : {}),
+      })),
+    })),
+  };
+}
+export async function savePageComite(content: PageComiteContent): Promise<void> {
+  await savePageDoc(PAGE_COMITE_DOC.col, PAGE_COMITE_DOC.id, content);
+}

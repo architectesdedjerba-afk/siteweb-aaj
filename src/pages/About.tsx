@@ -6,19 +6,38 @@
 import { useEffect, useState } from "react";
 import { motion } from "motion/react";
 import { Users, Award, Landmark, Calendar } from "lucide-react";
+import { ComiteGrid, ComiteHistory } from "../components/ComiteSections";
 import bureauImg from "../img/bureau2527.jpg";
 import localImg from "../img/AAJ Local.jpg";
-import { DEFAULT_PAGE_ABOUT, loadPageAbout, type PageAboutContent } from "../lib/pageContent";
+import {
+  DEFAULT_PAGE_ABOUT,
+  DEFAULT_PAGE_COMITE,
+  loadPageAbout,
+  loadPageComite,
+  type PageAboutContent,
+  type PageComiteContent,
+} from "../lib/pageContent";
 
 const STAT_ICONS = [Users, Award, Landmark, Calendar];
 
 export const AboutPage = () => {
   const [content, setContent] = useState<PageAboutContent>(DEFAULT_PAGE_ABOUT);
+  const [comite, setComite] = useState<PageComiteContent>(DEFAULT_PAGE_COMITE);
 
   useEffect(() => {
     let cancelled = false;
     loadPageAbout().then((c) => {
       if (!cancelled) setContent(c);
+    });
+    loadPageComite().then((c) => {
+      if (cancelled) return;
+      setComite(c);
+      // Lien « Voir les anciens comités » (/aaj#historique-comites) : la
+      // section n'existe qu'une fois les données chargées.
+      const hash = window.location.hash.slice(1);
+      if (hash) {
+        setTimeout(() => document.getElementById(hash)?.scrollIntoView({ behavior: "smooth" }), 150);
+      }
     });
     return () => {
       cancelled = true;
@@ -131,6 +150,35 @@ export const AboutPage = () => {
           />
         </motion.div>
       </section>
+
+      {/* Comité directeur — géré dans l'espace adhérents (onglet « Comité Directeur ») */}
+      {comite.members.some((m) => m.name.trim()) && (
+        <section className="py-24 border-t border-aaj-border" id="comite-directeur">
+          <div className="max-w-7xl mx-auto px-6">
+            <div className="mb-12">
+              <span className="text-[10px] uppercase tracking-[3px] text-aaj-royal font-black mb-4 block">{comite.eyebrow}</span>
+              <h2 className="text-3xl md:text-5xl font-black uppercase tracking-tighter leading-none">{comite.title}</h2>
+              {comite.mandate && (
+                <p className="mt-4 text-[11px] font-black uppercase tracking-[3px] text-aaj-gray">{comite.mandate}</p>
+              )}
+            </div>
+            <ComiteGrid comite={comite} />
+          </div>
+        </section>
+      )}
+
+      {/* Historique des anciens comités */}
+      {comite.history.length > 0 && (
+        <section className="py-24 border-t border-aaj-border" id="historique-comites">
+          <div className="max-w-7xl mx-auto px-6">
+            <div className="mb-10">
+              <span className="text-[10px] uppercase tracking-[3px] text-aaj-royal font-black mb-4 block">Historique</span>
+              <h2 className="text-3xl md:text-5xl font-black uppercase tracking-tighter leading-none">Les anciens comités</h2>
+            </div>
+            <ComiteHistory comite={comite} />
+          </div>
+        </section>
+      )}
 
       {/* History Timeline Section */}
       <section className="py-24 border-t border-aaj-border bg-slate-50/50">
