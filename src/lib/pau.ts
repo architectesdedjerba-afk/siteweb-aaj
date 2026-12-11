@@ -739,7 +739,7 @@ function cleanCalage(c?: Partial<PauCalage> | null): PauCalage {
   return { dx: n(c?.dx, 0), dy: n(c?.dy, 0), rot: n(c?.rot, 0), sc: n(c?.sc, 1) || 1 };
 }
 
-function guessCommune(nom: string): string {
+export function guessCommune(nom: string): string {
   const s = nom.replace(/^\s*(PAU|PAT|PA)\s+/i, '').replace(/^Djerba\s+/i, '').replace(/\s+(\d{4}|P\d+)\s*$/i, '');
   return s.trim();
 }

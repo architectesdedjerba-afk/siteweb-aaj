@@ -10,7 +10,7 @@
 import { useState, useRef, FormEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'motion/react';
-import { X, Archive, ArchiveRestore, Calendar, Download, Eye, EyeOff, FileCode, FileSpreadsheet, FileText, Loader2, Pencil, PlusCircle, Save, Trash2, Upload, XCircle } from 'lucide-react';
+import { X, Search, Map as MapIcon, FolderOpen, RefreshCw, Archive, ArchiveRestore, Calendar, Download, Eye, EyeOff, FileCode, FileSpreadsheet, FileText, Loader2, Pencil, PlusCircle, Save, Trash2, Upload, XCircle } from 'lucide-react';
 import {
   doc,
   collection,
@@ -21,7 +21,7 @@ import {
   db,
 } from '../../lib/firebase';
 import { uploadFile, deleteFile } from '../../lib/storage';
-import { PauAdmin } from './pau/PauAdmin';
+import { PauAdmin, PauCortobaImport } from './pau/PauAdmin';
 
 interface LibraryAdminProps {
   docs: any[];
@@ -79,6 +79,25 @@ export const LibraryAdmin = ({ docs: libraryDocs, can }: LibraryAdminProps) => {
   const editLibraryFileInputRef = useRef<HTMLInputElement>(null);
   const [archivingDocId, setArchivingDocId] = useState<string | null>(null);
   const [showArchivedDocs, setShowArchivedDocs] = useState(false);
+  const [tab, setTabState] = useState<'documents' | 'cartes' | 'cortoba'>(() => {
+    try {
+      const t = localStorage.getItem('aaj_lib_admin_tab');
+      return t === 'cartes' || t === 'cortoba' ? t : 'documents';
+    } catch {
+      return 'documents';
+    }
+  });
+  const setTab = (t: typeof tab) => {
+    setTabState(t);
+    try {
+      localStorage.setItem('aaj_lib_admin_tab', t);
+    } catch {
+      /* stockage indisponible */
+    }
+  };
+  const [showAdd, setShowAdd] = useState(false);
+  const [search, setSearch] = useState('');
+  const [catFilter, setCatFilter] = useState('');
 
   const handleLibraryFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (!e.target.files?.[0]) return;
@@ -146,6 +165,7 @@ export const LibraryAdmin = ({ docs: libraryDocs, can }: LibraryAdminProps) => {
         fileName: '',
       });
       if (libraryFileInputRef.current) libraryFileInputRef.current.value = '';
+      setShowAdd(false);
       alert('Document ajouté avec succès !');
     } catch (err) {
       // If the file upload succeeded but the DB insert failed, clean up the
@@ -163,6 +183,13 @@ export const LibraryAdmin = ({ docs: libraryDocs, can }: LibraryAdminProps) => {
     } finally {
       setIsSaving(false);
     }
+  };
+
+  const docMatch = (d: any) => {
+    if (catFilter && d.category !== catFilter) return false;
+    const q = search.trim().toLowerCase();
+    if (!q) return true;
+    return [d.name, d.subCategory, d.commune, d.category].some((v) => String(v || '').toLowerCase().includes(q));
   };
 
   const handleDeleteDocument = async (docId: string) => {
@@ -334,19 +361,235 @@ export const LibraryAdmin = ({ docs: libraryDocs, can }: LibraryAdminProps) => {
   return (
     <>
       <div>
-        <h2 className="text-2xl font-black uppercase tracking-tighter mb-4">
+        <h2 className="text-2xl font-black uppercase tracking-tighter mb-2">
           Gestion de la Bibliothèque
         </h2>
-        <p className="text-sm text-aaj-gray font-medium uppercase tracking-widest max-w-2xl mb-12">
-          Ajoutez, organisez et supprimez les documents techniques et légaux mis à
-          disposition des membres.
+        <p className="text-sm text-aaj-gray font-medium uppercase tracking-widest max-w-2xl mb-8">
+          Documents techniques et légaux, cartes PAU interactives.
         </p>
 
-        <PauAdmin docs={libraryDocs} />
+        <div className="flex gap-1 border-b border-aaj-border mb-8 overflow-x-auto">
+          {(
+            [
+              ['documents', 'Documents', FolderOpen],
+              ['cartes', 'Cartes PAU', MapIcon],
+              ['cortoba', 'Import Cortoba', RefreshCw],
+            ] as const
+          ).map(([k, label, Icon]) => (
+            <button
+              key={k}
+              type="button"
+              onClick={() => setTab(k)}
+              className={`inline-flex items-center gap-2 px-5 py-3 -mb-px border-b-2 text-[11px] font-black uppercase tracking-widest whitespace-nowrap ${
+                tab === k ? 'border-aaj-royal text-aaj-royal' : 'border-transparent text-aaj-gray hover:text-aaj-dark'
+              }`}
+            >
+              <Icon size={14} /> {label}
+            </button>
+          ))}
+        </div>
 
+        {tab === 'cartes' && <PauAdmin docs={libraryDocs} />}
+        {tab === 'cortoba' && <PauCortobaImport />}
+        {tab === 'documents' && (
+          <>
+
+        {/* Filter bar — admin can flip between active rows and the
+            full archive (incl. hidden docs). Shows live counts. */}
+        <div className="flex flex-wrap items-center gap-3 mb-6">
+          <div className="relative flex-1 min-w-[220px]">
+            <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-aaj-gray" />
+            <input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Rechercher un document…"
+              className="w-full bg-white border border-aaj-border rounded pl-9 pr-3 py-2.5 text-xs font-bold focus:ring-1 focus:ring-aaj-royal outline-none"
+            />
+          </div>
+          <select
+            value={catFilter}
+            onChange={(e) => setCatFilter(e.target.value)}
+            className="bg-white border border-aaj-border rounded px-3 py-2.5 text-xs font-bold outline-none"
+          >
+            <option value="">Toutes les catégories</option>
+            <option value="Plan d'Aménagement">Plan d&apos;Aménagement</option>
+            <option value="Cadre Contractuel & Légal">Cadre Contractuel & Légal</option>
+          </select>
+          <button
+            type="button"
+            onClick={() => setShowAdd(true)}
+            className="inline-flex items-center gap-2 bg-aaj-dark text-white px-4 py-2.5 rounded text-[10px] font-black uppercase tracking-widest hover:bg-aaj-royal"
+          >
+            <PlusCircle size={14} /> Ajouter un document
+          </button>
+        </div>
+        <div className="flex items-center justify-between mb-4 px-1">
+          <div className="text-[10px] font-black uppercase tracking-widest text-aaj-gray">
+            {(() => {
+              const total = libraryDocs.length;
+              const archived = libraryDocs.filter((d) => d.archived).length;
+              const active = total - archived;
+              return showArchivedDocs
+                ? `${total} document${total > 1 ? 's' : ''} · ${archived} archivé${archived > 1 ? 's' : ''}`
+                : `${active} document${active > 1 ? 's' : ''} actif${active > 1 ? 's' : ''}${archived ? ` · ${archived} archivé${archived > 1 ? 's' : ''}` : ''}`;
+            })()}
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowArchivedDocs((v) => !v)}
+            className={`text-[10px] font-black uppercase tracking-widest px-3 py-1.5 rounded border transition-colors flex items-center gap-2 ${
+              showArchivedDocs
+                ? 'bg-aaj-royal text-white border-aaj-royal'
+                : 'bg-white text-aaj-gray border-aaj-border hover:border-aaj-royal/40 hover:text-aaj-royal'
+            }`}
+          >
+            {showArchivedDocs ? <Eye size={12} /> : <EyeOff size={12} />}
+            {showArchivedDocs ? 'Tous (archives incluses)' : 'Actifs uniquement'}
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 gap-4">
+          {libraryDocs
+            .filter((d) => showArchivedDocs || !d.archived)
+            .filter(docMatch)
+            .map((doc) => (
+            <div
+              key={doc.id}
+              className={`flex items-center justify-between p-6 bg-white border rounded transition-all ${
+                doc.archived
+                  ? 'border-slate-300 bg-slate-50/60 opacity-70 hover:opacity-100'
+                  : 'border-aaj-border hover:border-aaj-royal/30'
+              }`}
+            >
+              <div className="flex items-center gap-6">
+                <div className="w-12 h-12 bg-slate-50 rounded flex items-center justify-center text-aaj-gray">
+                  {doc.fileType === 'pdf' ? (
+                    <FileText size={24} />
+                  ) : doc.fileType === 'xlsx' ? (
+                    <FileSpreadsheet size={24} />
+                  ) : (
+                    <FileCode size={24} />
+                  )}
+                </div>
+                <div>
+                  <h4 className="font-black uppercase tracking-tight leading-none mb-2">
+                    {doc.name}
+                  </h4>
+                  <div className="flex items-center gap-3 flex-wrap">
+                    {doc.archived && (
+                      <span className="text-[9px] font-black uppercase tracking-widest text-slate-700 bg-slate-200 border border-slate-300 px-2 py-0.5 rounded flex items-center gap-1">
+                        <Archive size={9} />
+                        Archivé
+                      </span>
+                    )}
+                    <span className="text-[9px] font-black uppercase tracking-widest text-aaj-royal bg-blue-50 px-2 py-0.5 rounded">
+                      {doc.category}
+                    </span>
+                    {doc.subCategory && (
+                      <span className="text-[9px] font-black uppercase tracking-widest text-aaj-gray">
+                        {doc.subCategory}
+                      </span>
+                    )}
+                    {doc.approvalDate && (
+                      <span className="text-[9px] font-black uppercase tracking-widest text-aaj-royal/80 flex items-center gap-1">
+                        <Calendar size={9} />
+                        {new Date(doc.approvalDate).toLocaleDateString('fr-FR', {
+                          day: '2-digit',
+                          month: '2-digit',
+                          year: 'numeric',
+                        })}
+                      </span>
+                    )}
+                    <span className="text-[9px] font-black uppercase tracking-widest text-aaj-gray/50">
+                      {doc.fileType.toUpperCase()}
+                    </span>
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <a
+                  href={doc.url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="p-2 text-aaj-gray hover:text-aaj-royal transition-colors"
+                  title="Télécharger"
+                >
+                  <Download size={18} />
+                </a>
+                <button
+                  onClick={() => handleStartEditDocument(doc)}
+                  className="p-2 text-aaj-gray hover:text-aaj-royal transition-colors"
+                  title="Modifier"
+                >
+                  <Pencil size={18} />
+                </button>
+                <button
+                  onClick={() =>
+                    handleToggleArchiveDocument(doc.id, !!doc.archived)
+                  }
+                  disabled={archivingDocId === doc.id}
+                  className={`p-2 transition-colors disabled:opacity-50 ${
+                    doc.archived
+                      ? 'text-emerald-600 hover:text-emerald-700'
+                      : 'text-aaj-gray hover:text-amber-600'
+                  }`}
+                  title={doc.archived ? 'Restaurer' : 'Archiver'}
+                >
+                  {archivingDocId === doc.id ? (
+                    <Loader2 size={18} className="animate-spin" />
+                  ) : doc.archived ? (
+                    <ArchiveRestore size={18} />
+                  ) : (
+                    <Archive size={18} />
+                  )}
+                </button>
+                <button
+                  onClick={() => handleDeleteDocument(doc.id)}
+                  className="p-2 text-aaj-gray hover:text-red-500 transition-colors"
+                  title="Supprimer"
+                >
+                  <Trash2 size={18} />
+                </button>
+              </div>
+            </div>
+          ))}
+          {libraryDocs.filter((d) => showArchivedDocs || !d.archived).filter(docMatch).length === 0 && (
+            <p className="text-[10px] text-aaj-gray font-bold uppercase tracking-widest text-center py-8 italic">
+              {showArchivedDocs
+                ? 'Aucun document dans la bibliothèque'
+                : 'Aucun document actif. Activez "Tous" pour voir les archives.'}
+            </p>
+          )}
+        </div>
+                </>
+        )}
+      </div>
+      {createPortal(
+        <AnimatePresence>
+          {showAdd && (
+            <div className="fixed inset-0 z-[200] flex items-center justify-center p-4">
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                onClick={() => !isSaving && setShowAdd(false)}
+                className="absolute inset-0 bg-aaj-dark/80 backdrop-blur-sm"
+              />
+              <motion.div
+                initial={{ opacity: 0, scale: 0.95, y: 20 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.95, y: 20 }}
+                className="relative w-full max-w-3xl max-h-[90vh] bg-white rounded shadow-2xl overflow-hidden flex flex-col"
+              >
+                <div className="px-8 py-5 border-b border-aaj-border flex justify-between items-center bg-slate-50">
+                  <h3 className="text-lg font-black uppercase tracking-tight">Ajouter un document</h3>
+                  <button type="button" onClick={() => setShowAdd(false)} aria-label="Fermer" className="text-aaj-gray hover:text-aaj-dark">
+                    <X size={20} />
+                  </button>
+                </div>
         <form
           onSubmit={handleAddDocument}
-          className="bg-slate-50 border border-aaj-border p-10 rounded mb-12 space-y-8 shadow-sm"
+          className="p-8 space-y-8 overflow-y-auto"
         >
           <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
             <div className="space-y-3">
@@ -519,147 +762,12 @@ export const LibraryAdmin = ({ docs: libraryDocs, can }: LibraryAdminProps) => {
             </button>
           </div>
         </form>
-
-        {/* Filter bar — admin can flip between active rows and the
-            full archive (incl. hidden docs). Shows live counts. */}
-        <div className="flex items-center justify-between mb-6 px-1">
-          <div className="text-[10px] font-black uppercase tracking-widest text-aaj-gray">
-            {(() => {
-              const total = libraryDocs.length;
-              const archived = libraryDocs.filter((d) => d.archived).length;
-              const active = total - archived;
-              return showArchivedDocs
-                ? `${total} document${total > 1 ? 's' : ''} · ${archived} archivé${archived > 1 ? 's' : ''}`
-                : `${active} document${active > 1 ? 's' : ''} actif${active > 1 ? 's' : ''}${archived ? ` · ${archived} archivé${archived > 1 ? 's' : ''}` : ''}`;
-            })()}
-          </div>
-          <button
-            type="button"
-            onClick={() => setShowArchivedDocs((v) => !v)}
-            className={`text-[10px] font-black uppercase tracking-widest px-3 py-1.5 rounded border transition-colors flex items-center gap-2 ${
-              showArchivedDocs
-                ? 'bg-aaj-royal text-white border-aaj-royal'
-                : 'bg-white text-aaj-gray border-aaj-border hover:border-aaj-royal/40 hover:text-aaj-royal'
-            }`}
-          >
-            {showArchivedDocs ? <Eye size={12} /> : <EyeOff size={12} />}
-            {showArchivedDocs ? 'Tous (archives incluses)' : 'Actifs uniquement'}
-          </button>
-        </div>
-
-        <div className="grid grid-cols-1 gap-4">
-          {libraryDocs
-            .filter((d) => showArchivedDocs || !d.archived)
-            .map((doc) => (
-            <div
-              key={doc.id}
-              className={`flex items-center justify-between p-6 bg-white border rounded transition-all ${
-                doc.archived
-                  ? 'border-slate-300 bg-slate-50/60 opacity-70 hover:opacity-100'
-                  : 'border-aaj-border hover:border-aaj-royal/30'
-              }`}
-            >
-              <div className="flex items-center gap-6">
-                <div className="w-12 h-12 bg-slate-50 rounded flex items-center justify-center text-aaj-gray">
-                  {doc.fileType === 'pdf' ? (
-                    <FileText size={24} />
-                  ) : doc.fileType === 'xlsx' ? (
-                    <FileSpreadsheet size={24} />
-                  ) : (
-                    <FileCode size={24} />
-                  )}
-                </div>
-                <div>
-                  <h4 className="font-black uppercase tracking-tight leading-none mb-2">
-                    {doc.name}
-                  </h4>
-                  <div className="flex items-center gap-3 flex-wrap">
-                    {doc.archived && (
-                      <span className="text-[9px] font-black uppercase tracking-widest text-slate-700 bg-slate-200 border border-slate-300 px-2 py-0.5 rounded flex items-center gap-1">
-                        <Archive size={9} />
-                        Archivé
-                      </span>
-                    )}
-                    <span className="text-[9px] font-black uppercase tracking-widest text-aaj-royal bg-blue-50 px-2 py-0.5 rounded">
-                      {doc.category}
-                    </span>
-                    {doc.subCategory && (
-                      <span className="text-[9px] font-black uppercase tracking-widest text-aaj-gray">
-                        {doc.subCategory}
-                      </span>
-                    )}
-                    {doc.approvalDate && (
-                      <span className="text-[9px] font-black uppercase tracking-widest text-aaj-royal/80 flex items-center gap-1">
-                        <Calendar size={9} />
-                        {new Date(doc.approvalDate).toLocaleDateString('fr-FR', {
-                          day: '2-digit',
-                          month: '2-digit',
-                          year: 'numeric',
-                        })}
-                      </span>
-                    )}
-                    <span className="text-[9px] font-black uppercase tracking-widest text-aaj-gray/50">
-                      {doc.fileType.toUpperCase()}
-                    </span>
-                  </div>
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <a
-                  href={doc.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="p-2 text-aaj-gray hover:text-aaj-royal transition-colors"
-                  title="Télécharger"
-                >
-                  <Download size={18} />
-                </a>
-                <button
-                  onClick={() => handleStartEditDocument(doc)}
-                  className="p-2 text-aaj-gray hover:text-aaj-royal transition-colors"
-                  title="Modifier"
-                >
-                  <Pencil size={18} />
-                </button>
-                <button
-                  onClick={() =>
-                    handleToggleArchiveDocument(doc.id, !!doc.archived)
-                  }
-                  disabled={archivingDocId === doc.id}
-                  className={`p-2 transition-colors disabled:opacity-50 ${
-                    doc.archived
-                      ? 'text-emerald-600 hover:text-emerald-700'
-                      : 'text-aaj-gray hover:text-amber-600'
-                  }`}
-                  title={doc.archived ? 'Restaurer' : 'Archiver'}
-                >
-                  {archivingDocId === doc.id ? (
-                    <Loader2 size={18} className="animate-spin" />
-                  ) : doc.archived ? (
-                    <ArchiveRestore size={18} />
-                  ) : (
-                    <Archive size={18} />
-                  )}
-                </button>
-                <button
-                  onClick={() => handleDeleteDocument(doc.id)}
-                  className="p-2 text-aaj-gray hover:text-red-500 transition-colors"
-                  title="Supprimer"
-                >
-                  <Trash2 size={18} />
-                </button>
-              </div>
+              </motion.div>
             </div>
-          ))}
-          {libraryDocs.filter((d) => showArchivedDocs || !d.archived).length === 0 && (
-            <p className="text-[10px] text-aaj-gray font-bold uppercase tracking-widest text-center py-8 italic">
-              {showArchivedDocs
-                ? 'Aucun document dans la bibliothèque'
-                : 'Aucun document actif. Activez "Tous" pour voir les archives.'}
-            </p>
           )}
-        </div>
-      </div>
+        </AnimatePresence>,
+        document.body
+      )}
       {createPortal(
         <AnimatePresence>
           {editingDoc && (

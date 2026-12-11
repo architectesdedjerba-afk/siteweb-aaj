@@ -752,3 +752,13 @@ export function pauVectorExtract(prims, opts, fit, prog?: (m: string) => void): 
 
 /** Couleur « r,g,b » -> #rrggbb */
 export const pauRgbHex = _pauHex;
+
+/** Vignette d'une page de PDF (data URL), pour choisir la page du plan. */
+export async function pauPdfThumb(pdf, n: number, max = 220): Promise<string> {
+  var page = await pdf.doc.getPage(n);
+  var v1 = page.getViewport({ scale:1 }), vp = page.getViewport({ scale:max / Math.max(v1.width, v1.height) });
+  var c = document.createElement('canvas'); c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+  var g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+  await page.render({ canvas:c, canvasContext:g, viewport:vp }).promise;
+  return c.toDataURL('image/jpeg', 0.7);
+}
