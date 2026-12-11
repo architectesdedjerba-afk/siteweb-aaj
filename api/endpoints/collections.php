@@ -266,6 +266,24 @@ function build_specs(): array
             return false;
         },
         'canDelete' => fn(array $u, array $r) => is_admin($u) || user_has_permission($u, 'partners_manage'),
+        // Nom / logo / niveau recopiés sur ses publicités existantes.
+        'afterUpdate' => function (array $u, array $old, array $new): void {
+            if (!table_exists('partner_ads')) return;
+            if ($old['name'] === $new['name'] && $old['logo_url'] === $new['logo_url'] && $old['level'] === $new['level']) return;
+            db()->prepare('UPDATE partner_ads SET partner_name = ?, partner_logo = ?, partner_tier = ? WHERE partner_id = ?')
+                ->execute([$new['name'], $new['logo_url'], $new['level'], $new['id']]);
+        },
+        // Retrait d'un partenaire : ses publicités sont supprimées et son
+        // compte d'accès (rôle « partner ») est suspendu.
+        'beforeDelete' => function (array $u, array $r): void {
+            if (table_exists('partner_ads')) {
+                db()->prepare('DELETE FROM partner_ads WHERE partner_id = ?')->execute([$r['id']]);
+            }
+            if (!empty($r['account_uid'])) {
+                db()->prepare("UPDATE users SET status = 'suspended' WHERE uid = ? AND role = 'partner'")
+                    ->execute([$r['account_uid']]);
+            }
+        },
     ];
 
     // ---------------- partner_ads ----------------
@@ -1982,6 +2000,8 @@ function delete_one(array $spec, string $id): void
     if (!($spec['canDelete'])($user, $row)) {
         json_error('forbidden', 'Suppression non autorisée.', 403);
     }
+    // Optional hook: clean up dependent rows before the delete.
+    if (isset($spec['beforeDelete'])) ($spec['beforeDelete'])($user, $row);
     db()->prepare("DELETE FROM `{$spec['table']}` WHERE `{$spec['idColumn']}` = ?")->execute([$id]);
     json_response(['ok' => true]);
 }
