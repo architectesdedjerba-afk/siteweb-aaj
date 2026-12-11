@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useState, useEffect, FormEvent, useRef, Fragment, lazy, Suspense } from 'react';
+import { useState, useEffect, FormEvent, useRef, lazy, Suspense } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useSearchParams } from 'react-router-dom';
 import { CardLoginPanel } from '../components/cardLogin/CardLoginPanel';
@@ -12,58 +12,27 @@ import { cardLogin } from '../lib/cardLogin';
 import {
   UserCircle,
   LogOut,
-  FileText,
   Settings,
   Shield,
   LayoutDashboard,
   Loader2,
-  Users,
-  Building2,
   Upload,
   Phone,
-  Mail,
-  MapPin,
   CheckCircle2,
   XCircle,
   Plus,
-  BookOpen,
-  Camera,
   Save,
   MessageSquare,
-  List,
-  Grid,
   Trash2,
   Pencil,
-  PlusCircle,
-  Download,
-  FileSpreadsheet,
-  FileCode,
   Send,
   X,
   KeyRound,
   Search,
-  MessagesSquare,
-  Landmark,
-  MapPinned,
-  ClipboardList,
-  Pin,
-  PinOff,
   PanelLeftOpen,
-  Eye,
-  Archive,
-  ArchiveRestore,
-  Briefcase,
-  GraduationCap,
   Clock,
-  Calendar,
-  EyeOff,
-  ArrowUp,
-  ArrowDown,
-  ArrowUpDown,
   Smartphone,
   CreditCard,
-  Megaphone,
-  Inbox,
 } from 'lucide-react';
 import {
   // auth API
@@ -147,7 +116,29 @@ import { TabLoader } from '../components/TabLoader';
 import { RolesAdmin } from '../components/roles/RolesAdmin';
 import { NewsAdmin } from '../components/news/NewsAdmin';
 import { ProfileTab } from '../components/profile/ProfileTab';
-import { DashboardOverview } from '../components/dashboard/DashboardOverview';
+import {
+  DashboardOverview,
+  type DashboardAction,
+  type MembershipSummary,
+} from '../components/dashboard/DashboardOverview';
+import { DashboardSettingsPanel } from '../components/dashboard/DashboardCustomizer';
+import {
+  DEFAULT_DASHBOARD_LAYOUT,
+  loadDashboardDefaults,
+  normalizeLayout,
+  saveDashboardDefaults,
+  type DashboardLayout,
+} from '../lib/dashboardLayout';
+import { MemberSidebar, type NavMode } from '../components/memberspace/MemberSidebar';
+import { CommandPalette, type PaletteEntry } from '../components/memberspace/CommandPalette';
+import {
+  buildAdminNav,
+  buildMemberNav,
+  flattenNav,
+  isAdminTab,
+  sumBadges,
+  type NavBadges,
+} from '../components/memberspace/memberNav';
 import { MemberMessages } from '../components/messages/MemberMessages';
 import { AdminInbox } from '../components/messages/AdminInbox';
 import { CommissionsView } from '../components/commissions/CommissionsView';
@@ -537,10 +528,10 @@ export const MemberSpacePage = () => {
       return next;
     });
   };
-  // Pick a tab in the sidebar — auto-closes the overlay when unpinned.
+  // Pick a tab in the sidebar — closes the overlay (mobile or unpinned).
   const selectTab = (id: string, extra?: Record<string, string>) => {
     setActiveTab(id);
-    if (!sidebarPinned) setSidebarOpen(false);
+    setSidebarOpen(false);
     // Garde l'URL synchro pour les liens profonds (?tab=...).
     const next = new URLSearchParams(searchParams);
     next.set('tab', id);
@@ -548,6 +539,53 @@ export const MemberSpacePage = () => {
     for (const [k, v] of Object.entries(extra || {})) next.set(k, v);
     setSearchParams(next, { replace: true });
   };
+
+  // Menu « Membre » / « Administration ». Bascule automatiquement sur le
+  // menu d'administration quand on ouvre un onglet de gestion.
+  const [navMode, setNavMode] = useState<NavMode>('member');
+  useEffect(() => {
+    if (isAdminTab(activeTab)) setNavMode('admin');
+  }, [activeTab]);
+
+  // Recherche rapide (Ctrl K / ⌘K).
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setPaletteOpen((o) => !o);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  // Écran d'accueil personnalisable : disposition par défaut (fixée par
+  // l'administration) et disposition enregistrée localement juste après un
+  // enregistrement, en attendant que le profil soit relu.
+  const [dashboardDefaults, setDashboardDefaults] = useState<DashboardLayout>(() =>
+    normalizeLayout(DEFAULT_DASHBOARD_LAYOUT)
+  );
+  const [savedLayout, setSavedLayout] = useState<DashboardLayout | null>(null);
+  const [customizeOpen, setCustomizeOpen] = useState(false);
+  useEffect(() => {
+    if (!customizeOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setCustomizeOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [customizeOpen]);
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    loadDashboardDefaults().then((l) => {
+      if (!cancelled) setDashboardDefaults(l);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
 
   // Lien profond depuis une notification : ?open=<id>. On attend que
   // l'élément soit rendu (données chargées), on le fait défiler à l'écran
@@ -2279,216 +2317,191 @@ export const MemberSpacePage = () => {
   }
 
   if (user) {
+    // ---- Navigation (menus Membre / Administration) ----
+    const navBadges: NavBadges = {
+      callsToDiscover,
+      membershipPending: membershipApplications.filter(
+        (a: any) => (a.status || 'pending') === 'pending'
+      ).length,
+      adsPending: adsPendingCount,
+      profileRequestsPending: profileRequests.filter((r) => r.status === 'pending').length,
+      jobsPending: jobItems.filter((j) => (j.status || 'pending') === 'pending').length,
+      callApplicationsSubmitted: callApplications.filter((a) => a.status === 'submitted').length,
+      adminMessagesUnread: adminMessages.filter((m) => m.status === 'unread').length,
+      chatPendingApprovals,
+      unescoPendingReview,
+      cardReviewCount,
+    };
+    const navCtx = { can, canManageAds, badges: navBadges };
+    const memberNav = buildMemberNav(navCtx);
+    const adminNav = buildAdminNav(navCtx);
+    const memberNavItems = flattenNav(memberNav);
+    const adminNavItems = flattenNav(adminNav);
+    const adminBadgeTotal = sumBadges(adminNav);
+
+    // ---- Écran d'accueil ----
+    const dashboardLayout: DashboardLayout =
+      savedLayout ??
+      (userProfile?.dashboardLayout
+        ? normalizeLayout(userProfile.dashboardLayout, dashboardDefaults)
+        : dashboardDefaults);
+    const quickLinkOptions = [...memberNavItems, ...adminNavItems].filter(
+      (it) => it.id !== 'dashboard'
+    );
+    const quickLinkItems = dashboardLayout.quickLinks
+      .map((id) => quickLinkOptions.find((it) => it.id === id))
+      .filter((it): it is NonNullable<typeof it> => !!it);
+    const saveMyLayout = async (layout: DashboardLayout) => {
+      if (!user) return;
+      const clean = normalizeLayout(layout, dashboardDefaults);
+      await updateDoc(doc(db, 'users', user.uid), { dashboardLayout: clean });
+      setSavedLayout(clean);
+    };
+
+    const firstName =
+      userProfile?.firstName || userProfile?.displayName?.split(' ')[0] || 'Cher Confrère';
+    const currentYear = new Date().getFullYear();
+    const roleLabel =
+      userProfile?.role === 'admin' || userProfile?.role === 'super-admin'
+        ? 'Administrateur'
+        : isPartnerAccount
+          ? 'Partenaire'
+          : userProfile?.role === 'representative'
+            ? 'Représentant'
+            : userProfile?.category || 'Membre';
+    const membership: MembershipSummary = (() => {
+      const base = { roleLabel, matricule: userProfile?.licenseNumber || null, year: currentYear };
+      if (isPartnerAccount || isAdmin || isRepresentative || userProfile?.role === 'agent-administration') {
+        return { ...base, statusLabel: 'Compte actif', tone: 'neutral' as const };
+      }
+      if (trialState === 'pre-use' || trialState === 'in-trial') {
+        return { ...base, statusLabel: "Période d'essai", tone: 'warn' as const };
+      }
+      if (cotisationGraceReminder) {
+        return { ...base, statusLabel: `À régler avant le 31 mars`, tone: 'warn' as const };
+      }
+      return isCotisationUpToDate(userProfile?.cotisations)
+        ? { ...base, statusLabel: `Cotisation ${currentYear} à jour`, tone: 'ok' as const }
+        : { ...base, statusLabel: 'Cotisation non réglée', tone: 'bad' as const };
+    })();
+
+    // « À traiter » : tout ce qui attend une action (membre puis gestion).
+    const dashboardActions: DashboardAction[] = [];
+    if (cotisationGraceReminder) {
+      dashboardActions.push({
+        id: 'cotisation',
+        label: `Cotisation ${currentYear}`,
+        detail: 'À régler avant le 31 mars',
+        tone: 'warn',
+        tab: 'settings',
+      });
+    }
+    if (pendingUserRequests.some((r) => r.status === 'pending')) {
+      dashboardActions.push({
+        id: 'my-profile-request',
+        label: 'Modification de profil',
+        detail: "En cours d'examen par l'administration",
+        tone: 'info',
+        tab: 'settings',
+      });
+    }
+    if (can('calls_view') && callsToDiscover > 0) {
+      dashboardActions.push({
+        id: 'calls',
+        label: 'Appels à candidatures',
+        detail: callsToDiscover > 1 ? 'Appels ouverts à découvrir' : 'Appel ouvert à découvrir',
+        tone: 'info',
+        tab: 'calls',
+        count: callsToDiscover,
+      });
+    }
+    for (const it of adminNavItems) {
+      if (!it.badge) continue;
+      dashboardActions.push({
+        id: it.id,
+        label: it.label,
+        detail: 'Administration · en attente',
+        tone: 'danger',
+        tab: it.id,
+        count: it.badge,
+      });
+    }
+
+    // Recherche rapide : toutes les rubriques accessibles + actions.
+    const paletteEntries: PaletteEntry[] = [
+      ...memberNav.flatMap((g) =>
+        g.items.map((it) => ({
+          id: it.id,
+          label: it.label,
+          section: g.label || 'Espace membre',
+          icon: it.icon,
+          badge: it.badge,
+          run: () => {
+            setNavMode('member');
+            selectTab(it.id);
+          },
+        }))
+      ),
+      ...adminNav.flatMap((g) =>
+        g.items.map((it) => ({
+          id: it.id,
+          label: it.label,
+          section: `Administration · ${g.label}`,
+          icon: it.icon,
+          badge: it.badge,
+          run: () => selectTab(it.id),
+        }))
+      ),
+      {
+        id: 'customize',
+        label: "Personnaliser l'écran d'accueil",
+        section: 'Actions',
+        icon: <Settings size={18} />,
+        run: () => setCustomizeOpen(true),
+      },
+      {
+        id: 'contact',
+        label: "Contacter l'administration",
+        section: 'Actions',
+        icon: <MessageSquare size={18} />,
+        run: () => setIsContactModalOpen(true),
+      },
+      {
+        id: 'logout',
+        label: 'Se déconnecter',
+        section: 'Actions',
+        icon: <LogOut size={18} />,
+        run: () => handleLogout(),
+      },
+    ];
+
     // Sidebar inner content — defined once so it can be rendered either
-    // inline (pinned) or inside a body-portal overlay (auto-hidden). We
-    // portal in the unpinned case because the `fixed` positioning gets
-    // anchored to the nearest transformed ancestor when rendered inside
-    // the normal page flow, which produced a broken half-screen overlay.
-    const sidebarContent = (
-      <>
-        <div className="flex items-center justify-between gap-2 mb-5 px-2">
-          <span className="text-[9px] uppercase tracking-[3px] text-aaj-gray font-black">
-            Navigation
-          </span>
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={toggleSidebarPinned}
-              title={
-                sidebarPinned ? 'Désépingler (masquer automatiquement)' : 'Épingler le menu'
-              }
-              aria-pressed={sidebarPinned}
-              className="p-1.5 text-aaj-gray hover:text-aaj-royal rounded hover:bg-slate-50"
-            >
-              {sidebarPinned ? <PinOff size={14} /> : <Pin size={14} />}
-            </button>
-            {!sidebarPinned && (
-              <button
-                type="button"
-                onClick={() => setSidebarOpen(false)}
-                title="Fermer"
-                className="p-1.5 text-aaj-gray hover:text-aaj-royal rounded hover:bg-slate-50"
-              >
-                <X size={14} />
-              </button>
-            )}
-          </div>
-        </div>
-        <nav className="space-y-1">
-          {[
-            { id: 'dashboard', icon: <LayoutDashboard size={18} />, label: "Vue d'ensemble", badge: 0, perm: 'dashboard_view' },
-            { id: 'commissions', icon: <Building2 size={18} />, label: 'Avis Commissions', badge: 0, perm: 'commissions_view' },
-            { id: 'bibliotheque', icon: <BookOpen size={18} />, label: 'Bibliothèque', badge: 0, perm: 'library_view' },
-            { id: 'documents', icon: <MessageSquare size={18} />, label: 'Messages Admins', badge: 0, perm: 'messages_send' },
-            { id: 'member-partners', icon: <Shield size={18} />, label: 'Nos Partenaires', badge: 0, perm: 'partners_view' },
-            { id: 'annuaire', icon: <Users size={18} />, label: 'Annuaire des Membres', badge: 0, perm: 'annuaire_view' },
-            { id: 'jobs', icon: <Briefcase size={18} />, label: 'Emplois & Stages', badge: 0, perm: 'jobs_view' },
-            { id: 'calls', icon: <Megaphone size={18} />, label: 'Appels à candidatures', badge: callsToDiscover, perm: 'calls_view' },
-            { id: 'unesco', icon: <Landmark size={18} />, label: 'Djerba UNESCO', badge: 0, perm: 'unesco_view' },
-            { id: 'partner-ads', icon: <Megaphone size={18} />, label: 'Mes publicités', badge: 0, perm: 'ads_submit' },
-            { id: 'settings', icon: <Settings size={18} />, label: 'Mon Profil', badge: 0, perm: null },
-          ]
-            // « Mes publicités » est le portail des comptes partenaires ; les
-            // gestionnaires passent par « Publicités Partenaires ».
-            .filter((item) => !(item.id === 'partner-ads' && canManageAds))
-            .filter((item) => item.perm === null || can(item.perm)).map((item) => (
-            <button
-              key={item.id}
-              onClick={() => selectTab(item.id)}
-              className={`w-full flex items-center justify-between text-left px-6 py-4 rounded text-[11px] font-black uppercase tracking-[2px] transition-all ${
-                activeTab === item.id
-                  ? 'bg-aaj-dark text-white shadow-lg'
-                  : 'text-aaj-gray hover:bg-slate-50 border border-transparent hover:border-aaj-border'
-              }`}
-            >
-              <div className="flex items-center gap-4">
-                <span className={activeTab === item.id ? 'text-aaj-royal' : ''}>{item.icon}</span>
-                {item.label}
-              </div>
-              {item.badge > 0 && (
-                <span className="min-w-5 h-5 px-1.5 bg-red-500 text-white rounded-full flex items-center justify-center text-[9px] font-bold animate-pulse">
-                  {item.badge}
-                </span>
-              )}
-            </button>
-          ))}
-        </nav>
-        <div className="mt-6 pt-6 border-t border-aaj-border/60">
-          <button
-            type="button"
-            onClick={() => {
-              setIsContactModalOpen(true);
-              if (!sidebarPinned) setSidebarOpen(false);
-            }}
-            className="w-full flex items-center gap-4 px-6 py-4 rounded text-[11px] font-black uppercase tracking-[2px] text-aaj-gray hover:bg-aaj-dark hover:text-white border border-aaj-border hover:border-aaj-dark transition-all"
-          >
-            <MessageSquare size={18} className="text-aaj-royal" />
-            Contacter l&apos;administration
-          </button>
-        </div>
-        <AdSidebarSlot ads={liveAds} />
-        {(() => {
-          const adminItems = [
-            { id: 'admin-roles', icon: <KeyRound size={18} />, label: 'Rôles & Permissions', perm: 'roles_manage' },
-            { id: 'admin-config', icon: <Settings size={18} />, label: 'Paramètres', perm: 'config_manage' },
-            {
-              id: 'admin-members',
-              icon: <Users size={18} />,
-              label: 'Gérer Adhésions',
-              perm: 'members_manage',
-              badge: membershipApplications.filter((a: any) => (a.status || 'pending') === 'pending').length,
-            },
-            { id: 'admin-partners', icon: <Shield size={18} />, label: 'Gérer Partenaires', perm: 'partners_manage' },
-            {
-              id: 'admin-ads',
-              icon: <Megaphone size={18} />,
-              label: 'Publicités Partenaires',
-              perm: 'ads_manage',
-              badge: adsPendingCount,
-            },
-            {
-              id: 'admin-profile-requests',
-              icon: <CheckCircle2 size={18} />,
-              label: 'Validations Profils',
-              perm: 'profileRequests_manage',
-              badge: profileRequests.filter((r) => r.status === 'pending').length,
-            },
-            { id: 'admin-documents', icon: <BookOpen size={18} />, label: 'Gérer Bibliothèque', perm: 'library_manage' },
-            { id: 'admin-commissions', icon: <Building2 size={18} />, label: 'Dépôts des Avis', perm: 'commissions_create' },
-            {
-              id: 'publish-job',
-              icon: <Briefcase size={18} />,
-              label: 'Publier une offre',
-              perm: 'jobs_create',
-            },
-            {
-              id: 'admin-jobs',
-              icon: <GraduationCap size={18} />,
-              label: 'Modérer Emplois',
-              perm: 'jobs_manage',
-              badge: jobItems.filter((j) => (j.status || 'pending') === 'pending').length,
-            },
-            {
-              id: 'admin-calls',
-              icon: <Inbox size={18} />,
-              label: 'Gérer les appels',
-              perm: 'calls_manage',
-              badge: callApplications.filter((a) => a.status === 'submitted').length,
-            },
-            { id: 'admin-news', icon: <FileText size={18} />, label: 'Actions & Infos', perm: 'news_manage' },
-            { id: 'admin-page-home', icon: <LayoutDashboard size={18} />, label: "Page d'Accueil", perm: 'config_manage' },
-            { id: 'admin-comite', icon: <Users size={18} />, label: 'Comité Directeur', perm: 'config_manage' },
-            { id: 'admin-page-about', icon: <BookOpen size={18} />, label: 'Page À Propos', perm: 'config_manage' },
-            { id: 'admin-page-partners', icon: <Shield size={18} />, label: 'Page Partenaires', perm: 'config_manage' },
-            {
-              id: 'admin-messages',
-              icon: <Mail size={18} />,
-              label: 'Messages Entrants',
-              perm: 'messages_inbox',
-              badge: adminMessages.filter((m) => m.status === 'unread').length,
-            },
-            {
-              id: 'admin-chat',
-              icon: <MessagesSquare size={18} />,
-              label: 'Modération Discussions',
-              perm: 'chat_manage',
-              badge: chatPendingApprovals,
-            },
-            { id: 'admin-unesco', icon: <MapPinned size={18} />, label: 'Paramètres UNESCO', perm: 'unesco_manage' },
-            {
-              id: 'admin-unesco-requests',
-              icon: <ClipboardList size={18} />,
-              label: 'Demandes UNESCO',
-              perm: 'unesco_requests_manage',
-              badge: unescoPendingReview,
-            },
-            {
-              id: 'admin-card-logins',
-              icon: <CreditCard size={18} />,
-              label: 'Connexions carte',
-              perm: 'members_manage',
-              badge: cardReviewCount,
-            },
-          ].filter((item) =>
-            // Special-case: the merged Demandes UNESCO tab is also accessible
-            // to anyone who held the legacy unesco_permits_review permission.
-            item.id === 'admin-unesco-requests'
-              ? can('unesco_requests_manage') || can('unesco_permits_review')
-              : can(item.perm)
-          );
-
-          if (adminItems.length === 0) return null;
-
-          return (
-            <div className="mt-12 space-y-1">
-              <h3 className="text-[10px] font-black uppercase tracking-[3px] text-aaj-gray px-6 mb-4 mt-8 flex items-center gap-2">
-                <Shield size={12} className="text-aaj-royal" /> Administration
-              </h3>
-              {adminItems.map((item) => (
-                <button
-                  key={item.id}
-                  onClick={() => selectTab(item.id)}
-                  className={`w-full flex items-center justify-between px-6 py-4 rounded text-[11px] font-black uppercase tracking-[2px] transition-all ${
-                    activeTab === item.id
-                      ? 'bg-aaj-dark text-white shadow-lg'
-                      : 'text-aaj-gray hover:bg-slate-50 border border-transparent hover:border-aaj-border'
-                  }`}
-                >
-                  <div className="flex items-center gap-4">
-                    <span className={activeTab === item.id ? 'text-aaj-royal' : ''}>{item.icon}</span>
-                    {item.label}
-                  </div>
-                  {item.badge > 0 && (
-                    <span className="w-5 h-5 bg-red-500 text-white rounded-full flex items-center justify-center text-[9px] font-bold animate-pulse">
-                      {item.badge}
-                    </span>
-                  )}
-                </button>
-              ))}
-            </div>
-          );
-        })()}
-      </>
+    // inline (pinned, desktop) or inside a body-portal overlay (mobile or
+    // auto-hidden). We portal the overlay because the `fixed` positioning
+    // gets anchored to the nearest transformed ancestor when rendered
+    // inside the normal page flow.
+    const renderSidebar = (overlay: boolean) => (
+      <MemberSidebar
+        memberGroups={memberNav}
+        adminGroups={adminNav}
+        adminBadgeTotal={adminBadgeTotal}
+        mode={navMode}
+        onModeChange={setNavMode}
+        activeTab={activeTab}
+        onSelect={(id) => selectTab(id)}
+        pinned={sidebarPinned}
+        onTogglePinned={toggleSidebarPinned}
+        onClose={overlay ? () => setSidebarOpen(false) : undefined}
+        onOpenSearch={() => {
+          setSidebarOpen(false);
+          setPaletteOpen(true);
+        }}
+        onContact={() => {
+          setIsContactModalOpen(true);
+          setSidebarOpen(false);
+        }}
+        footer={<AdSidebarSlot ads={liveAds} />}
+      />
     );
 
     return (
@@ -2698,84 +2711,95 @@ export const MemberSpacePage = () => {
               )}
             </div>
           )}
-          {/* Header Dashboard */}
-          <div className="flex flex-col md:flex-row md:items-center justify-between mb-6 pb-4 border-b border-aaj-border">
-            <div>
-              <span className="text-[10px] uppercase tracking-[3px] text-aaj-royal font-black mb-1 block">
-                Espace Privé
+          {/* En-tête compact : menu (mobile), recherche, statut, actions */}
+          <div className="flex items-center gap-3 mb-6 pb-4 border-b border-aaj-border flex-wrap">
+            <button
+              type="button"
+              onClick={() => setSidebarOpen(true)}
+              aria-label="Ouvrir le menu de l'espace adhérent"
+              className={`h-10 inline-flex items-center gap-2 px-3 rounded-lg border border-aaj-border bg-white text-[13px] font-semibold text-aaj-dark hover:bg-slate-50 ${
+                sidebarPinned ? 'lg:hidden' : ''
+              }`}
+            >
+              <PanelLeftOpen size={16} /> Menu
+              {navBadges.callsToDiscover + adminBadgeTotal > 0 && (
+                <span className="w-2 h-2 rounded-full bg-red-600" aria-hidden="true" />
+              )}
+            </button>
+            <div className="min-w-0">
+              <span className="block text-[11px] font-bold uppercase tracking-[0.12em] text-aaj-royal">
+                Espace adhérent
               </span>
-              <h1 className="text-xl sm:text-2xl md:text-3xl font-black uppercase tracking-tighter leading-tight break-words">
-                Bienvenue, {userProfile?.displayName || 'Cher Confrère'}
-              </h1>
+              <span className="block text-[15px] font-bold text-aaj-dark truncate">
+                {userProfile?.displayName || 'Cher Confrère'}
+              </span>
             </div>
-            <div className="mt-4 md:mt-0 flex flex-wrap items-center gap-3 sm:gap-4">
-              <div className="text-right">
-                <span className="block text-[10px] uppercase font-black tracking-widest text-aaj-gray">
-                  {isPartnerAccount ? 'Statut' : 'Statut Adhérent'}
-                </span>
-                <span className="text-sm font-bold text-aaj-royal uppercase tracking-widest">
-                  {userProfile?.role === 'admin'
-                    ? 'Administrateur'
-                    : isPartnerAccount
-                      ? 'Partenaire'
-                      : userProfile?.role === 'representative'
-                      ? 'Représentant'
-                      : 'Membre Actif 2026'}
-                </span>
-              </div>
+            <button
+              type="button"
+              onClick={() => setPaletteOpen(true)}
+              className="hidden md:flex flex-1 max-w-md mx-auto h-10 items-center gap-2 px-3 rounded-lg border border-aaj-border bg-slate-50 text-[13px] text-aaj-gray hover:bg-white hover:border-aaj-royal/50"
+            >
+              <Search size={15} aria-hidden="true" />
+              <span className="flex-1 text-left">Rechercher une rubrique, une action…</span>
+              <kbd className="text-[10px] font-semibold border border-aaj-border rounded px-1.5 py-0.5 bg-white">
+                Ctrl K
+              </kbd>
+            </button>
+            <div className="ml-auto flex items-center gap-2 sm:gap-3">
+              <span
+                className={`hidden sm:inline-flex items-center gap-1.5 h-8 px-3 rounded-full border text-[12px] font-semibold ${
+                  membership.tone === 'ok'
+                    ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+                    : membership.tone === 'warn'
+                      ? 'bg-amber-50 border-amber-200 text-amber-800'
+                      : membership.tone === 'bad'
+                        ? 'bg-red-50 border-red-200 text-red-700'
+                        : 'bg-aaj-soft border-aaj-royal/20 text-aaj-royal'
+                }`}
+              >
+                {membership.tone === 'neutral' ? roleLabel : membership.statusLabel}
+              </span>
+              <button
+                type="button"
+                onClick={() => setPaletteOpen(true)}
+                aria-label="Rechercher"
+                className="md:hidden w-10 h-10 rounded-lg border border-aaj-border flex items-center justify-center text-aaj-dark"
+              >
+                <Search size={17} />
+              </button>
               {!isMobileApp() && (
                 <Link
                   to="/application"
-                  className="h-10 inline-flex items-center gap-2 bg-aaj-dark text-white px-4 rounded text-[11px] font-black uppercase tracking-[2px] hover:bg-aaj-royal transition-colors"
+                  title="Application mobile"
+                  className="h-10 inline-flex items-center gap-2 px-3 rounded-lg border border-aaj-border text-[13px] font-semibold text-aaj-dark hover:border-aaj-royal hover:text-aaj-royal"
                 >
                   <Smartphone size={16} aria-hidden="true" />
-                  <span>Application mobile</span>
+                  <span className="hidden xl:inline">Application mobile</span>
                 </Link>
               )}
               <button
+                type="button"
                 onClick={handleLogout}
-                className="w-10 h-10 border border-aaj-border flex items-center justify-center text-red-500 hover:bg-red-50 transition-colors rounded"
+                aria-label="Se déconnecter"
+                title="Se déconnecter"
+                className="w-10 h-10 rounded-lg border border-aaj-border flex items-center justify-center text-red-600 hover:bg-red-50 transition-colors"
               >
-                <LogOut size={18} />
+                <LogOut size={17} />
               </button>
             </div>
           </div>
 
-          {/* Floating "open menu" button surfaces when the sidebar is
-              auto-hidden (pin released) and currently closed. */}
-          {!sidebarPinned && !sidebarOpen && (
-            <button
-              type="button"
-              onClick={() => setSidebarOpen(true)}
-              aria-label="Ouvrir le menu"
-              className="mb-6 inline-flex items-center gap-2 px-4 py-2 border border-aaj-border rounded text-[10px] uppercase tracking-[2px] font-black text-aaj-dark bg-white hover:bg-slate-50"
-            >
-              <PanelLeftOpen size={14} /> Menu
-            </button>
-          )}
-
-          <div
-            className={
-              sidebarPinned
-                ? 'flex flex-col lg:flex-row gap-8 lg:gap-12 items-start'
-                : 'block'
-            }
-          >
-            {/* Sidebar Navigation — rendered inline only when pinned. When
-                auto-hidden we move it into a body-portal below to escape
-                any transformed ancestor that would break position: fixed. */}
+          <div className="flex gap-8 xl:gap-10 items-start">
+            {/* Barre latérale fixe sur grand écran quand elle est épinglée ;
+                sinon (mobile ou désépinglée) elle s'ouvre en surimpression
+                via le portail plus bas. */}
             {sidebarPinned && (
-              <aside className="w-full lg:w-72 lg:shrink-0">{sidebarContent}</aside>
+              <aside className="hidden lg:block w-64 xl:w-72 shrink-0 sticky top-20 max-h-[calc(100vh-6rem)] overflow-y-auto pr-1 pb-6">
+                {renderSidebar(false)}
+              </aside>
             )}
 
-            {/* Main Dashboard Grid */}
-            <main
-              className={
-                sidebarPinned
-                  ? 'flex-1 min-w-0 space-y-12'
-                  : 'w-full min-w-0 space-y-12'
-              }
-            >
+            <main className="flex-1 min-w-0 space-y-12">
               <AnimatePresence mode="wait">
                 {activeTab === 'dashboard' && can('dashboard_view') && (
                   <motion.div
@@ -2786,16 +2810,24 @@ export const MemberSpacePage = () => {
                     className="space-y-12"
                   >
                     <DashboardOverview
+                      layout={dashboardLayout}
+                      firstName={firstName}
+                      actions={dashboardActions}
+                      membership={membership}
                       newsItems={newsItems}
                       commissionPVs={commissionPVs}
                       commissionColors={commissionColors}
                       liveAds={liveAds}
+                      callItems={callItems}
+                      jobItems={jobItems}
+                      quickLinkItems={quickLinkItems}
                       can={can}
                       unescoPendingReview={unescoPendingReview}
                       unescoStatusCounts={unescoStatusCounts}
-                      setActiveTab={setActiveTab}
+                      setActiveTab={(tab) => selectTab(tab)}
                       setSelectedCommune={setSelectedCommune}
                       setSelectedNews={setSelectedNews}
+                      onCustomize={() => setCustomizeOpen(true)}
                     />
                   </motion.div>
                 )}
@@ -2947,6 +2979,22 @@ export const MemberSpacePage = () => {
                       onRequestChange={() => setIsRequestModalOpen(true)}
                       onPhotoSelected={handleUpdatePhoto}
                     />
+                    {can('dashboard_view') && (
+                      <section
+                        id="mon-ecran-accueil"
+                        className="border border-aaj-border rounded-xl p-5 sm:p-8 bg-white"
+                      >
+                        <DashboardSettingsPanel
+                          title="Mon écran d'accueil"
+                          description="Choisissez les widgets affichés sur votre page d'accueil, leur ordre, leur largeur et vos raccourcis."
+                          initial={dashboardLayout}
+                          resetTo={dashboardDefaults}
+                          onSave={saveMyLayout}
+                          can={can}
+                          quickLinkOptions={quickLinkOptions}
+                        />
+                      </section>
+                    )}
                   </motion.div>
                 )}
 
@@ -3147,6 +3195,23 @@ export const MemberSpacePage = () => {
                         Configurer les listes utilisées lors de l&apos;ajout des adhérents
                       </p>
                     </div>
+
+                    <section className="border border-aaj-border rounded-xl p-5 sm:p-8 bg-white">
+                      <DashboardSettingsPanel
+                        title="Écran d'accueil par défaut des adhérents"
+                        description="Disposition proposée à tous les adhérents qui n'ont pas personnalisé leur accueil. Chacun peut ensuite l'adapter depuis Mon profil."
+                        initial={dashboardDefaults}
+                        resetTo={DEFAULT_DASHBOARD_LAYOUT}
+                        resetLabel="Revenir à la disposition d'origine"
+                        onSave={async (layout) => {
+                          await saveDashboardDefaults(layout);
+                          setDashboardDefaults(normalizeLayout(layout));
+                        }}
+                        can={can}
+                        quickLinkOptions={quickLinkOptions}
+                        showAll
+                      />
+                    </section>
 
                     {configMessage && (
                       <div
@@ -5174,7 +5239,7 @@ export const MemberSpacePage = () => {
         {/* Overlay sidebar — portaled to <body> so `position: fixed`
             anchors to the viewport regardless of any transform / filter /
             backdrop-filter on an ancestor inside the normal page flow. */}
-        {!sidebarPinned &&
+        {(!sidebarPinned || sidebarOpen) &&
           typeof document !== 'undefined' &&
           createPortal(
             <>
@@ -5184,7 +5249,7 @@ export const MemberSpacePage = () => {
                   aim for the Menu button. Rendered only while the sidebar
                   is closed so it can't swallow clicks meant for the
                   backdrop. */}
-              {!sidebarOpen && (
+              {!sidebarOpen && !sidebarPinned && (
                 <div
                   onMouseEnter={() => setSidebarOpen(true)}
                   aria-hidden="true"
@@ -5199,14 +5264,56 @@ export const MemberSpacePage = () => {
                 }`}
               />
               <aside
-                className={`fixed top-0 left-0 z-[9999] h-screen w-80 max-w-[85vw] bg-white shadow-2xl overflow-y-auto p-6 transition-transform duration-200 ${
+                className={`fixed top-0 left-0 z-[9999] h-screen w-80 max-w-[88vw] bg-white shadow-2xl overflow-y-auto p-5 transition-transform duration-200 ${
                   sidebarOpen ? 'translate-x-0' : '-translate-x-full'
                 }`}
                 aria-hidden={!sidebarOpen}
               >
-                {sidebarContent}
+                {renderSidebar(true)}
               </aside>
             </>,
+            document.body
+          )}
+        <CommandPalette
+          open={paletteOpen}
+          onClose={() => setPaletteOpen(false)}
+          entries={paletteEntries}
+        />
+        {customizeOpen &&
+          typeof document !== 'undefined' &&
+          createPortal(
+            <div className="fixed inset-0 z-[10000] flex items-start justify-center p-3 sm:p-6 overflow-y-auto">
+              <div
+                className="fixed inset-0 bg-aaj-dark/60 backdrop-blur-sm"
+                onClick={() => setCustomizeOpen(false)}
+                aria-hidden="true"
+              />
+              <div
+                role="dialog"
+                aria-modal="true"
+                aria-label="Personnaliser l'écran d'accueil"
+                className="relative w-full max-w-3xl my-4 bg-white rounded-xl shadow-2xl p-5 sm:p-8"
+              >
+                <button
+                  type="button"
+                  onClick={() => setCustomizeOpen(false)}
+                  aria-label="Fermer"
+                  className="absolute top-4 right-4 w-10 h-10 rounded-lg flex items-center justify-center text-aaj-gray hover:bg-slate-100"
+                >
+                  <X size={18} />
+                </button>
+                <DashboardSettingsPanel
+                  title="Personnaliser l'écran d'accueil"
+                  description="Aussi accessible depuis Mon profil › Mon écran d'accueil."
+                  initial={dashboardLayout}
+                  resetTo={dashboardDefaults}
+                  onSave={saveMyLayout}
+                  onSaved={() => setCustomizeOpen(false)}
+                  can={can}
+                  quickLinkOptions={quickLinkOptions}
+                />
+              </div>
+            </div>,
             document.body
           )}
         {previewState && (
