@@ -7,15 +7,21 @@
 // Extrait de MemberSpace.tsx ; les documents sont chargés par la page parente.
 
 import { useMemo, useRef, useState } from 'react';
-import { Calendar, Download, FileSpreadsheet, FileText, Map as MapIcon, MapPin } from 'lucide-react';
+import { Calendar, Download, FileSpreadsheet, FileText, Map as MapIcon, MapPin, Scale } from 'lucide-react';
 import { DocumentThumbnail } from '../DocumentThumbnail';
 import { PauExplorer, type PauExplorerHandle } from './pau/PauExplorer';
 import type { PauCarte } from '../../lib/pau';
+
+const SECTIONS = [
+  { id: 'pau', label: "Plan d'Aménagement", icon: MapIcon },
+  { id: 'legal', label: 'Cadre Contractuel & Légal', icon: Scale },
+] as const;
 
 export const LibraryView = ({ docs: libraryDocs }: { docs: any[] }) => {
   const [libraryFilterCommune, setLibraryFilterCommune] = useState<string>('Toutes');
   const [libraryFilterLegal, setLibraryFilterLegal] = useState<string>('Tous');
   const [pauCartes, setPauCartes] = useState<PauCarte[]>([]);
+  const [section, setSection] = useState<'pau' | 'legal'>('pau');
   const explorerRef = useRef<PauExplorerHandle>(null);
   const mapAnchorRef = useRef<HTMLDivElement>(null);
 
@@ -29,7 +35,16 @@ export const LibraryView = ({ docs: libraryDocs }: { docs: any[] }) => {
     return m;
   }, [pauCartes]);
 
+  const counts = useMemo(
+    () => ({
+      pau: libraryDocs.filter((d) => d.category === "Plan d'Aménagement" && !d.archived).length,
+      legal: libraryDocs.filter((d) => d.category === 'Cadre Contractuel & Légal' && !d.archived).length,
+    }),
+    [libraryDocs]
+  );
+
   const showOnMap = (carteId: string) => {
+    setSection('pau');
     explorerRef.current?.showCarte(carteId);
     mapAnchorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
@@ -45,12 +60,33 @@ export const LibraryView = ({ docs: libraryDocs }: { docs: any[] }) => {
         </p>
       </div>
 
-      <div ref={mapAnchorRef} className="scroll-mt-24">
-        <PauExplorer ref={explorerRef} docs={libraryDocs} onCartes={setPauCartes} />
+      <div className="flex gap-1 border-b border-aaj-border mb-6" role="tablist">
+        {SECTIONS.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            aria-selected={section === t.id}
+            onClick={() => setSection(t.id)}
+            className={`flex items-center gap-2 px-4 py-2.5 -mb-px border-b-2 text-[10px] font-black uppercase tracking-widest transition-colors ${
+              section === t.id
+                ? 'border-aaj-royal text-aaj-royal'
+                : 'border-transparent text-aaj-gray hover:text-aaj-dark'
+            }`}
+          >
+            <t.icon size={14} />
+            {t.label}
+            <span className="text-[9px] font-bold text-aaj-gray-light">{counts[t.id]}</span>
+          </button>
+        ))}
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-        {/* Urbanisme section */}
+      {/* Plan d'Aménagement : carte + documents (reste monté pour garder l'état de la carte) */}
+      <div className={section === 'pau' ? '' : 'hidden'} role="tabpanel">
+        <div ref={mapAnchorRef} className="scroll-mt-24">
+          <PauExplorer ref={explorerRef} docs={libraryDocs} onCartes={setPauCartes} />
+        </div>
+
         <div className="space-y-6">
           <div className="flex justify-between items-center bg-slate-50 p-4 border border-aaj-border rounded">
             <h3 className="text-[10px] uppercase font-black tracking-widest text-aaj-royal">
@@ -67,7 +103,7 @@ export const LibraryView = ({ docs: libraryDocs }: { docs: any[] }) => {
               <option value="Ajim">Ajim</option>
             </select>
           </div>
-          <div className="space-y-3">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
             {libraryDocs
               .filter((d) => d.category === "Plan d'Aménagement" && !d.archived)
               .filter(
@@ -141,15 +177,17 @@ export const LibraryView = ({ docs: libraryDocs }: { docs: any[] }) => {
               })}
             {libraryDocs.filter((d) => d.category === "Plan d'Aménagement" && !d.archived)
               .length === 0 && (
-              <p className="text-[10px] text-aaj-gray font-bold uppercase tracking-widest text-center py-4 italic">
+              <p className="text-[10px] text-aaj-gray font-bold uppercase tracking-widest text-center py-4 italic lg:col-span-2">
                 Aucun document disponible
               </p>
             )}
           </div>
         </div>
+      </div>
 
-        {/* Juridique section */}
-        <div className="space-y-6">
+      {/* Cadre Contractuel & Légal */}
+      {section === 'legal' && (
+        <div className="space-y-6" role="tabpanel">
           <div className="flex justify-between items-center bg-slate-50 p-4 border border-aaj-border rounded">
             <h3 className="text-[10px] uppercase font-black tracking-widest text-aaj-royal">
               Cadre Contractuel & Légal
@@ -164,7 +202,7 @@ export const LibraryView = ({ docs: libraryDocs }: { docs: any[] }) => {
               <option value="Texte & Loi">Textes & Lois</option>
             </select>
           </div>
-          <div className="space-y-3">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
             {libraryDocs
               .filter((d) => d.category === 'Cadre Contractuel & Légal' && !d.archived)
               .filter(
@@ -213,13 +251,13 @@ export const LibraryView = ({ docs: libraryDocs }: { docs: any[] }) => {
               ))}
             {libraryDocs.filter((d) => d.category === 'Cadre Contractuel & Légal' && !d.archived)
               .length === 0 && (
-              <p className="text-[10px] text-aaj-gray font-bold uppercase tracking-widest text-center py-4 italic">
+              <p className="text-[10px] text-aaj-gray font-bold uppercase tracking-widest text-center py-4 italic lg:col-span-2">
                 Aucun document disponible
               </p>
             )}
           </div>
         </div>
-      </div>
+      )}
     </div>
   );
 };
