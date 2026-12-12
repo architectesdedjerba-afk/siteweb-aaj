@@ -30,6 +30,7 @@ import { DeadlineBadge, isCallAcceptingApplications } from '../calls/callsShared
 import {
   WIDGET_CATALOG,
   WIDGET_SIZE_CLASS,
+  WIDGET_SIZE_CLASS_DESKTOP,
   type DashboardLayout,
   type WidgetId,
 } from '../../lib/dashboardLayout';
@@ -71,6 +72,13 @@ interface DashboardOverviewProps {
   setSelectedCommune: (commune: string | null) => void;
   setSelectedNews: (item: any) => void;
   onCustomize: () => void;
+  /**
+   * Mode aperçu (réglages) : grille 12 colonnes fixe, pas de bouton
+   * « Personnaliser », et un bloc fantôme pour les widgets sans contenu.
+   */
+  preview?: boolean;
+  /** Widget mis en évidence dans l'aperçu (survolé ou modifié). */
+  highlightId?: WidgetId | null;
 }
 
 const WidgetCard = ({
@@ -155,6 +163,8 @@ export const DashboardOverview = (props: DashboardOverviewProps) => {
     setSelectedCommune,
     setSelectedNews,
     onCustomize,
+    preview = false,
+    highlightId = null,
   } = props;
 
   const available = new Set(
@@ -488,34 +498,66 @@ export const DashboardOverview = (props: DashboardOverviewProps) => {
             Bonjour {firstName}
           </h1>
         </div>
-        <button
-          type="button"
-          onClick={onCustomize}
-          className="h-10 inline-flex items-center gap-2 px-4 rounded-lg border border-aaj-border bg-white text-[13px] font-semibold text-aaj-dark hover:border-aaj-royal hover:text-aaj-royal"
-        >
-          <SlidersHorizontal size={16} aria-hidden="true" />
-          Personnaliser l&apos;accueil
-        </button>
+        {!preview && (
+          <button
+            type="button"
+            onClick={onCustomize}
+            className="h-10 inline-flex items-center gap-2 px-4 rounded-lg border border-aaj-border bg-white text-[13px] font-semibold text-aaj-dark hover:border-aaj-royal hover:text-aaj-royal"
+          >
+            <SlidersHorizontal size={16} aria-hidden="true" />
+            Personnaliser l&apos;accueil
+          </button>
+        )}
       </div>
 
       {visible.length === 0 ? (
         <div className="border border-dashed border-aaj-border rounded-xl p-10 text-center">
           <p className="text-[14px] text-aaj-gray">Votre écran d&apos;accueil est vide.</p>
-          <button
-            type="button"
-            onClick={onCustomize}
-            className="mt-3 h-10 px-4 rounded-lg bg-aaj-royal text-white text-[13px] font-semibold"
-          >
-            Ajouter des widgets
-          </button>
+          {!preview && (
+            <button
+              type="button"
+              onClick={onCustomize}
+              className="mt-3 h-10 px-4 rounded-lg bg-aaj-royal text-white text-[13px] font-semibold"
+            >
+              Ajouter des widgets
+            </button>
+          )}
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-12 gap-5 grid-flow-row-dense">
+        <div
+          className={`grid gap-5 grid-flow-row-dense ${
+            preview ? 'grid-cols-12' : 'grid-cols-1 md:grid-cols-2 lg:grid-cols-12'
+          }`}
+        >
           {visible.map((w) => {
-            const node = renderWidget(w.id);
+            let node = renderWidget(w.id);
+            if (!node && preview) {
+              const def = WIDGET_CATALOG.find((d) => d.id === w.id);
+              node = (
+                <div className="h-full min-h-28 rounded-xl border-2 border-dashed border-aaj-border flex flex-col items-center justify-center text-center p-5">
+                  <span className="text-[15px] font-bold text-aaj-gray">{def?.label}</span>
+                  <span className="text-[12px] text-aaj-gray-light mt-1">
+                    Rien à afficher pour le moment
+                  </span>
+                </div>
+              );
+            }
             if (!node) return null;
+            const highlighted = preview && highlightId === w.id;
             return (
-              <div key={w.id} className={`min-w-0 ${WIDGET_SIZE_CLASS[w.size]}`}>
+              <div
+                key={w.id}
+                data-widget-id={w.id}
+                className={`min-w-0 ${
+                  preview ? WIDGET_SIZE_CLASS_DESKTOP[w.size] : WIDGET_SIZE_CLASS[w.size]
+                } ${
+                  preview
+                    ? `rounded-xl transition-shadow duration-300 ${
+                        highlighted ? 'ring-4 ring-aaj-royal ring-offset-4' : ''
+                      }`
+                    : ''
+                }`}
+              >
                 {node}
               </div>
             );
