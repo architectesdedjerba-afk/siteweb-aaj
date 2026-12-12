@@ -25,6 +25,7 @@ interface MembersAdminProps {
   villesList: string[];
   can: (key: string) => boolean;
   currentUid: string | undefined;
+  currentUserName?: string;
   approvingApplicationId: string | null;
   onApproveApplication: (app: any) => void;
   onGrantTrialApplication: (app: any) => void;
@@ -45,6 +46,7 @@ export const MembersAdmin = ({
   villesList,
   can,
   currentUid,
+  currentUserName,
   approvingApplicationId,
   onApproveApplication,
   onGrantTrialApplication,
@@ -226,6 +228,7 @@ export const MembersAdmin = ({
         villes={villesList}
         showArchived={showArchivedMembers}
         currentUserUid={currentUid}
+        currentUserName={currentUserName}
         canEditStatus={can('users_editStatus')}
         onEdit={onEditMember}
         onToggleSuspense={handleToggleSuspense}

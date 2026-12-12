@@ -19,6 +19,8 @@ import {
   Clock,
   Download,
   Loader2,
+  Mail,
+  Upload,
   Search,
   Trash2,
   UserCircle,
@@ -28,6 +30,17 @@ import {
 import { doc, updateDoc, db } from '../../lib/firebase';
 import { api } from '../../lib/api';
 import { isCotisationInGrace } from '../../lib/cotisation';
+import { downloadCotisationReceipt, PAYMENT_METHODS } from '../../lib/cotisationReceipt';
+import {
+  AuditJournal,
+  buildPaidEntry,
+  DuplicatesPanel,
+  findDuplicateGroups,
+  ImportModal,
+  PaymentModal,
+  YearHistory,
+} from './MembersAdminExtras';
+import type { ImportRow, PaymentInput } from './MembersAdminExtras';
 import type { Role } from '../../types';
 
 export const NON_MEMBER_ROLES = ['super-admin', 'agent-administration'];
@@ -42,7 +55,7 @@ type TrialState = 'none' | 'pre-use' | 'in-trial' | 'expired';
 interface Prefs {
   search: string;
   status: 'all' | 'active' | 'suspended';
-  cotisation: 'all' | 'paid' | 'unpaid';
+  cotisation: 'all' | 'paid' | 'unpaid' | 'lapsed';
   category: string;
   city: string;
   trial: TrialFilter;
@@ -97,32 +110,14 @@ const isPaid = (m: any, year: string) => !!m.cotisations?.[year]?.paid;
 
 /** Dernier montant de cotisation connu pour ce membre (pré-remplissage). */
 const lastKnownAmount = (m: any): number | undefined => {
-  const years = Object.keys(m.cotisations || {}).sort().reverse();
+  const years = Object.keys(m.cotisations || {})
+    .sort()
+    .reverse();
   for (const y of years) {
     const a = Number(m.cotisations[y]?.amount);
     if (Number.isFinite(a) && a > 0) return a;
   }
   return undefined;
-};
-
-/**
- * Pré-saisie du montant : demande à l'admin, propose le dernier montant
- * connu. Retourne null si annulé, undefined si laissé vide.
- */
-const askAmount = (label: string, suggested?: number): number | undefined | null => {
-  const raw = window.prompt(
-    `${label}\n\nMontant payé en DT (laisser vide si inconnu) :`,
-    suggested !== undefined ? String(suggested) : ''
-  );
-  if (raw === null) return null;
-  const cleaned = raw.trim().replace(',', '.');
-  if (cleaned === '') return undefined;
-  const n = Number(cleaned);
-  if (!Number.isFinite(n) || n < 0) {
-    alert('Montant invalide.');
-    return null;
-  }
-  return n;
 };
 
 const csvCell = (v: unknown): string => {
@@ -137,6 +132,7 @@ interface Props {
   villes: string[];
   showArchived: boolean;
   currentUserUid?: string;
+  currentUserName?: string;
   canEditStatus: boolean;
   onEdit: (member: any) => void;
   onToggleSuspense: (member: any) => void;
@@ -154,6 +150,7 @@ export function MembersAdminList({
   villes,
   showArchived,
   currentUserUid,
+  currentUserName,
   canEditStatus,
   onEdit,
   onToggleSuspense,
@@ -167,6 +164,20 @@ export function MembersAdminList({
   const [year, setYear] = useState(String(currentYear));
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState<string | null>(null);
+  const [view, setView] = useState<'list' | 'history' | 'duplicates' | 'journal'>('list');
+  const [payTargets, setPayTargets] = useState<any[] | null>(null);
+  const [importOpen, setImportOpen] = useState(false);
+  const [reminders, setReminders] = useState<
+    Map<string, { lastSentAt: string; count: number; auto: boolean }>
+  >(new Map());
+
+  const loadReminders = () =>
+    api
+      .memberReminders(Number(year))
+      .then((r) => setReminders(new Map(r.items.map((it) => [it.uid, it]))))
+      .catch(() => setReminders(new Map()));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => void loadReminders(), [year]);
 
   useEffect(() => {
     try {
@@ -183,8 +194,7 @@ export function MembersAdminList({
     setPrefs((p) => ({ ...p, [key]: value }));
 
   const isTrialExempt = (m: any) =>
-    TRIAL_EXEMPT_ROLES.includes(m.role) ||
-    rolesList.some((r) => r.id === m.role && r.isAllAccess);
+    TRIAL_EXEMPT_ROLES.includes(m.role) || rolesList.some((r) => r.id === m.role && r.isAllAccess);
 
   const trialOf = (m: any): { state: TrialState; leftMs?: number } => {
     if (!m.trialStartedAt || isTrialExempt(m)) return { state: 'none' };
@@ -197,8 +207,7 @@ export function MembersAdminList({
 
   // Délai de grâce (1er janvier – 31 mars) : à jour de l'année précédente,
   // l'adhérent garde l'accès et n'est pas relancé pour l'année en cours.
-  const inGrace = (m: any) =>
-    year === String(currentYear) && isCotisationInGrace(m.cotisations);
+  const inGrace = (m: any) => year === String(currentYear) && isCotisationInGrace(m.cotisations);
   const canRemind = (m: any) => m.status === 'active' && !isPaid(m, year) && !inGrace(m);
 
   // Adhérents (hors comptes techniques), vue actifs ou archivés.
@@ -238,7 +247,15 @@ export function MembersAdminList({
       if (t === 'pre-use' || t === 'in-trial') inTrial++;
       if (t === 'expired') expired++;
     }
-    return { total: active.length, paid, unpaid: active.length - paid, collected, dons, inTrial, expired };
+    return {
+      total: active.length,
+      paid,
+      unpaid: active.length - paid,
+      collected,
+      dons,
+      inTrial,
+      expired,
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [allUsers, year, rolesList]);
 
@@ -251,6 +268,8 @@ export function MembersAdminList({
     }
     if (prefs.cotisation === 'paid' && !isPaid(m, year)) return false;
     if (prefs.cotisation === 'unpaid' && isPaid(m, year)) return false;
+    if (prefs.cotisation === 'lapsed' && (isPaid(m, year) || !isPaid(m, String(Number(year) - 1))))
+      return false;
     if (prefs.category !== 'all' && (m.category || '') !== prefs.category) return false;
     if (prefs.city !== 'all' && (m.city || '') !== prefs.city) return false;
     if (prefs.trial !== 'all' && trialOf(m).state !== prefs.trial) return false;
@@ -311,42 +330,105 @@ export function MembersAdminList({
     setSelected(allVisibleSelected ? new Set() : new Set(filtered.map((m) => m.uid)));
 
   // ---------------- Actions ----------------
-  const markPaid = async (targets: any[]) => {
+  const markPaid = (targets: any[]) => {
     const todo = targets.filter((m) => !isPaid(m, year));
     if (todo.length === 0) {
       alert(`Cotisation ${year} déjà payée.`);
       return;
     }
-    const label =
-      todo.length === 1
-        ? `Marquer la cotisation ${year} de ${todo[0].displayName} comme payée ?`
-        : `Marquer la cotisation ${year} de ${todo.length} adhérents comme payée ?`;
-    const amount = askAmount(label, todo.length === 1 ? lastKnownAmount(todo[0]) : undefined);
-    if (amount === null) return;
+    setPayTargets(todo);
+  };
+
+  /** Enregistre le paiement, puis envoie le reçu si demandé. */
+  const applyPayment = async (
+    todo: any[],
+    p: PaymentInput | (Omit<PaymentInput, 'sendReceipt'> & { sendReceipt?: boolean })
+  ) => {
     setBusy('pay');
     let errors = 0;
-    const paidAt = new Date().toISOString();
+    let receiptsSent = 0;
+    let receiptsFailed = 0;
     for (const m of todo) {
       const cotisations = {
         ...(m.cotisations || {}),
-        [year]: {
-          ...(m.cotisations?.[year] || {}),
-          paid: true,
-          paidAt,
-          ...(amount !== undefined ? { amount } : {}),
-        },
+        [year]: buildPaidEntry(m.cotisations?.[year], p),
       };
       try {
-        await updateDoc(doc(db, 'users', m.uid), { cotisations });
-        onPatched(m.uid, { cotisations });
+        // La réponse porte le n° de reçu attribué par le serveur.
+        const { item } = await api.update('users', m.uid, { cotisations });
+        onPatched(m.uid, { cotisations: item?.cotisations || cotisations });
       } catch (err) {
         console.error('markPaid', m.uid, err);
         errors++;
+        continue;
+      }
+      if (p.sendReceipt) {
+        try {
+          const r = await api.sendCotisationReceipt(m.uid, Number(year));
+          if (r.emailSent) receiptsSent++;
+          else receiptsFailed++;
+        } catch {
+          receiptsFailed++;
+        }
       }
     }
     setBusy(null);
     setSelected(new Set());
-    if (errors) alert(`${errors} mise(s) à jour en échec. Réessayez ou passez par « Éditer ».`);
+    const msgs = [];
+    if (errors) msgs.push(`${errors} mise(s) à jour en échec. Réessayez ou passez par « Éditer ».`);
+    if (receiptsFailed)
+      msgs.push(
+        `${receiptsFailed} reçu(s) non envoyé(s) par e-mail (adresse invalide ou serveur mail).`
+      );
+    if (p.sendReceipt && receiptsSent && !msgs.length)
+      msgs.push(`Paiement enregistré, reçu envoyé (${receiptsSent}).`);
+    if (msgs.length) alert(msgs.join('\n'));
+  };
+
+  const applyImport = async (rows: ImportRow[]) => {
+    setBusy('pay');
+    let ok = 0;
+    let errors = 0;
+    for (const r of rows) {
+      const m = r.member;
+      const cotisations = {
+        ...(m.cotisations || {}),
+        [year]: buildPaidEntry(m.cotisations?.[year], {
+          amount: r.amount,
+          paidAt: r.paidAt || new Date().toISOString(),
+          method: r.method,
+          reference: r.reference,
+          receivedBy: '',
+        }),
+      };
+      try {
+        // La réponse porte le n° de reçu attribué par le serveur.
+        const { item } = await api.update('users', m.uid, { cotisations });
+        onPatched(m.uid, { cotisations: item?.cotisations || cotisations });
+        ok++;
+      } catch (err) {
+        console.error('import', m.uid, err);
+        errors++;
+      }
+    }
+    setBusy(null);
+    setImportOpen(false);
+    alert(`${ok} paiement(s) enregistré(s).${errors ? `\n${errors} en échec.` : ''}`);
+  };
+
+  const sendReceipt = async (m: any) => {
+    if (!window.confirm(`Envoyer le reçu de cotisation ${year} à ${m.displayName} (${m.email}) ?`))
+      return;
+    try {
+      const r = await api.sendCotisationReceipt(m.uid, Number(year));
+      alert(
+        r.emailSent
+          ? 'Reçu envoyé par e-mail.'
+          : "L'e-mail n'a pas pu être envoyé (adresse ou serveur mail)."
+      );
+    } catch (err: any) {
+      alert(`Erreur : ${err?.message || 'envoi impossible'}.`);
+    }
   };
 
   const sendReminder = async (targets: any[]) => {
@@ -379,9 +461,12 @@ export function MembersAdminList({
       }
       alert(
         `Rappel envoyé : ${sent} e-mail(s).` +
-          (failed ? `\n${failed} e-mail(s) en échec (adresse invalide ou serveur mail) — la notification in-app a bien été créée.` : '')
+          (failed
+            ? `\n${failed} e-mail(s) en échec (adresse invalide ou serveur mail) — la notification in-app a bien été créée.`
+            : '')
       );
       setSelected(new Set());
+      loadReminders();
     } catch (err: any) {
       console.error('sendReminder', err);
       alert(`Erreur lors de l'envoi des rappels${err?.message ? ` : ${err.message}` : ''}.`);
@@ -461,8 +546,7 @@ export function MembersAdminList({
       ];
     });
     // BOM + « ; » : s'ouvre directement dans Excel (version française).
-    const csv =
-      '﻿' + [header, ...rows].map((r) => r.map(csvCell).join(';')).join('\r\n');
+    const csv = '\uFEFF' + [header, ...rows].map((r) => r.map(csvCell).join(';')).join('\r\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -527,7 +611,19 @@ export function MembersAdminList({
           <p className="text-[10px] font-bold text-aaj-gray">
             {Number.isFinite(amount) && amount > 0 ? formatTnd(amount) : 'Montant non saisi'}
             {e.paidAt ? ` · ${formatDate(e.paidAt)}` : ''}
+            {e.method ? ` · ${PAYMENT_METHODS[e.method] || e.method}` : ''}
           </p>
+          {(e.reference || e.receiptNo || e.receivedBy) && (
+            <p className="text-[10px] font-bold text-aaj-gray/80">
+              {[
+                e.reference && `Réf. ${e.reference}`,
+                e.receivedBy && `par ${e.receivedBy}`,
+                e.receiptNo && `Reçu ${e.receiptNo}`,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </p>
+          )}
         </div>
       );
     }
@@ -555,6 +651,13 @@ export function MembersAdminList({
             Marquer payée
           </button>
         )}
+        {reminders.get(m.uid) && (
+          <p className="w-full text-[10px] font-bold text-aaj-gray">
+            Relancé le {formatDate(reminders.get(m.uid)!.lastSentAt)}
+            {reminders.get(m.uid)!.auto ? ' (rappel auto)' : ''}
+            {reminders.get(m.uid)!.count > 1 ? ` · ${reminders.get(m.uid)!.count} relances` : ''}
+          </p>
+        )}
       </div>
     );
   };
@@ -579,6 +682,28 @@ export function MembersAdminList({
         </>
       ) : (
         <>
+          {isPaid(m, year) && (
+            <>
+              <button
+                onClick={() =>
+                  downloadCotisationReceipt(m, year).catch((err) =>
+                    alert(err?.message || 'Reçu indisponible.')
+                  )
+                }
+                className={`${linkBtn} text-green-700 inline-flex items-center gap-1`}
+                title={`Télécharger le reçu ${year} (PDF)`}
+              >
+                <Download size={11} /> Reçu
+              </button>
+              <button
+                onClick={() => sendReceipt(m)}
+                className={`${linkBtn} text-green-700 inline-flex items-center gap-1`}
+                title={`Envoyer le reçu ${year} par e-mail`}
+              >
+                <Mail size={11} /> Envoyer
+              </button>
+            </>
+          )}
           {canRemind(m) && (
             <button
               onClick={() => sendReminder([m])}
@@ -650,6 +775,10 @@ export function MembersAdminList({
     </button>
   );
 
+  const duplicateGroups = findDuplicateGroups(
+    allUsers.filter((m) => !NON_MEMBER_ROLES.includes(m.role) && m.status !== 'archived')
+  );
+  const membersByUid = new Map(allUsers.map((m) => [m.uid, m]));
   const pct = stats.total ? Math.round((stats.paid / stats.total) * 100) : 0;
   const unpaidVisible = filtered.filter(canRemind);
 
@@ -678,9 +807,7 @@ export function MembersAdminList({
             value={stats.unpaid}
             tone="text-amber-700"
             active={prefs.cotisation === 'unpaid'}
-            onClick={() =>
-              setPref('cotisation', prefs.cotisation === 'unpaid' ? 'all' : 'unpaid')
-            }
+            onClick={() => setPref('cotisation', prefs.cotisation === 'unpaid' ? 'all' : 'unpaid')}
           />
           <StatCard
             label={`Encaissé ${year}`}
@@ -698,431 +825,527 @@ export function MembersAdminList({
         </div>
       )}
 
-      {/* Recherche & filtres */}
-      <div className="border border-aaj-border rounded p-3 sm:p-4 bg-slate-50/50 space-y-3">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3">
-          <div className="sm:col-span-2 lg:col-span-4 relative">
-            <Search
-              size={14}
-              className="absolute left-3 top-1/2 -translate-y-1/2 text-aaj-gray pointer-events-none"
-            />
-            <input
-              type="text"
-              value={prefs.search}
-              onChange={(e) => setPref('search', e.target.value)}
-              placeholder="Nom, email, matricule, téléphone…"
-              className="w-full pl-9 pr-9 py-2.5 border border-aaj-border rounded text-xs font-bold tracking-wide bg-white focus:outline-none focus:ring-2 focus:ring-aaj-royal/30 focus:border-aaj-royal placeholder:text-aaj-gray/70"
-            />
-            {prefs.search && (
-              <button
-                onClick={() => setPref('search', '')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-aaj-gray hover:text-aaj-dark"
-                title="Effacer la recherche"
-              >
-                <X size={12} />
-              </button>
-            )}
-          </div>
-          <div className="lg:col-span-2">
-            <select
-              value={year}
-              onChange={(e) => setYear(e.target.value)}
-              className={selectCls}
-              title="Année de cotisation affichée"
-            >
-              {yearOptions.map((y) => (
-                <option key={y} value={y}>
-                  Année : {y}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="lg:col-span-2">
-            <select
-              value={prefs.cotisation}
-              onChange={(e) => setPref('cotisation', e.target.value as Prefs['cotisation'])}
-              className={selectCls}
-            >
-              <option value="all">Cotisation : Toutes</option>
-              <option value="paid">Payée ({year})</option>
-              <option value="unpaid">Non payée ({year})</option>
-            </select>
-          </div>
-          <div className="lg:col-span-2">
-            <select
-              value={prefs.status}
-              onChange={(e) => setPref('status', e.target.value as Prefs['status'])}
-              className={selectCls}
-              disabled={showArchived}
-            >
-              <option value="all">Statut : Tous</option>
-              <option value="active">Actifs</option>
-              <option value="suspended">Suspendus</option>
-            </select>
-          </div>
-          <div className="lg:col-span-2">
-            <select
-              value={prefs.trial}
-              onChange={(e) => setPref('trial', e.target.value as TrialFilter)}
-              className={selectCls}
-            >
-              <option value="all">Essai 24h : Tous</option>
-              <option value="pre-use">Pas encore connecté</option>
-              <option value="in-trial">Essai en cours</option>
-              <option value="expired">Essai expiré</option>
-              <option value="none">Sans essai</option>
-            </select>
-          </div>
-          <div className="lg:col-span-3">
-            <select
-              value={prefs.category}
-              onChange={(e) => setPref('category', e.target.value)}
-              className={selectCls}
-            >
-              <option value="all">Catégorie : Toutes</option>
-              {memberTypes.map((t) => (
-                <option key={t.letter} value={t.label}>
-                  {t.label}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="lg:col-span-3">
-            <select
-              value={prefs.city}
-              onChange={(e) => setPref('city', e.target.value)}
-              className={selectCls}
-            >
-              <option value="all">Ville : Toutes</option>
-              {villes.map((v) => (
-                <option key={v} value={v}>
-                  {v}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="sm:col-span-2 lg:col-span-6 flex flex-wrap items-center justify-end gap-2">
-            {filtersActive && (
-              <button
-                onClick={() => setPrefs((p) => ({ ...DEFAULT_PREFS, sort: p.sort }))}
-                className="text-[10px] font-black uppercase tracking-widest text-aaj-royal hover:underline flex items-center gap-1 px-2"
-              >
-                <X size={12} /> Réinitialiser les filtres
-              </button>
-            )}
-            {!showArchived && unpaidVisible.length > 0 && (
-              <button
-                onClick={() => sendReminder(unpaidVisible)}
-                disabled={!!busy}
-                className="px-3 py-2.5 rounded border border-amber-300 bg-amber-50 text-amber-800 text-[10px] font-black uppercase tracking-widest hover:bg-amber-100 transition-colors flex items-center gap-2 disabled:opacity-50"
-                title={`Rappel e-mail aux adhérents affichés dont la cotisation ${year} n'est pas payée`}
-              >
-                {busy === 'remind' ? <Loader2 size={12} className="animate-spin" /> : <Bell size={12} />}
-                Relancer les non-payés ({unpaidVisible.length})
-              </button>
-            )}
-            <button
-              onClick={exportCsv}
-              disabled={filtered.length === 0}
-              className="px-3 py-2.5 rounded border border-aaj-border bg-white text-aaj-dark text-[10px] font-black uppercase tracking-widest hover:border-aaj-royal hover:text-aaj-royal transition-colors flex items-center gap-2 disabled:opacity-50"
-              title="Exporter la liste affichée (filtres appliqués) — s'ouvre dans Excel"
-            >
-              <Download size={12} /> Exporter Excel ({filtered.length})
-            </button>
-          </div>
-        </div>
-      </div>
-
-      {/* Compteur + barre d'actions groupées */}
-      <div className="flex flex-wrap items-center justify-between gap-3 px-1">
-        <span className="text-[10px] font-black uppercase tracking-widest text-aaj-gray">
-          {filtered.length} / {members.length}{' '}
-          {showArchived ? 'membre(s) archivé(s)' : 'membre(s)'}
-        </span>
-        <label className="md:hidden flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-aaj-gray">
-          <input
-            type="checkbox"
-            checked={allVisibleSelected}
-            onChange={toggleAllVisible}
-            className="w-4 h-4 accent-aaj-royal"
-          />
-          Tout sélectionner
-        </label>
-      </div>
-      {visibleSelected.length > 0 && (
-        <div className="sticky top-20 z-10 flex flex-wrap items-center gap-2 border border-aaj-royal/30 bg-blue-50 rounded px-3 py-2.5 shadow-sm">
-          <span className="text-[10px] font-black uppercase tracking-widest text-aaj-royal mr-2">
-            {visibleSelected.length} sélectionné(s)
-          </span>
-          {busy && <Loader2 size={14} className="animate-spin text-aaj-royal" />}
-          {!showArchived && (
-            <>
-              <button
-                disabled={!!busy}
-                onClick={() => markPaid(visibleSelected)}
-                className="px-3 py-1.5 rounded bg-green-600 text-white text-[10px] font-black uppercase tracking-widest hover:bg-green-700 disabled:opacity-50"
-              >
-                Marquer payée {year}
-              </button>
-              <button
-                disabled={!!busy}
-                onClick={() => sendReminder(visibleSelected)}
-                className="px-3 py-1.5 rounded bg-amber-500 text-white text-[10px] font-black uppercase tracking-widest hover:bg-amber-600 disabled:opacity-50"
-              >
-                Relancer
-              </button>
-              {canEditStatus && (
-                <>
-                  <button
-                    disabled={!!busy}
-                    onClick={() => bulkStatus(visibleSelected, 'suspended')}
-                    className="px-3 py-1.5 rounded border border-red-300 bg-white text-red-600 text-[10px] font-black uppercase tracking-widest hover:bg-red-50 disabled:opacity-50"
-                  >
-                    Suspendre
-                  </button>
-                  <button
-                    disabled={!!busy}
-                    onClick={() => bulkStatus(visibleSelected, 'active')}
-                    className="px-3 py-1.5 rounded border border-green-300 bg-white text-green-700 text-[10px] font-black uppercase tracking-widest hover:bg-green-50 disabled:opacity-50"
-                  >
-                    Réactiver
-                  </button>
-                </>
-              )}
-              <button
-                disabled={!!busy}
-                onClick={() => bulkStatus(visibleSelected, 'archived')}
-                className="px-3 py-1.5 rounded border border-slate-300 bg-white text-slate-700 text-[10px] font-black uppercase tracking-widest hover:bg-slate-50 disabled:opacity-50"
-              >
-                Archiver
-              </button>
-            </>
-          )}
-          {showArchived && (
-            <button
-              disabled={!!busy}
-              onClick={() => bulkStatus(visibleSelected, 'active')}
-              className="px-3 py-1.5 rounded bg-green-600 text-white text-[10px] font-black uppercase tracking-widest hover:bg-green-700 disabled:opacity-50"
-            >
-              Restaurer
-            </button>
-          )}
+      {/* Vues */}
+      <div className="flex flex-wrap gap-1 border-b border-aaj-border">
+        {(
+          [
+            ['list', 'Liste'],
+            ['history', 'Historique annuel'],
+            ['duplicates', `Doublons (${duplicateGroups.length})`],
+            ['journal', 'Journal'],
+          ] as const
+        ).map(([k, label]) => (
           <button
-            onClick={() => setSelected(new Set())}
-            className="ml-auto text-[10px] font-black uppercase tracking-widest text-aaj-gray hover:text-aaj-dark flex items-center gap-1"
+            key={k}
+            onClick={() => setView(k)}
+            className={`px-4 py-2.5 text-[10px] font-black uppercase tracking-widest border-b-2 -mb-px transition-colors ${
+              view === k
+                ? 'border-aaj-royal text-aaj-royal'
+                : 'border-transparent text-aaj-gray hover:text-aaj-dark'
+            } ${k === 'duplicates' && duplicateGroups.length > 0 && view !== k ? 'text-amber-700' : ''}`}
           >
-            <X size={12} /> Annuler
+            {label}
           </button>
-        </div>
-      )}
-
-      {/* Mobile : cartes */}
-      <div className="md:hidden space-y-3">
-        {filtered.length === 0 && (
-          <p className="p-8 text-center text-[11px] font-black uppercase tracking-widest text-aaj-gray border border-aaj-border rounded">
-            Aucun membre ne correspond aux filtres.
-          </p>
-        )}
-        {filtered.map((m) => (
-          <div
-            key={m.uid}
-            className={`border rounded p-3 space-y-3 ${
-              selected.has(m.uid) ? 'border-aaj-royal bg-blue-50/40' : 'border-aaj-border bg-white'
-            } ${m.status === 'archived' ? 'opacity-80' : ''}`}
-          >
-            <div className="flex items-start gap-3">
-              <input
-                type="checkbox"
-                checked={selected.has(m.uid)}
-                onChange={() => toggleOne(m.uid)}
-                className="w-4 h-4 mt-2.5 accent-aaj-royal flex-shrink-0"
-                aria-label={`Sélectionner ${m.displayName}`}
-              />
-              <Avatar m={m} />
-              <button type="button" onClick={() => onEdit(m)} className="min-w-0 text-left flex-1">
-                <p className="text-sm font-black uppercase tracking-tight break-words">
-                  {m.displayName}
-                </p>
-                <p className="text-[10px] text-aaj-gray font-bold uppercase tracking-widest break-all">
-                  {m.email}
-                </p>
-                {(m.mobile || m.phone) && (
-                  <p className="text-[11px] font-bold text-aaj-dark">{m.mobile || m.phone}</p>
-                )}
-                <p className="text-[10px] font-bold text-aaj-gray">
-                  {[m.category, m.city].filter(Boolean).join(' · ')}
-                </p>
-              </button>
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              <StatusBadge m={m} />
-              <TrialBadge m={m} />
-            </div>
-            <CotisationCell m={m} />
-            <div className="border-t border-aaj-border pt-2">
-              <RowActions m={m} />
-            </div>
-          </div>
         ))}
       </div>
 
-      {/* Bureau : tableau */}
-      <div className="hidden md:block border border-aaj-border rounded overflow-x-auto">
-        <table className="w-full text-left border-collapse min-w-[900px]">
-          <thead className="bg-slate-50 border-b border-aaj-border">
-            <tr>
-              <th className="p-4 w-10">
-                <input
-                  type="checkbox"
-                  checked={allVisibleSelected}
-                  onChange={toggleAllVisible}
-                  className="w-4 h-4 accent-aaj-royal"
-                  aria-label="Tout sélectionner"
+      {view === 'history' && (
+        <YearHistory
+          members={allUsers.filter(
+            (m) => !NON_MEMBER_ROLES.includes(m.role) && m.status !== 'archived'
+          )}
+          onShowLapsed={(y) => {
+            setYear(y);
+            setPrefs((p) => ({ ...DEFAULT_PREFS, sort: p.sort, cotisation: 'lapsed' }));
+            setView('list');
+          }}
+        />
+      )}
+      {view === 'duplicates' && <DuplicatesPanel groups={duplicateGroups} onEdit={onEdit} />}
+      {view === 'journal' && <AuditJournal membersByUid={membersByUid} />}
+
+      {view === 'list' && (
+        <>
+          {/* Recherche & filtres */}
+          <div className="border border-aaj-border rounded p-3 sm:p-4 bg-slate-50/50 space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3">
+              <div className="sm:col-span-2 lg:col-span-4 relative">
+                <Search
+                  size={14}
+                  className="absolute left-3 top-1/2 -translate-y-1/2 text-aaj-gray pointer-events-none"
                 />
-              </th>
-              {(
-                [
-                  { key: 'name', label: 'Architecte' },
-                  { key: null, label: 'Téléphone' },
-                  { key: 'category', label: 'Catégorie · Ville' },
-                  { key: 'cotisation', label: 'Cotisation' },
-                ] as const
-              ).map(({ key, label }) => {
-                if (!key)
-                  return (
-                    <th
-                      key={label}
-                      className="p-4 text-[10px] font-black uppercase tracking-widest text-aaj-gray"
-                    >
-                      {label}
-                    </th>
-                  );
-                const active = prefs.sort.key === key;
-                const Icon = !active ? ArrowUpDown : prefs.sort.dir === 'asc' ? ArrowUp : ArrowDown;
-                return (
-                  <th
-                    key={key}
-                    className="p-4 text-[10px] font-black uppercase tracking-widest text-aaj-gray"
+                <input
+                  type="text"
+                  value={prefs.search}
+                  onChange={(e) => setPref('search', e.target.value)}
+                  placeholder="Nom, email, matricule, téléphone…"
+                  className="w-full pl-9 pr-9 py-2.5 border border-aaj-border rounded text-xs font-bold tracking-wide bg-white focus:outline-none focus:ring-2 focus:ring-aaj-royal/30 focus:border-aaj-royal placeholder:text-aaj-gray/70"
+                />
+                {prefs.search && (
+                  <button
+                    onClick={() => setPref('search', '')}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-aaj-gray hover:text-aaj-dark"
+                    title="Effacer la recherche"
                   >
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setPref(
-                          'sort',
-                          prefs.sort.key === key
-                            ? { key, dir: prefs.sort.dir === 'asc' ? 'desc' : 'asc' }
-                            : { key, dir: 'asc' }
-                        )
-                      }
-                      className={`flex items-center gap-1.5 hover:text-aaj-royal transition-colors ${active ? 'text-aaj-royal' : ''}`}
-                      aria-label={`Trier par ${label}`}
-                    >
-                      <span>{label}</span>
-                      <Icon size={12} className={active ? 'opacity-100' : 'opacity-40'} />
-                    </button>
-                  </th>
-                );
-              })}
-              <th className="p-4 text-[10px] font-black uppercase tracking-widest text-aaj-gray text-right">
-                Actions
-              </th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-aaj-border">
-            {filtered.length === 0 ? (
-              <tr>
-                <td
-                  colSpan={6}
-                  className="p-10 text-center text-[11px] font-black uppercase tracking-widest text-aaj-gray"
+                    <X size={12} />
+                  </button>
+                )}
+              </div>
+              <div className="lg:col-span-2">
+                <select
+                  value={year}
+                  onChange={(e) => setYear(e.target.value)}
+                  className={selectCls}
+                  title="Année de cotisation affichée"
                 >
-                  Aucun membre ne correspond aux filtres.
-                </td>
-              </tr>
-            ) : (
-              filtered.map((m) => (
-                <tr
-                  key={m.uid}
-                  onClick={() => onEdit(m)}
-                  className={`transition-colors cursor-pointer ${
-                    selected.has(m.uid)
-                      ? 'bg-blue-50/50'
-                      : m.status === 'archived'
-                        ? 'bg-slate-50/30 opacity-70 hover:opacity-100 hover:bg-slate-100/50'
-                        : 'hover:bg-slate-50/50'
-                  }`}
+                  {yearOptions.map((y) => (
+                    <option key={y} value={y}>
+                      Année : {y}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="lg:col-span-2">
+                <select
+                  value={prefs.cotisation}
+                  onChange={(e) => setPref('cotisation', e.target.value as Prefs['cotisation'])}
+                  className={selectCls}
                 >
-                  <td className="p-4" onClick={(e) => e.stopPropagation()}>
+                  <option value="all">Cotisation : Toutes</option>
+                  <option value="paid">Payée ({year})</option>
+                  <option value="unpaid">Non payée ({year})</option>
+                  <option value="lapsed">
+                    Payée {Number(year) - 1}, pas {year}
+                  </option>
+                </select>
+              </div>
+              <div className="lg:col-span-2">
+                <select
+                  value={prefs.status}
+                  onChange={(e) => setPref('status', e.target.value as Prefs['status'])}
+                  className={selectCls}
+                  disabled={showArchived}
+                >
+                  <option value="all">Statut : Tous</option>
+                  <option value="active">Actifs</option>
+                  <option value="suspended">Suspendus</option>
+                </select>
+              </div>
+              <div className="lg:col-span-2">
+                <select
+                  value={prefs.trial}
+                  onChange={(e) => setPref('trial', e.target.value as TrialFilter)}
+                  className={selectCls}
+                >
+                  <option value="all">Essai 24h : Tous</option>
+                  <option value="pre-use">Pas encore connecté</option>
+                  <option value="in-trial">Essai en cours</option>
+                  <option value="expired">Essai expiré</option>
+                  <option value="none">Sans essai</option>
+                </select>
+              </div>
+              <div className="lg:col-span-3">
+                <select
+                  value={prefs.category}
+                  onChange={(e) => setPref('category', e.target.value)}
+                  className={selectCls}
+                >
+                  <option value="all">Catégorie : Toutes</option>
+                  {memberTypes.map((t) => (
+                    <option key={t.letter} value={t.label}>
+                      {t.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="lg:col-span-3">
+                <select
+                  value={prefs.city}
+                  onChange={(e) => setPref('city', e.target.value)}
+                  className={selectCls}
+                >
+                  <option value="all">Ville : Toutes</option>
+                  {villes.map((v) => (
+                    <option key={v} value={v}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="sm:col-span-2 lg:col-span-6 flex flex-wrap items-center justify-end gap-2">
+                {filtersActive && (
+                  <button
+                    onClick={() => setPrefs((p) => ({ ...DEFAULT_PREFS, sort: p.sort }))}
+                    className="text-[10px] font-black uppercase tracking-widest text-aaj-royal hover:underline flex items-center gap-1 px-2"
+                  >
+                    <X size={12} /> Réinitialiser les filtres
+                  </button>
+                )}
+                {!showArchived && unpaidVisible.length > 0 && (
+                  <button
+                    onClick={() => sendReminder(unpaidVisible)}
+                    disabled={!!busy}
+                    className="px-3 py-2.5 rounded border border-amber-300 bg-amber-50 text-amber-800 text-[10px] font-black uppercase tracking-widest hover:bg-amber-100 transition-colors flex items-center gap-2 disabled:opacity-50"
+                    title={`Rappel e-mail aux adhérents affichés dont la cotisation ${year} n'est pas payée`}
+                  >
+                    {busy === 'remind' ? (
+                      <Loader2 size={12} className="animate-spin" />
+                    ) : (
+                      <Bell size={12} />
+                    )}
+                    Relancer les non-payés ({unpaidVisible.length})
+                  </button>
+                )}
+                {!showArchived && (
+                  <button
+                    onClick={() => setImportOpen(true)}
+                    className="px-3 py-2.5 rounded border border-aaj-border bg-white text-aaj-dark text-[10px] font-black uppercase tracking-widest hover:border-aaj-royal hover:text-aaj-royal transition-colors flex items-center gap-2"
+                    title={`Importer des paiements ${year} depuis un fichier Excel ou CSV`}
+                  >
+                    <Upload size={12} /> Importer
+                  </button>
+                )}
+                <button
+                  onClick={exportCsv}
+                  disabled={filtered.length === 0}
+                  className="px-3 py-2.5 rounded border border-aaj-border bg-white text-aaj-dark text-[10px] font-black uppercase tracking-widest hover:border-aaj-royal hover:text-aaj-royal transition-colors flex items-center gap-2 disabled:opacity-50"
+                  title="Exporter la liste affichée (filtres appliqués) — s'ouvre dans Excel"
+                >
+                  <Download size={12} /> Exporter Excel ({filtered.length})
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Compteur + barre d'actions groupées */}
+          <div className="flex flex-wrap items-center justify-between gap-3 px-1">
+            <span className="text-[10px] font-black uppercase tracking-widest text-aaj-gray">
+              {filtered.length} / {members.length}{' '}
+              {showArchived ? 'membre(s) archivé(s)' : 'membre(s)'}
+            </span>
+            <label className="md:hidden flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-aaj-gray">
+              <input
+                type="checkbox"
+                checked={allVisibleSelected}
+                onChange={toggleAllVisible}
+                className="w-4 h-4 accent-aaj-royal"
+              />
+              Tout sélectionner
+            </label>
+          </div>
+          {visibleSelected.length > 0 && (
+            <div className="sticky top-20 z-10 flex flex-wrap items-center gap-2 border border-aaj-royal/30 bg-blue-50 rounded px-3 py-2.5 shadow-sm">
+              <span className="text-[10px] font-black uppercase tracking-widest text-aaj-royal mr-2">
+                {visibleSelected.length} sélectionné(s)
+              </span>
+              {busy && <Loader2 size={14} className="animate-spin text-aaj-royal" />}
+              {!showArchived && (
+                <>
+                  <button
+                    disabled={!!busy}
+                    onClick={() => markPaid(visibleSelected)}
+                    className="px-3 py-1.5 rounded bg-green-600 text-white text-[10px] font-black uppercase tracking-widest hover:bg-green-700 disabled:opacity-50"
+                  >
+                    Marquer payée {year}
+                  </button>
+                  <button
+                    disabled={!!busy}
+                    onClick={() => sendReminder(visibleSelected)}
+                    className="px-3 py-1.5 rounded bg-amber-500 text-white text-[10px] font-black uppercase tracking-widest hover:bg-amber-600 disabled:opacity-50"
+                  >
+                    Relancer
+                  </button>
+                  {canEditStatus && (
+                    <>
+                      <button
+                        disabled={!!busy}
+                        onClick={() => bulkStatus(visibleSelected, 'suspended')}
+                        className="px-3 py-1.5 rounded border border-red-300 bg-white text-red-600 text-[10px] font-black uppercase tracking-widest hover:bg-red-50 disabled:opacity-50"
+                      >
+                        Suspendre
+                      </button>
+                      <button
+                        disabled={!!busy}
+                        onClick={() => bulkStatus(visibleSelected, 'active')}
+                        className="px-3 py-1.5 rounded border border-green-300 bg-white text-green-700 text-[10px] font-black uppercase tracking-widest hover:bg-green-50 disabled:opacity-50"
+                      >
+                        Réactiver
+                      </button>
+                    </>
+                  )}
+                  <button
+                    disabled={!!busy}
+                    onClick={() => bulkStatus(visibleSelected, 'archived')}
+                    className="px-3 py-1.5 rounded border border-slate-300 bg-white text-slate-700 text-[10px] font-black uppercase tracking-widest hover:bg-slate-50 disabled:opacity-50"
+                  >
+                    Archiver
+                  </button>
+                </>
+              )}
+              {showArchived && (
+                <button
+                  disabled={!!busy}
+                  onClick={() => bulkStatus(visibleSelected, 'active')}
+                  className="px-3 py-1.5 rounded bg-green-600 text-white text-[10px] font-black uppercase tracking-widest hover:bg-green-700 disabled:opacity-50"
+                >
+                  Restaurer
+                </button>
+              )}
+              <button
+                onClick={() => setSelected(new Set())}
+                className="ml-auto text-[10px] font-black uppercase tracking-widest text-aaj-gray hover:text-aaj-dark flex items-center gap-1"
+              >
+                <X size={12} /> Annuler
+              </button>
+            </div>
+          )}
+
+          {/* Mobile : cartes */}
+          <div className="md:hidden space-y-3">
+            {filtered.length === 0 && (
+              <p className="p-8 text-center text-[11px] font-black uppercase tracking-widest text-aaj-gray border border-aaj-border rounded">
+                Aucun membre ne correspond aux filtres.
+              </p>
+            )}
+            {filtered.map((m) => (
+              <div
+                key={m.uid}
+                className={`border rounded p-3 space-y-3 ${
+                  selected.has(m.uid)
+                    ? 'border-aaj-royal bg-blue-50/40'
+                    : 'border-aaj-border bg-white'
+                } ${m.status === 'archived' ? 'opacity-80' : ''}`}
+              >
+                <div className="flex items-start gap-3">
+                  <input
+                    type="checkbox"
+                    checked={selected.has(m.uid)}
+                    onChange={() => toggleOne(m.uid)}
+                    className="w-4 h-4 mt-2.5 accent-aaj-royal flex-shrink-0"
+                    aria-label={`Sélectionner ${m.displayName}`}
+                  />
+                  <Avatar m={m} />
+                  <button
+                    type="button"
+                    onClick={() => onEdit(m)}
+                    className="min-w-0 text-left flex-1"
+                  >
+                    <p className="text-sm font-black uppercase tracking-tight break-words">
+                      {m.displayName}
+                    </p>
+                    <p className="text-[10px] text-aaj-gray font-bold uppercase tracking-widest break-all">
+                      {m.email}
+                    </p>
+                    {(m.mobile || m.phone) && (
+                      <p className="text-[11px] font-bold text-aaj-dark">{m.mobile || m.phone}</p>
+                    )}
+                    <p className="text-[10px] font-bold text-aaj-gray">
+                      {[m.category, m.city].filter(Boolean).join(' · ')}
+                    </p>
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  <StatusBadge m={m} />
+                  <TrialBadge m={m} />
+                </div>
+                <CotisationCell m={m} />
+                <div className="border-t border-aaj-border pt-2">
+                  <RowActions m={m} />
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* Bureau : tableau */}
+          <div className="hidden md:block border border-aaj-border rounded overflow-x-auto">
+            <table className="w-full text-left border-collapse min-w-[900px]">
+              <thead className="bg-slate-50 border-b border-aaj-border">
+                <tr>
+                  <th className="p-4 w-10">
                     <input
                       type="checkbox"
-                      checked={selected.has(m.uid)}
-                      onChange={() => toggleOne(m.uid)}
+                      checked={allVisibleSelected}
+                      onChange={toggleAllVisible}
                       className="w-4 h-4 accent-aaj-royal"
-                      aria-label={`Sélectionner ${m.displayName}`}
+                      aria-label="Tout sélectionner"
                     />
-                  </td>
-                  <td className="p-4">
-                    <div className="flex items-center gap-3">
-                      <Avatar m={m} />
-                      <div className="min-w-0">
-                        <p className="text-sm font-black uppercase tracking-tight">
-                          {m.displayName}
-                        </p>
-                        <p className="text-[10px] text-aaj-gray font-bold uppercase tracking-widest">
-                          {m.email}
-                        </p>
-                        <div className="flex flex-wrap gap-1.5 mt-1 empty:hidden">
-                          <StatusBadge m={m} />
-                          <TrialBadge m={m} />
-                        </div>
-                      </div>
-                    </div>
-                  </td>
-                  <td className="p-4 text-xs font-bold text-aaj-dark whitespace-nowrap">
-                    {m.mobile || m.phone || <span className="text-aaj-gray/60">—</span>}
-                  </td>
-                  <td className="p-4">
-                    <p className="text-[11px] font-bold text-aaj-dark">{m.category || '—'}</p>
-                    {m.city && <p className="text-[10px] font-bold text-aaj-gray">{m.city}</p>}
-                  </td>
-                  <td className="p-4" onClick={(e) => e.stopPropagation()}>
-                    <CotisationCell m={m} />
-                  </td>
-                  <td className="p-4" onClick={(e) => e.stopPropagation()}>
-                    <RowActions m={m} />
-                  </td>
+                  </th>
+                  {(
+                    [
+                      { key: 'name', label: 'Architecte' },
+                      { key: null, label: 'Téléphone' },
+                      { key: 'category', label: 'Catégorie · Ville' },
+                      { key: 'cotisation', label: 'Cotisation' },
+                    ] as const
+                  ).map(({ key, label }) => {
+                    if (!key)
+                      return (
+                        <th
+                          key={label}
+                          className="p-4 text-[10px] font-black uppercase tracking-widest text-aaj-gray"
+                        >
+                          {label}
+                        </th>
+                      );
+                    const active = prefs.sort.key === key;
+                    const Icon = !active
+                      ? ArrowUpDown
+                      : prefs.sort.dir === 'asc'
+                        ? ArrowUp
+                        : ArrowDown;
+                    return (
+                      <th
+                        key={key}
+                        className="p-4 text-[10px] font-black uppercase tracking-widest text-aaj-gray"
+                      >
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setPref(
+                              'sort',
+                              prefs.sort.key === key
+                                ? { key, dir: prefs.sort.dir === 'asc' ? 'desc' : 'asc' }
+                                : { key, dir: 'asc' }
+                            )
+                          }
+                          className={`flex items-center gap-1.5 hover:text-aaj-royal transition-colors ${active ? 'text-aaj-royal' : ''}`}
+                          aria-label={`Trier par ${label}`}
+                        >
+                          <span>{label}</span>
+                          <Icon size={12} className={active ? 'opacity-100' : 'opacity-40'} />
+                        </button>
+                      </th>
+                    );
+                  })}
+                  <th className="p-4 text-[10px] font-black uppercase tracking-widest text-aaj-gray text-right">
+                    Actions
+                  </th>
                 </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
+              </thead>
+              <tbody className="divide-y divide-aaj-border">
+                {filtered.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={6}
+                      className="p-10 text-center text-[11px] font-black uppercase tracking-widest text-aaj-gray"
+                    >
+                      Aucun membre ne correspond aux filtres.
+                    </td>
+                  </tr>
+                ) : (
+                  filtered.map((m) => (
+                    <tr
+                      key={m.uid}
+                      onClick={() => onEdit(m)}
+                      className={`transition-colors cursor-pointer ${
+                        selected.has(m.uid)
+                          ? 'bg-blue-50/50'
+                          : m.status === 'archived'
+                            ? 'bg-slate-50/30 opacity-70 hover:opacity-100 hover:bg-slate-100/50'
+                            : 'hover:bg-slate-50/50'
+                      }`}
+                    >
+                      <td className="p-4" onClick={(e) => e.stopPropagation()}>
+                        <input
+                          type="checkbox"
+                          checked={selected.has(m.uid)}
+                          onChange={() => toggleOne(m.uid)}
+                          className="w-4 h-4 accent-aaj-royal"
+                          aria-label={`Sélectionner ${m.displayName}`}
+                        />
+                      </td>
+                      <td className="p-4">
+                        <div className="flex items-center gap-3">
+                          <Avatar m={m} />
+                          <div className="min-w-0">
+                            <p className="text-sm font-black uppercase tracking-tight">
+                              {m.displayName}
+                            </p>
+                            <p className="text-[10px] text-aaj-gray font-bold uppercase tracking-widest">
+                              {m.email}
+                            </p>
+                            <div className="flex flex-wrap gap-1.5 mt-1 empty:hidden">
+                              <StatusBadge m={m} />
+                              <TrialBadge m={m} />
+                            </div>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="p-4 text-xs font-bold text-aaj-dark whitespace-nowrap">
+                        {m.mobile || m.phone || <span className="text-aaj-gray/60">—</span>}
+                      </td>
+                      <td className="p-4">
+                        <p className="text-[11px] font-bold text-aaj-dark">{m.category || '—'}</p>
+                        {m.city && <p className="text-[10px] font-bold text-aaj-gray">{m.city}</p>}
+                      </td>
+                      <td className="p-4" onClick={(e) => e.stopPropagation()}>
+                        <CotisationCell m={m} />
+                      </td>
+                      <td className="p-4" onClick={(e) => e.stopPropagation()}>
+                        <RowActions m={m} />
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
 
-      {!showArchived && technicalAccounts.length > 0 && (
-        <div className="border border-aaj-border rounded p-4 bg-slate-50/50 space-y-3">
-          <p className="text-[10px] font-black uppercase tracking-widest text-aaj-gray">
-            Comptes techniques — non adhérents, sans cotisation ({technicalAccounts.length})
-          </p>
-          <ul className="divide-y divide-aaj-border">
-            {technicalAccounts.map((acc) => (
-              <li key={acc.uid} className="flex items-center justify-between gap-3 py-2">
-                <div className="min-w-0">
-                  <p className="text-sm font-black uppercase tracking-tight truncate">
-                    {acc.displayName}
-                  </p>
-                  <p className="text-[10px] text-aaj-gray font-bold uppercase tracking-widest truncate">
-                    {acc.email} · {acc.role === 'super-admin' ? 'Super admin' : "Agent d'administration"}
-                  </p>
-                </div>
-                <button
-                  onClick={() => onEdit(acc)}
-                  className="text-[10px] font-black text-aaj-royal uppercase tracking-widest hover:underline px-3 flex-shrink-0"
-                >
-                  Éditer
-                </button>
-              </li>
-            ))}
-          </ul>
-        </div>
+          {!showArchived && technicalAccounts.length > 0 && (
+            <div className="border border-aaj-border rounded p-4 bg-slate-50/50 space-y-3">
+              <p className="text-[10px] font-black uppercase tracking-widest text-aaj-gray">
+                Comptes techniques — non adhérents, sans cotisation ({technicalAccounts.length})
+              </p>
+              <ul className="divide-y divide-aaj-border">
+                {technicalAccounts.map((acc) => (
+                  <li key={acc.uid} className="flex items-center justify-between gap-3 py-2">
+                    <div className="min-w-0">
+                      <p className="text-sm font-black uppercase tracking-tight truncate">
+                        {acc.displayName}
+                      </p>
+                      <p className="text-[10px] text-aaj-gray font-bold uppercase tracking-widest truncate">
+                        {acc.email} ·{' '}
+                        {acc.role === 'super-admin' ? 'Super admin' : "Agent d'administration"}
+                      </p>
+                    </div>
+                    <button
+                      onClick={() => onEdit(acc)}
+                      className="text-[10px] font-black text-aaj-royal uppercase tracking-widest hover:underline px-3 flex-shrink-0"
+                    >
+                      Éditer
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </>
+      )}
+
+      {payTargets && (
+        <PaymentModal
+          title={
+            payTargets.length === 1
+              ? `Cotisation ${year} — ${payTargets[0].displayName}`
+              : `Cotisation ${year} — ${payTargets.length} adhérents`
+          }
+          suggestedAmount={payTargets.length === 1 ? lastKnownAmount(payTargets[0]) : undefined}
+          defaultReceivedBy={currentUserName}
+          onCancel={() => setPayTargets(null)}
+          onConfirm={(p) => {
+            const todo = payTargets;
+            setPayTargets(null);
+            void applyPayment(todo, p);
+          }}
+        />
+      )}
+      {importOpen && (
+        <ImportModal
+          members={allUsers.filter((m) => !NON_MEMBER_ROLES.includes(m.role))}
+          year={year}
+          onCancel={() => setImportOpen(false)}
+          onApply={applyImport}
+        />
       )}
     </div>
   );

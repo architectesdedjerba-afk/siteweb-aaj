@@ -2573,6 +2573,7 @@ export const MemberSpacePage = () => {
                       villesList={villesList}
                       can={can}
                       currentUid={user?.uid}
+                      currentUserName={userProfile?.displayName}
                       approvingApplicationId={approvingApplicationId}
                       onApproveApplication={handleApproveApplication}
                       onGrantTrialApplication={handleGrantTrialApplication}

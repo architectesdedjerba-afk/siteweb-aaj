@@ -105,6 +105,11 @@ try {
         handle_pau($method, array_slice($segments, 1));
     }
 
+    if ($root === 'members') {
+        require __DIR__ . '/endpoints/members.php';
+        handle_members($method, array_slice($segments, 1));
+    }
+
     if ($root === 'notifications') {
         require __DIR__ . '/endpoints/notifications.php';
         handle_notifications($method, array_slice($segments, 1));
