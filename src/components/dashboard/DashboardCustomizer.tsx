@@ -8,13 +8,24 @@
 // Sert pour la disposition personnelle (Mon profil) comme pour la
 // disposition par défaut fixée par l'administration (Paramètres).
 
-import { useEffect, useState } from 'react';
-import { ArrowDown, ArrowUp, Check, GripVertical, Loader2, RotateCcw, Save } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Check,
+  Eye,
+  EyeOff,
+  GripVertical,
+  Loader2,
+  RotateCcw,
+  Save,
+} from 'lucide-react';
 import {
   WIDGET_CATALOG,
   WIDGET_SIZE_LABELS,
   normalizeLayout,
   type DashboardLayout,
+  type WidgetId,
   type WidgetSize,
 } from '../../lib/dashboardLayout';
 import type { NavItem } from '../memberspace/memberNav';
@@ -23,11 +34,14 @@ const CATALOG_BY_ID = new Map(WIDGET_CATALOG.map((w) => [w.id, w]));
 
 interface DashboardCustomizerProps {
   value: DashboardLayout;
-  onChange: (layout: DashboardLayout) => void;
+  /** `changedId` : le widget concerné par la modification, s'il y en a un. */
+  onChange: (layout: DashboardLayout, changedId?: WidgetId) => void;
   can: (key: string) => boolean;
   quickLinkOptions: NavItem[];
   /** Mode administrateur : tous les widgets sont proposés, quels que soient les droits. */
   showAll?: boolean;
+  /** Signale le widget survolé / en focus (pour le mettre en évidence dans l'aperçu). */
+  onHighlight?: (id: WidgetId | null) => void;
 }
 
 export const DashboardCustomizer = ({
@@ -36,6 +50,7 @@ export const DashboardCustomizer = ({
   can,
   quickLinkOptions,
   showAll = false,
+  onHighlight,
 }: DashboardCustomizerProps) => {
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [overIndex, setOverIndex] = useState<number | null>(null);
@@ -51,20 +66,23 @@ export const DashboardCustomizer = ({
     const widgets = [...value.widgets];
     const [w] = widgets.splice(from, 1);
     widgets.splice(to, 0, w);
-    onChange({ ...value, widgets });
+    onChange({ ...value, widgets }, w.id);
   };
 
   const patch = (index: number, p: Partial<{ visible: boolean; size: WidgetSize }>) => {
     const widgets = value.widgets.map((w, i) => (i === index ? { ...w, ...p } : w));
-    onChange({ ...value, widgets });
+    onChange({ ...value, widgets }, value.widgets[index].id);
   };
 
   const toggleQuickLink = (id: string) => {
     const has = value.quickLinks.includes(id);
-    onChange({
-      ...value,
-      quickLinks: has ? value.quickLinks.filter((x) => x !== id) : [...value.quickLinks, id],
-    });
+    onChange(
+      {
+        ...value,
+        quickLinks: has ? value.quickLinks.filter((x) => x !== id) : [...value.quickLinks, id],
+      },
+      'quickLinks'
+    );
   };
 
   return (
@@ -102,6 +120,14 @@ export const DashboardCustomizer = ({
                 onDragEnd={() => {
                   setDragIndex(null);
                   setOverIndex(null);
+                }}
+                onMouseEnter={() => onHighlight?.(w.id)}
+                onMouseLeave={() => onHighlight?.(null)}
+                onFocus={() => onHighlight?.(w.id)}
+                onBlur={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                    onHighlight?.(null);
+                  }
                 }}
                 className={`flex flex-wrap items-center gap-3 p-3 rounded-lg border bg-white transition-colors ${
                   overIndex === index && dragIndex !== index
@@ -213,9 +239,86 @@ export const DashboardCustomizer = ({
   );
 };
 
+/** Largeur de référence à laquelle l'accueil est rendu avant réduction. */
+const PREVIEW_DESIGN_WIDTH = 1200;
+
 /**
- * Panneau complet : éditeur + boutons Enregistrer / Rétablir. Garde un
- * brouillon local jusqu'à l'enregistrement.
+ * Rend `children` à la largeur d'un écran de bureau puis le réduit pour
+ * tenir dans la place disponible. Non interactif (inert). Fait défiler
+ * jusqu'au widget mis en évidence.
+ */
+const ScaledPreview = ({
+  children,
+  highlightId,
+  maxHeightClass,
+}: {
+  children: ReactNode;
+  highlightId: WidgetId | null;
+  maxHeightClass: string;
+}) => {
+  const outerRef = useRef<HTMLDivElement>(null);
+  const innerRef = useRef<HTMLDivElement>(null);
+  const [scale, setScale] = useState(0.5);
+  const [height, setHeight] = useState(0);
+
+  useLayoutEffect(() => {
+    const outer = outerRef.current;
+    const inner = innerRef.current;
+    if (!outer || !inner) return;
+    const update = () => {
+      const s = Math.min(1, outer.clientWidth / PREVIEW_DESIGN_WIDTH);
+      setScale(s);
+      setHeight(inner.offsetHeight * s);
+    };
+    update();
+    const ro = new ResizeObserver(update);
+    ro.observe(outer);
+    ro.observe(inner);
+    return () => ro.disconnect();
+  }, []);
+
+  useEffect(() => {
+    const outer = outerRef.current;
+    if (!outer || !highlightId) return;
+    const el = outer.querySelector<HTMLElement>(`[data-widget-id="${highlightId}"]`);
+    if (!el) return;
+    const box = outer.getBoundingClientRect();
+    const r = el.getBoundingClientRect();
+    const margin = 16;
+    if (r.top < box.top + margin) {
+      outer.scrollTo({ top: outer.scrollTop + r.top - box.top - margin, behavior: 'smooth' });
+    } else if (r.bottom > box.bottom - margin) {
+      const delta = Math.min(r.bottom - box.bottom + margin, r.top - box.top - margin);
+      outer.scrollTo({ top: outer.scrollTop + delta, behavior: 'smooth' });
+    }
+  }, [highlightId]);
+
+  return (
+    <div
+      ref={outerRef}
+      className={`relative overflow-y-auto overflow-x-hidden rounded-lg bg-aaj-soft/40 ${maxHeightClass}`}
+    >
+      <div style={{ height }} aria-hidden="true">
+        <div
+          ref={innerRef}
+          inert
+          className="pointer-events-none select-none p-6"
+          style={{
+            width: PREVIEW_DESIGN_WIDTH,
+            transform: `scale(${scale})`,
+            transformOrigin: 'top left',
+          }}
+        >
+          {children}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/**
+ * Panneau complet : éditeur + aperçu en temps réel + boutons Enregistrer /
+ * Rétablir. Garde un brouillon local jusqu'à l'enregistrement.
  */
 export const DashboardSettingsPanel = ({
   title,
@@ -228,6 +331,7 @@ export const DashboardSettingsPanel = ({
   can,
   quickLinkOptions,
   showAll,
+  renderPreview,
 }: {
   title?: string;
   description?: string;
@@ -239,7 +343,17 @@ export const DashboardSettingsPanel = ({
   can: (key: string) => boolean;
   quickLinkOptions: NavItem[];
   showAll?: boolean;
+  /** Rendu de l'accueil pour une disposition donnée (aperçu en temps réel). */
+  renderPreview?: (layout: DashboardLayout, highlightId: WidgetId | null) => ReactNode;
 }) => {
+  const [hovered, setHovered] = useState<WidgetId | null>(null);
+  const [changed, setChanged] = useState<WidgetId | null>(null);
+  const [showPreview, setShowPreview] = useState(true);
+  useEffect(() => {
+    if (!changed) return;
+    const t = setTimeout(() => setChanged(null), 1600);
+    return () => clearTimeout(t);
+  }, [changed]);
   const [draft, setDraft] = useState<DashboardLayout>(() => normalizeLayout(initial));
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState<null | { ok: boolean; text: string }>(null);
@@ -275,16 +389,68 @@ export const DashboardSettingsPanel = ({
           {description && <p className="text-[13px] text-aaj-gray mt-1">{description}</p>}
         </div>
       )}
-      <DashboardCustomizer
-        value={draft}
-        onChange={(l) => {
-          setDraft(l);
-          setStatus(null);
-        }}
-        can={can}
-        quickLinkOptions={quickLinkOptions}
-        showAll={showAll}
-      />
+      {(() => {
+        const editor = (
+          <DashboardCustomizer
+            value={draft}
+            onChange={(l, id) => {
+              setChanged(id ?? null);
+              setDraft(l);
+              setStatus(null);
+            }}
+            can={can}
+            quickLinkOptions={quickLinkOptions}
+            showAll={showAll}
+            onHighlight={setHovered}
+          />
+        );
+        if (!renderPreview) return editor;
+        const highlightId = changed ?? hovered;
+        return (
+          <div className="@container">
+            <div className="flex flex-col-reverse gap-6 @5xl:grid @5xl:grid-cols-[minmax(0,1fr)_minmax(0,0.85fr)] @5xl:items-start">
+              <div className="min-w-0">{editor}</div>
+              <div className="min-w-0 @5xl:sticky @5xl:top-28">
+                <div className="rounded-xl border border-aaj-border bg-white p-3">
+                  <div className="flex items-center justify-between gap-3 px-1 pb-3">
+                    <h3 className="text-[14px] font-bold text-aaj-dark flex items-center gap-2">
+                      <span className="relative flex w-2.5 h-2.5" aria-hidden="true">
+                        <span className="absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-60 animate-ping" />
+                        <span className="relative inline-flex w-2.5 h-2.5 rounded-full bg-emerald-500" />
+                      </span>
+                      Aperçu en temps réel
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => setShowPreview((v) => !v)}
+                      aria-expanded={showPreview}
+                      className="h-8 inline-flex items-center gap-1.5 px-2.5 rounded-md text-[12px] font-semibold text-aaj-gray hover:text-aaj-dark hover:bg-slate-100"
+                    >
+                      {showPreview ? <EyeOff size={14} /> : <Eye size={14} />}
+                      {showPreview ? 'Masquer' : 'Afficher'}
+                    </button>
+                  </div>
+                  {showPreview && (
+                    <>
+                      <ScaledPreview
+                        highlightId={highlightId}
+                        maxHeightClass="max-h-[45vh] @5xl:max-h-[calc(100vh-15rem)]"
+                      >
+                        {renderPreview(draft, highlightId)}
+                      </ScaledPreview>
+                      <p className="text-[11px] text-aaj-gray px-1 pt-2">
+                        {dirty
+                          ? 'Modifications non enregistrées — l’aperçu montre votre brouillon.'
+                          : 'Disposition actuellement enregistrée.'}
+                      </p>
+                    </>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
       <div className="flex flex-wrap items-center gap-3 pt-4 border-t border-aaj-border">
         <button
           type="button"
