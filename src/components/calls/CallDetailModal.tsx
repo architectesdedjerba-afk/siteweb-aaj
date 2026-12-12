@@ -67,6 +67,11 @@ export const CallDetailModal = ({ call, application, canApply, user, userProfile
 
   const activeApplication = application && application.status !== 'withdrawn' ? application : null;
   const accepting = call ? isCallAcceptingApplications(call) : false;
+  const attachments: { fileId: string; fileName?: string }[] = Array.isArray(call?.attachments)
+    ? call.attachments
+    : call?.attachmentFileId
+      ? [{ fileId: call.attachmentFileId, fileName: call.attachmentFileName }]
+      : [];
 
   const applicantName = () =>
     [userProfile?.firstName, userProfile?.lastName].filter(Boolean).join(' ').trim() ||
@@ -172,18 +177,19 @@ export const CallDetailModal = ({ call, application, canApply, user, userProfile
               {call.eligibility && <Section title="Conditions d'éligibilité">{call.eligibility}</Section>}
               {call.requiredDocuments && <Section title="Pièces à fournir">{call.requiredDocuments}</Section>}
 
-              {(call.attachmentFileId || call.externalLink) && (
+              {(attachments.length > 0 || call.externalLink) && (
                 <div className="flex flex-wrap gap-3">
-                  {call.attachmentFileId && (
+                  {attachments.map((a: { fileId: string; fileName?: string }) => (
                     <a
-                      href={fileUrl(call.attachmentFileId)}
+                      key={a.fileId}
+                      href={fileUrl(a.fileId)}
                       target="_blank"
                       rel="noopener noreferrer"
                       className="inline-flex items-center gap-2 border border-aaj-border px-4 py-2 rounded text-[10px] font-black uppercase tracking-widest text-aaj-royal hover:border-aaj-royal"
                     >
-                      <FileText size={13} /> {call.attachmentFileName || 'Règlement / cahier des charges'}
+                      <FileText size={13} /> {a.fileName || 'Règlement / cahier des charges'}
                     </a>
-                  )}
+                  ))}
                   {call.externalLink && (
                     <a
                       href={call.externalLink}

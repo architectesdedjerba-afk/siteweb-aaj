@@ -214,6 +214,26 @@ export const api = {
   deleteFile: (id: string) =>
     http<{ ok: true }>(`/files/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 
+  // ---- appels à candidatures : pré-remplissage par l'IA ----
+  callsAiExtract: (fileIds: string[], categories: string[]) =>
+    http<{
+      ok: true;
+      model: string;
+      skipped: string[];
+      fields: Record<
+        | 'title'
+        | 'category'
+        | 'organizer'
+        | 'location'
+        | 'description'
+        | 'eligibility'
+        | 'requiredDocuments'
+        | 'deadline'
+        | 'externalLink',
+        string
+      >;
+    }>('/calls-ai/extract', { method: 'POST', body: JSON.stringify({ fileIds, categories }) }),
+
   // ---- UNESCO ----
   unesco: {
     geojson: () =>

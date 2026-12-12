@@ -24,6 +24,8 @@ declare(strict_types=1);
  *   GET    /api/files/{id}                        stream/download
  *   DELETE /api/files/{id}                        delete
  *
+ *   POST   /api/calls-ai/extract                  pré-remplissage IA d'un appel
+ *
  *   GET    /api/health
  */
 
@@ -108,6 +110,11 @@ try {
     if ($root === 'members') {
         require __DIR__ . '/endpoints/members.php';
         handle_members($method, array_slice($segments, 1));
+    }
+
+    if ($root === 'calls-ai') {
+        require __DIR__ . '/endpoints/calls_ai.php';
+        handle_calls_ai($method, array_slice($segments, 1));
     }
 
     if ($root === 'notifications') {

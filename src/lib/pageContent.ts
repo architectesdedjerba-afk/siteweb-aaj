@@ -447,32 +447,35 @@ export function mandateYears(mandate: string): string[] {
   return out;
 }
 
-/** Années siégées par un membre (toutes celles du mandat si non précisé). */
+const sortYears = (ys: string[]) => [...new Set(ys)].sort();
+
+/**
+ * Années siégées par un membre : celles cochées dans sa fiche, ou à défaut
+ * toutes celles du mandat.
+ */
 export function memberYears(member: { years?: string[] }, mandate: string): string[] {
-  const all = mandateYears(mandate);
-  return member.years ? all.filter((y) => member.years!.includes(y)) : all;
+  return member.years ? sortYears(member.years) : mandateYears(mandate);
 }
 
 /**
- * Libellé à afficher sous le nom quand la personne n'a pas siégé tout le
- * mandat (ex. « 2025 ») ; vide sinon.
+ * Libellé à afficher sous le nom quand les années de la personne diffèrent
+ * de celles du mandat (ex. « 2025 ») ; vide sinon.
  */
 export function partialYearsLabel(member: { years?: string[] }, mandate: string): string {
+  if (!member.years) return '';
+  const mine = sortYears(member.years);
   const all = mandateYears(mandate);
-  if (!member.years || all.length === 0) return '';
-  const mine = all.filter((y) => member.years!.includes(y));
-  return mine.length === all.length ? '' : mine.join(', ') || '—';
+  if (mine.length === all.length && mine.every((y, i) => y === all[i])) return '';
+  return mine.join(', ') || '—';
 }
 
 /**
- * Le membre siège-t-il l'année en cours ? (vrai si le mandat n'indique pas
- * d'années ou ne couvre pas l'année en cours : on ne masque rien par erreur).
+ * Le membre siège-t-il l'année en cours ? Sans années cochées : vrai (on ne
+ * masque rien par erreur).
  */
-export function sitsThisYear(member: { years?: string[] }, mandate: string, now: Date = new Date()): boolean {
-  const all = mandateYears(mandate);
-  const y = String(now.getFullYear());
-  if (!member.years || !all.includes(y)) return true;
-  return member.years.includes(y);
+export function sitsThisYear(member: { years?: string[] }, _mandate: string, now: Date = new Date()): boolean {
+  if (!member.years) return true;
+  return member.years.includes(String(now.getFullYear()));
 }
 
 export const PAGE_COMITE_DOC = { col: 'config', id: 'pageComite' } as const;
