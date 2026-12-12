@@ -36,13 +36,14 @@ export const LibraryView = ({ docs: libraryDocs }: { docs: any[] }) => {
 
   return (
     <div>
-      <h2 className="text-2xl font-black uppercase tracking-tighter mb-4">
-        Bibliothèque Technique & Légale
-      </h2>
-      <p className="text-sm text-aaj-gray font-medium uppercase tracking-widest max-w-2xl mb-12">
-        Accédez aux documents de référence, plans d&apos;aménagement et cadres
-        contractuels essentiels à votre pratique professionnelle sur l&apos;île.
-      </p>
+      <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1 mb-4">
+        <h2 className="text-2xl font-black uppercase tracking-tighter">
+          Bibliothèque Technique & Légale
+        </h2>
+        <p className="text-xs text-aaj-gray font-medium uppercase tracking-widest">
+          Plans d&apos;aménagement et documents de référence de l&apos;île
+        </p>
+      </div>
 
       <div ref={mapAnchorRef} className="scroll-mt-24">
         <PauExplorer ref={explorerRef} docs={libraryDocs} onCartes={setPauCartes} />
