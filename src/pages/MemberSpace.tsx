@@ -120,6 +120,7 @@ import {
   normalizeLayout,
   saveDashboardDefaults,
   type DashboardLayout,
+  type WidgetId,
 } from '../lib/dashboardLayout';
 import { MemberSidebar, type NavMode } from '../components/memberspace/MemberSidebar';
 import { CommandPalette, type PaletteEntry } from '../components/memberspace/CommandPalette';
@@ -1892,6 +1893,36 @@ export const MemberSpacePage = () => {
     const quickLinkItems = dashboardLayout.quickLinks
       .map((id) => quickLinkOptions.find((it) => it.id === id))
       .filter((it): it is NonNullable<typeof it> => !!it);
+    const renderDashboardPreview = (
+      layout: DashboardLayout,
+      highlightId: WidgetId | null,
+      allWidgets = false
+    ) => (
+      <DashboardOverview
+        preview
+        highlightId={highlightId}
+        layout={layout}
+        firstName={firstName}
+        actions={dashboardActions}
+        membership={membership}
+        newsItems={newsItems}
+        commissionPVs={commissionPVs}
+        commissionColors={commissionColors}
+        liveAds={liveAds}
+        callItems={callItems}
+        jobItems={jobItems}
+        quickLinkItems={layout.quickLinks
+          .map((id) => quickLinkOptions.find((it) => it.id === id))
+          .filter((it): it is NonNullable<typeof it> => !!it)}
+        can={allWidgets ? () => true : can}
+        unescoPendingReview={unescoPendingReview}
+        unescoStatusCounts={unescoStatusCounts}
+        setActiveTab={() => {}}
+        setSelectedCommune={() => {}}
+        setSelectedNews={() => {}}
+        onCustomize={() => {}}
+      />
+    );
     const saveMyLayout = async (layout: DashboardLayout) => {
       if (!user) return;
       const clean = normalizeLayout(layout, dashboardDefaults);
@@ -2533,6 +2564,7 @@ export const MemberSpacePage = () => {
                           onSave={saveMyLayout}
                           can={can}
                           quickLinkOptions={quickLinkOptions}
+                          renderPreview={renderDashboardPreview}
                         />
                       </section>
                     )}
@@ -2627,6 +2659,7 @@ export const MemberSpacePage = () => {
                         can={can}
                         quickLinkOptions={quickLinkOptions}
                         showAll
+                        renderPreview={(layout, hl) => renderDashboardPreview(layout, hl, true)}
                       />
                     </section>
                   </motion.div>
@@ -4178,7 +4211,7 @@ export const MemberSpacePage = () => {
                 role="dialog"
                 aria-modal="true"
                 aria-label="Personnaliser l'écran d'accueil"
-                className="relative w-full max-w-3xl my-4 bg-white rounded-xl shadow-2xl p-5 sm:p-8"
+                className="relative w-full max-w-6xl my-4 bg-white rounded-xl shadow-2xl p-5 sm:p-8"
               >
                 <button
                   type="button"
@@ -4197,6 +4230,7 @@ export const MemberSpacePage = () => {
                   onSaved={() => setCustomizeOpen(false)}
                   can={can}
                   quickLinkOptions={quickLinkOptions}
+                  renderPreview={renderDashboardPreview}
                 />
               </div>
             </div>,
