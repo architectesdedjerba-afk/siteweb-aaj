@@ -117,8 +117,18 @@ function files_upload(): void
     }
 
     $finfo = new finfo(FILEINFO_MIME_TYPE);
-    $mime = (string)$finfo->file($up['tmp_name']);
-    $allowed = $CONFIG['uploads']['allowed_mime'];
+    $mime = files_office_mime((string)$finfo->file($up['tmp_name']), $up['tmp_name'], (string)$up['name']);
+    $allowed = (array)$CONFIG['uploads']['allowed_mime'];
+    // Documents des appels à candidatures : Word et OpenDocument toujours
+    // acceptés, quelle que soit la liste de config.php.
+    if ($folder === 'calls') {
+        $allowed = array_merge($allowed, [
+            'image/jpeg', 'image/png', 'image/gif', 'image/webp', 'application/pdf',
+            'application/msword',
+            'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+            'application/vnd.oasis.opendocument.text',
+        ]);
+    }
     // Commission PVs accept any image/* or PDF — architects often submit a
     // stack of phone photos of the paper PV instead of a scanned PDF.
     $isImageOrPdf = (strpos($mime, 'image/') === 0) || $mime === 'application/pdf';
@@ -180,6 +190,37 @@ function files_upload(): void
         'size' => (int)$up['size'],
         'type' => $mime,
     ]);
+}
+
+/**
+ * Corrige le type détecté des documents bureautiques. Selon la version de
+ * libmagic de l'hébergeur, un .docx est vu comme « application/zip » ou
+ * « application/octet-stream », et un .doc comme « application/CDFV2 » :
+ * on se fie alors à l'extension, après une vérification du contenu.
+ */
+function files_office_mime(string $mime, string $tmpPath, string $name): string
+{
+    $ext = strtolower(pathinfo($name, PATHINFO_EXTENSION));
+    $generic = in_array($mime, ['application/zip', 'application/x-zip-compressed', 'application/octet-stream',
+        'application/encrypted', 'application/CDFV2', 'application/x-ole-storage', 'application/vnd.ms-office'], true);
+    if (!$generic) return $mime;
+    $head = (string)@file_get_contents($tmpPath, false, null, 0, 8);
+    $isZip = str_starts_with($head, "PK\x03\x04");
+    $isOle = str_starts_with($head, "\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1");
+    if ($ext === 'docx' && $isZip) {
+        if (class_exists('ZipArchive')) {
+            $zip = new ZipArchive();
+            if ($zip->open($tmpPath) === true) {
+                $ok = $zip->locateName('word/document.xml') !== false;
+                $zip->close();
+                if (!$ok) return $mime;
+            }
+        }
+        return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+    }
+    if ($ext === 'odt' && $isZip) return 'application/vnd.oasis.opendocument.text';
+    if ($ext === 'doc' && $isOle) return 'application/msword';
+    return $mime;
 }
 
 function files_download(string $id): void
