@@ -106,6 +106,8 @@ export const AdEditorForm = ({
   onSaved,
   submitLabel,
   extraPayload,
+  partnerName,
+  partnerLogo,
 }: {
   initial?: PartnerAd | null;
   onCancel: () => void;
@@ -113,6 +115,9 @@ export const AdEditorForm = ({
   submitLabel: string;
   /** Champs ajoutés au payload (ex. partnerId côté modération). */
   extraPayload?: Record<string, unknown>;
+  /** Identité affichée dans l'aperçu (sinon celle enregistrée sur la pub). */
+  partnerName?: string | null;
+  partnerLogo?: string | null;
 }) => {
   const toast = useToast();
   const [form, setForm] = useState<AdForm>(() =>
@@ -228,8 +233,8 @@ export const AdEditorForm = ({
   const preview: PartnerAd = {
     id: 'preview',
     status: 'pending',
-    partnerName: initial?.partnerName || 'Votre société',
-    partnerLogo: initial?.partnerLogo,
+    partnerName: partnerName || initial?.partnerName || 'Votre société',
+    partnerLogo: partnerLogo || initial?.partnerLogo,
     ...form,
   };
 
@@ -622,6 +627,8 @@ export const PartnerAdsPortal = ({ uid }: { uid: string }) => {
             </p>
           )}
           <AdEditorForm
+            partnerName={partner?.name}
+            partnerLogo={partner?.logoUrl}
             initial={editing === 'new' ? null : editing}
             submitLabel={editing === 'new' ? 'Soumettre à validation' : 'Enregistrer et soumettre'}
             onCancel={() => setEditing(null)}
