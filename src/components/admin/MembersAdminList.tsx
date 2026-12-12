@@ -563,7 +563,9 @@ export function MembersAdminList({
   // ---------------- Rendu ----------------
   const yearOptions = [currentYear - 1, currentYear, currentYear + 1].map(String);
   const selectCls =
-    'w-full px-3 py-2.5 border border-aaj-border rounded text-[10px] font-black uppercase tracking-widest bg-white focus:outline-none focus:ring-2 focus:ring-aaj-royal/30 focus:border-aaj-royal';
+    'flex-none pl-2.5 pr-7 py-2 border border-aaj-border rounded text-[10px] font-black uppercase tracking-widest bg-white focus:outline-none focus:ring-2 focus:ring-aaj-royal/30 focus:border-aaj-royal';
+  const toolBtn =
+    'px-3 py-2 rounded border text-[10px] font-black uppercase tracking-widest transition-colors flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50';
   const linkBtn = 'text-[10px] font-black uppercase tracking-widest hover:underline px-2 py-1';
 
   const TrialBadge = ({ m }: { m: any }) => {
@@ -866,154 +868,150 @@ export function MembersAdminList({
 
       {view === 'list' && (
         <>
-          {/* Recherche & filtres */}
-          <div className="border border-aaj-border rounded p-3 sm:p-4 bg-slate-50/50 space-y-3">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3">
-              <div className="sm:col-span-2 lg:col-span-4 relative">
-                <Search
-                  size={14}
-                  className="absolute left-3 top-1/2 -translate-y-1/2 text-aaj-gray pointer-events-none"
-                />
-                <input
-                  type="text"
-                  value={prefs.search}
-                  onChange={(e) => setPref('search', e.target.value)}
-                  placeholder="Nom, email, matricule, téléphone…"
-                  className="w-full pl-9 pr-9 py-2.5 border border-aaj-border rounded text-xs font-bold tracking-wide bg-white focus:outline-none focus:ring-2 focus:ring-aaj-royal/30 focus:border-aaj-royal placeholder:text-aaj-gray/70"
-                />
-                {prefs.search && (
-                  <button
-                    onClick={() => setPref('search', '')}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-aaj-gray hover:text-aaj-dark"
-                    title="Effacer la recherche"
-                  >
-                    <X size={12} />
-                  </button>
-                )}
-              </div>
-              <div className="lg:col-span-2">
-                <select
-                  value={year}
-                  onChange={(e) => setYear(e.target.value)}
-                  className={selectCls}
-                  title="Année de cotisation affichée"
-                >
-                  {yearOptions.map((y) => (
-                    <option key={y} value={y}>
-                      Année : {y}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="lg:col-span-2">
-                <select
-                  value={prefs.cotisation}
-                  onChange={(e) => setPref('cotisation', e.target.value as Prefs['cotisation'])}
-                  className={selectCls}
-                >
-                  <option value="all">Cotisation : Toutes</option>
-                  <option value="paid">Payée ({year})</option>
-                  <option value="unpaid">Non payée ({year})</option>
-                  <option value="lapsed">
-                    Payée {Number(year) - 1}, pas {year}
-                  </option>
-                </select>
-              </div>
-              <div className="lg:col-span-2">
-                <select
-                  value={prefs.status}
-                  onChange={(e) => setPref('status', e.target.value as Prefs['status'])}
-                  className={selectCls}
-                  disabled={showArchived}
-                >
-                  <option value="all">Statut : Tous</option>
-                  <option value="active">Actifs</option>
-                  <option value="suspended">Suspendus</option>
-                </select>
-              </div>
-              <div className="lg:col-span-2">
-                <select
-                  value={prefs.trial}
-                  onChange={(e) => setPref('trial', e.target.value as TrialFilter)}
-                  className={selectCls}
-                >
-                  <option value="all">Essai 24h : Tous</option>
-                  <option value="pre-use">Pas encore connecté</option>
-                  <option value="in-trial">Essai en cours</option>
-                  <option value="expired">Essai expiré</option>
-                  <option value="none">Sans essai</option>
-                </select>
-              </div>
-              <div className="lg:col-span-3">
-                <select
-                  value={prefs.category}
-                  onChange={(e) => setPref('category', e.target.value)}
-                  className={selectCls}
-                >
-                  <option value="all">Catégorie : Toutes</option>
-                  {memberTypes.map((t) => (
-                    <option key={t.letter} value={t.label}>
-                      {t.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="lg:col-span-3">
-                <select
-                  value={prefs.city}
-                  onChange={(e) => setPref('city', e.target.value)}
-                  className={selectCls}
-                >
-                  <option value="all">Ville : Toutes</option>
-                  {villes.map((v) => (
-                    <option key={v} value={v}>
-                      {v}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="sm:col-span-2 lg:col-span-6 flex flex-wrap items-center justify-end gap-2">
-                {filtersActive && (
-                  <button
-                    onClick={() => setPrefs((p) => ({ ...DEFAULT_PREFS, sort: p.sort }))}
-                    className="text-[10px] font-black uppercase tracking-widest text-aaj-royal hover:underline flex items-center gap-1 px-2"
-                  >
-                    <X size={12} /> Réinitialiser les filtres
-                  </button>
-                )}
-                {!showArchived && unpaidVisible.length > 0 && (
-                  <button
-                    onClick={() => sendReminder(unpaidVisible)}
-                    disabled={!!busy}
-                    className="px-3 py-2.5 rounded border border-amber-300 bg-amber-50 text-amber-800 text-[10px] font-black uppercase tracking-widest hover:bg-amber-100 transition-colors flex items-center gap-2 disabled:opacity-50"
-                    title={`Rappel e-mail aux adhérents affichés dont la cotisation ${year} n'est pas payée`}
-                  >
-                    {busy === 'remind' ? (
-                      <Loader2 size={12} className="animate-spin" />
-                    ) : (
-                      <Bell size={12} />
-                    )}
-                    Relancer les non-payés ({unpaidVisible.length})
-                  </button>
-                )}
-                {!showArchived && (
-                  <button
-                    onClick={() => setImportOpen(true)}
-                    className="px-3 py-2.5 rounded border border-aaj-border bg-white text-aaj-dark text-[10px] font-black uppercase tracking-widest hover:border-aaj-royal hover:text-aaj-royal transition-colors flex items-center gap-2"
-                    title={`Importer des paiements ${year} depuis un fichier Excel ou CSV`}
-                  >
-                    <Upload size={12} /> Importer
-                  </button>
-                )}
+          {/* Recherche, filtres et actions — une seule ligne sur grand écran */}
+          <div className="border border-aaj-border rounded p-2.5 bg-slate-50/50 flex flex-wrap xl:flex-nowrap items-center gap-2">
+            <div className="relative flex-1 min-w-[220px]">
+              <Search
+                size={14}
+                className="absolute left-3 top-1/2 -translate-y-1/2 text-aaj-gray pointer-events-none"
+              />
+              <input
+                type="text"
+                value={prefs.search}
+                onChange={(e) => setPref('search', e.target.value)}
+                placeholder="Nom, email, matricule, tél…"
+                className="w-full pl-9 pr-8 py-2 border border-aaj-border rounded text-xs font-bold tracking-wide bg-white focus:outline-none focus:ring-2 focus:ring-aaj-royal/30 focus:border-aaj-royal placeholder:text-aaj-gray/70"
+              />
+              {prefs.search && (
                 <button
-                  onClick={exportCsv}
-                  disabled={filtered.length === 0}
-                  className="px-3 py-2.5 rounded border border-aaj-border bg-white text-aaj-dark text-[10px] font-black uppercase tracking-widest hover:border-aaj-royal hover:text-aaj-royal transition-colors flex items-center gap-2 disabled:opacity-50"
-                  title="Exporter la liste affichée (filtres appliqués) — s'ouvre dans Excel"
+                  onClick={() => setPref('search', '')}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-aaj-gray hover:text-aaj-dark"
+                  title="Effacer la recherche"
                 >
-                  <Download size={12} /> Exporter Excel ({filtered.length})
+                  <X size={12} />
                 </button>
-              </div>
+              )}
+            </div>
+            <select
+              value={year}
+              onChange={(e) => setYear(e.target.value)}
+              className={`${selectCls} w-[90px]`}
+              title="Année de cotisation affichée"
+            >
+              {yearOptions.map((y) => (
+                <option key={y} value={y}>
+                  {y}
+                </option>
+              ))}
+            </select>
+            <select
+              value={prefs.cotisation}
+              onChange={(e) => setPref('cotisation', e.target.value as Prefs['cotisation'])}
+              className={`${selectCls} w-[140px]`}
+              title="Filtrer par cotisation"
+            >
+              <option value="all">Cotisation</option>
+              <option value="paid">Payée {year}</option>
+              <option value="unpaid">Non payée {year}</option>
+              <option value="lapsed">
+                Payée {Number(year) - 1}, pas {year}
+              </option>
+            </select>
+            <select
+              value={prefs.status}
+              onChange={(e) => setPref('status', e.target.value as Prefs['status'])}
+              className={`${selectCls} w-[110px]`}
+              disabled={showArchived}
+              title="Filtrer par statut du compte"
+            >
+              <option value="all">Statut</option>
+              <option value="active">Actifs</option>
+              <option value="suspended">Suspendus</option>
+            </select>
+            <select
+              value={prefs.trial}
+              onChange={(e) => setPref('trial', e.target.value as TrialFilter)}
+              className={`${selectCls} w-[125px]`}
+              title="Filtrer par essai 24h"
+            >
+              <option value="all">Essai 24h</option>
+              <option value="pre-use">Pas encore connecté</option>
+              <option value="in-trial">Essai en cours</option>
+              <option value="expired">Essai expiré</option>
+              <option value="none">Sans essai</option>
+            </select>
+            <select
+              value={prefs.category}
+              onChange={(e) => setPref('category', e.target.value)}
+              className={`${selectCls} w-[140px]`}
+              title="Filtrer par catégorie"
+            >
+              <option value="all">Catégorie</option>
+              {memberTypes.map((t) => (
+                <option key={t.letter} value={t.label}>
+                  {t.label}
+                </option>
+              ))}
+            </select>
+            {/* Ville : seulement si des fiches en renseignent une. */}
+            {(prefs.city !== 'all' || members.some((m) => m.city)) && (
+              <select
+                value={prefs.city}
+                onChange={(e) => setPref('city', e.target.value)}
+                className={`${selectCls} w-[120px]`}
+                title="Filtrer par ville"
+              >
+                <option value="all">Ville</option>
+                {villes.map((v) => (
+                  <option key={v} value={v}>
+                    {v}
+                  </option>
+                ))}
+              </select>
+            )}
+            {filtersActive && (
+              <button
+                onClick={() => setPrefs((p) => ({ ...DEFAULT_PREFS, sort: p.sort }))}
+                className="p-2 rounded text-aaj-royal hover:bg-blue-50"
+                title="Réinitialiser les filtres"
+                aria-label="Réinitialiser les filtres"
+              >
+                <X size={14} />
+              </button>
+            )}
+            <div className="flex items-center gap-2 ml-auto">
+              {!showArchived && unpaidVisible.length > 0 && (
+                <button
+                  onClick={() => sendReminder(unpaidVisible)}
+                  disabled={!!busy}
+                  className={`${toolBtn} border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100`}
+                  title={`Rappel e-mail aux adhérents affichés dont la cotisation ${year} n'est pas payée`}
+                >
+                  {busy === 'remind' ? (
+                    <Loader2 size={12} className="animate-spin" />
+                  ) : (
+                    <Bell size={12} />
+                  )}
+                  Relancer ({unpaidVisible.length})
+                </button>
+              )}
+              {!showArchived && (
+                <button
+                  onClick={() => setImportOpen(true)}
+                  className={`${toolBtn} border-aaj-border bg-white text-aaj-dark hover:border-aaj-royal hover:text-aaj-royal`}
+                  title={`Importer des paiements ${year} depuis un fichier Excel ou CSV`}
+                >
+                  <Upload size={12} /> Importer
+                </button>
+              )}
+              <button
+                onClick={exportCsv}
+                disabled={filtered.length === 0}
+                className={`${toolBtn} border-aaj-border bg-white text-aaj-dark hover:border-aaj-royal hover:text-aaj-royal`}
+                title="Exporter la liste affichée (filtres appliqués) — s'ouvre dans Excel"
+              >
+                <Download size={12} /> Excel ({filtered.length})
+              </button>
             </div>
           </div>
 
