@@ -510,6 +510,20 @@ export const MemberSpacePage = () => {
 
   // Recherche rapide (Ctrl K / ⌘K).
   const [paletteOpen, setPaletteOpen] = useState(false);
+  // Emplacements fournis par la Navbar pour fusionner la barre d'outils de
+  // l'espace adhérent avec la navigation du site (une seule ligne).
+  const [navSlots, setNavSlots] = useState<{ start: HTMLElement; end: HTMLElement } | null>(null);
+  useEffect(() => {
+    const start = document.getElementById('navbar-member-start');
+    const end = document.getElementById('navbar-member-end');
+    setNavSlots((prev) =>
+      start && end
+        ? prev && prev.start === start && prev.end === end
+          ? prev
+          : { start, end }
+        : null,
+    );
+  });
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
@@ -2045,6 +2059,89 @@ export const MemberSpacePage = () => {
       />
     );
 
+    const toolbarStart = (
+      <>
+        <button
+          type="button"
+          onClick={() => setSidebarOpen(true)}
+          aria-label="Ouvrir le menu de l'espace adhérent"
+          title="Menu de l'espace adhérent"
+          className={`relative h-9 shrink-0 inline-flex items-center gap-1.5 px-2.5 rounded-lg border border-aaj-border bg-white text-[13px] font-semibold text-aaj-dark hover:bg-slate-50 ${
+            sidebarPinned ? 'lg:hidden' : ''
+          }`}
+        >
+          <PanelLeftOpen size={16} />
+          <span className="hidden sm:inline">Menu</span>
+          {navBadges.callsToDiscover + adminBadgeTotal > 0 && (
+            <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-red-600 ring-2 ring-white" aria-hidden="true" />
+          )}
+        </button>
+        <span
+          className="hidden sm:block min-w-0 max-w-[11rem] truncate text-[13px] font-bold text-aaj-dark"
+          title={`Espace adhérent — ${userProfile?.displayName || 'Cher Confrère'}`}
+        >
+          {userProfile?.displayName || 'Cher Confrère'}
+        </span>
+        <button
+          type="button"
+          onClick={() => setPaletteOpen(true)}
+          className="hidden 2xl:flex flex-1 min-w-0 max-w-sm h-9 items-center gap-2 px-3 rounded-lg border border-aaj-border bg-slate-50 text-[13px] text-aaj-gray hover:bg-white hover:border-aaj-royal/50"
+        >
+          <Search size={15} aria-hidden="true" />
+          <span className="flex-1 text-left truncate">Rechercher…</span>
+          <kbd className="text-[10px] font-semibold border border-aaj-border rounded px-1.5 py-0.5 bg-white">
+            Ctrl K
+          </kbd>
+        </button>
+        <button
+          type="button"
+          onClick={() => setPaletteOpen(true)}
+          aria-label="Rechercher (Ctrl K)"
+          title="Rechercher (Ctrl K)"
+          className="2xl:hidden w-9 h-9 shrink-0 rounded-lg border border-aaj-border flex items-center justify-center text-aaj-dark hover:bg-slate-50"
+        >
+          <Search size={16} />
+        </button>
+      </>
+    );
+
+    const toolbarEnd = (
+      <>
+        <span
+          className={`hidden 2xl:inline-flex items-center h-7 px-2.5 rounded-full border text-[11px] font-semibold whitespace-nowrap ${
+            membership.tone === 'ok'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
+              : membership.tone === 'warn'
+                ? 'bg-amber-50 border-amber-200 text-amber-800'
+                : membership.tone === 'bad'
+                  ? 'bg-red-50 border-red-200 text-red-700'
+                  : 'bg-aaj-soft border-aaj-royal/20 text-aaj-royal'
+          }`}
+        >
+          {membership.tone === 'neutral' ? roleLabel : membership.statusLabel}
+        </span>
+        {!isMobileApp() && (
+          <Link
+            to="/application"
+            aria-label="Application mobile"
+            title="Application mobile"
+            className="hidden sm:flex w-9 h-9 rounded-lg border border-aaj-border items-center justify-center text-aaj-dark hover:border-aaj-royal hover:text-aaj-royal"
+          >
+            <Smartphone size={16} aria-hidden="true" />
+          </Link>
+        )}
+        <button
+          type="button"
+          onClick={handleLogout}
+          aria-label="Se déconnecter"
+          title="Se déconnecter"
+          className="w-9 h-9 rounded-lg border border-aaj-border flex items-center justify-center text-red-600 hover:bg-red-50 transition-colors"
+        >
+          <LogOut size={16} />
+        </button>
+      </>
+    );
+
     return (
       <div className="pt-16 min-h-screen bg-white">
         {mustChangePassword && (
@@ -2252,83 +2349,19 @@ export const MemberSpacePage = () => {
               )}
             </div>
           )}
-          {/* En-tête compact : menu (mobile), recherche, statut, actions */}
-          <div className="flex items-center gap-3 mb-6 pb-4 border-b border-aaj-border flex-wrap">
-            <button
-              type="button"
-              onClick={() => setSidebarOpen(true)}
-              aria-label="Ouvrir le menu de l'espace adhérent"
-              className={`h-10 inline-flex items-center gap-2 px-3 rounded-lg border border-aaj-border bg-white text-[13px] font-semibold text-aaj-dark hover:bg-slate-50 ${
-                sidebarPinned ? 'lg:hidden' : ''
-              }`}
-            >
-              <PanelLeftOpen size={16} /> Menu
-              {navBadges.callsToDiscover + adminBadgeTotal > 0 && (
-                <span className="w-2 h-2 rounded-full bg-red-600" aria-hidden="true" />
-              )}
-            </button>
-            <div className="min-w-0">
-              <span className="block text-[11px] font-bold uppercase tracking-[0.12em] text-aaj-royal">
-                Espace adhérent
-              </span>
-              <span className="block text-[15px] font-bold text-aaj-dark truncate">
-                {userProfile?.displayName || 'Cher Confrère'}
-              </span>
+          {/* Barre d'outils (menu, recherche, statut, actions) : injectée dans
+              la Navbar quand elle fournit ses emplacements, sinon affichée ici. */}
+          {navSlots ? (
+            <>
+              {createPortal(toolbarStart, navSlots.start)}
+              {createPortal(toolbarEnd, navSlots.end)}
+            </>
+          ) : (
+            <div className="flex items-center gap-2 mb-6 pb-3 border-b border-aaj-border">
+              <div className="flex-1 min-w-0 flex items-center gap-2">{toolbarStart}</div>
+              {toolbarEnd}
             </div>
-            <button
-              type="button"
-              onClick={() => setPaletteOpen(true)}
-              className="hidden md:flex flex-1 max-w-md mx-auto h-10 items-center gap-2 px-3 rounded-lg border border-aaj-border bg-slate-50 text-[13px] text-aaj-gray hover:bg-white hover:border-aaj-royal/50"
-            >
-              <Search size={15} aria-hidden="true" />
-              <span className="flex-1 text-left">Rechercher une rubrique, une action…</span>
-              <kbd className="text-[10px] font-semibold border border-aaj-border rounded px-1.5 py-0.5 bg-white">
-                Ctrl K
-              </kbd>
-            </button>
-            <div className="ml-auto flex items-center gap-2 sm:gap-3">
-              <span
-                className={`hidden sm:inline-flex items-center gap-1.5 h-8 px-3 rounded-full border text-[12px] font-semibold ${
-                  membership.tone === 'ok'
-                    ? 'bg-emerald-50 border-emerald-200 text-emerald-700'
-                    : membership.tone === 'warn'
-                      ? 'bg-amber-50 border-amber-200 text-amber-800'
-                      : membership.tone === 'bad'
-                        ? 'bg-red-50 border-red-200 text-red-700'
-                        : 'bg-aaj-soft border-aaj-royal/20 text-aaj-royal'
-                }`}
-              >
-                {membership.tone === 'neutral' ? roleLabel : membership.statusLabel}
-              </span>
-              <button
-                type="button"
-                onClick={() => setPaletteOpen(true)}
-                aria-label="Rechercher"
-                className="md:hidden w-10 h-10 rounded-lg border border-aaj-border flex items-center justify-center text-aaj-dark"
-              >
-                <Search size={17} />
-              </button>
-              {!isMobileApp() && (
-                <Link
-                  to="/application"
-                  title="Application mobile"
-                  className="h-10 inline-flex items-center gap-2 px-3 rounded-lg border border-aaj-border text-[13px] font-semibold text-aaj-dark hover:border-aaj-royal hover:text-aaj-royal"
-                >
-                  <Smartphone size={16} aria-hidden="true" />
-                  <span className="hidden xl:inline">Application mobile</span>
-                </Link>
-              )}
-              <button
-                type="button"
-                onClick={handleLogout}
-                aria-label="Se déconnecter"
-                title="Se déconnecter"
-                className="w-10 h-10 rounded-lg border border-aaj-border flex items-center justify-center text-red-600 hover:bg-red-50 transition-colors"
-              >
-                <LogOut size={17} />
-              </button>
-            </div>
-          </div>
+          )}
 
           <div className="flex gap-8 xl:gap-10 items-start">
             {/* Barre latérale fixe sur grand écran quand elle est épinglée ;
