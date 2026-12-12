@@ -9,11 +9,16 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import {
   ArrowLeft,
+  Building2,
+  CalendarClock,
   CheckCircle2,
   Clock,
   Download,
   FileText,
+  LayoutGrid,
+  List,
   Loader2,
+  MapPin,
   Mail,
   Megaphone,
   Paperclip,
@@ -595,6 +600,17 @@ export const CallsAdmin = ({ calls, applications, user, userProfile, onChanged, 
   }, []);
   const [viewCallId, setViewCallId] = useState<string | null>(null);
   const [appFilter, setAppFilter] = useState<'all' | ApplicationStatus>('all');
+  const [view, setView] = useState<'cards' | 'list'>(() =>
+    typeof window !== 'undefined' && window.localStorage.getItem('aaj.callsAdmin.view') === 'list' ? 'list' : 'cards'
+  );
+  const changeView = (v: 'cards' | 'list') => {
+    setView(v);
+    try {
+      window.localStorage.setItem('aaj.callsAdmin.view', v);
+    } catch {
+      /* stockage indisponible */
+    }
+  };
 
   const appsFor = (callId: string) => applications.filter((a) => a.callId === callId);
   const pending = applications.filter((a) => a.status === 'submitted');
@@ -765,13 +781,150 @@ export const CallsAdmin = ({ calls, applications, user, userProfile, onChanged, 
       </section>
 
       <section className="space-y-4">
-        <h3 className="text-[10px] font-black uppercase tracking-[3px] text-aaj-royal flex items-center gap-2">
-          <FileText size={12} /> Tous les appels
-        </h3>
+        <div className="flex items-center justify-between gap-4">
+          <h3 className="text-[10px] font-black uppercase tracking-[3px] text-aaj-royal flex items-center gap-2">
+            <FileText size={12} /> Tous les appels
+          </h3>
+          {calls.length > 0 && (
+            <div className="inline-flex border border-aaj-border rounded overflow-hidden" role="group" aria-label="Affichage">
+              {(
+                [
+                  ['cards', LayoutGrid, 'Cartes'],
+                  ['list', List, 'Liste'],
+                ] as const
+              ).map(([v, Icon, label]) => (
+                <button
+                  key={v}
+                  type="button"
+                  onClick={() => changeView(v)}
+                  aria-pressed={view === v}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-[9px] font-black uppercase tracking-widest transition-all ${
+                    view === v ? 'bg-aaj-dark text-white' : 'bg-white text-aaj-gray hover:text-aaj-dark'
+                  }`}
+                >
+                  <Icon size={12} /> {label}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
         {calls.length === 0 ? (
           <div className="p-10 border border-dashed border-aaj-border rounded text-center bg-slate-50/50">
             <Megaphone size={32} className="mx-auto text-aaj-gray/40 mb-3" />
             <p className="text-[11px] font-black uppercase tracking-widest text-aaj-gray">Aucun appel publié.</p>
+          </div>
+        ) : view === 'cards' ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+            {calls.map((c) => {
+              const all = appsFor(c.id);
+              const apps = all.filter((a) => a.status !== 'withdrawn');
+              const fresh = apps.filter((a) => a.status === 'submitted').length;
+              const shortlisted = apps.filter((a) => a.status === 'shortlisted').length;
+              const accepted = apps.filter((a) => a.status === 'accepted').length;
+              const files: any[] = Array.isArray(c.attachments)
+                ? c.attachments
+                : c.attachmentFileId
+                  ? [{ fileId: c.attachmentFileId, fileName: c.attachmentFileName }]
+                  : [];
+              const excerpt = String(c.description || '').replace(/\s+/g, ' ').trim();
+              return (
+                <article
+                  key={c.id}
+                  className="flex flex-col border border-aaj-border rounded bg-white hover:border-aaj-royal hover:shadow-lg hover:shadow-aaj-royal/5 transition-all"
+                >
+                  <div className="p-5 flex-1 flex flex-col gap-3">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <StatusPill {...CALL_STATUS_META[(c.status as CallStatus) || 'open']} />
+                      {c.status === 'open' && <DeadlineBadge call={c} />}
+                      {c.category && (
+                        <span className="text-[9px] font-black uppercase tracking-widest text-aaj-royal">{c.category}</span>
+                      )}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setViewCallId(c.id)}
+                      className="text-left text-sm font-black text-aaj-dark leading-snug hover:text-aaj-royal"
+                    >
+                      {c.title}
+                    </button>
+                    <div className="space-y-1.5 text-[11px] font-bold text-aaj-gray">
+                      {c.organizer && (
+                        <p className="flex items-start gap-2">
+                          <Building2 size={12} className="text-aaj-royal shrink-0 mt-0.5" />
+                          <span className="line-clamp-1">{c.organizer}</span>
+                        </p>
+                      )}
+                      {c.location && (
+                        <p className="flex items-start gap-2">
+                          <MapPin size={12} className="text-aaj-royal shrink-0 mt-0.5" />
+                          <span className="line-clamp-1">{c.location}</span>
+                        </p>
+                      )}
+                      <p className="flex items-start gap-2">
+                        <CalendarClock size={12} className="text-aaj-royal shrink-0 mt-0.5" />
+                        <span>Date limite : {formatDeadline(c.deadline)}</span>
+                      </p>
+                    </div>
+                    {excerpt && <p className="text-[12px] text-aaj-dark/80 leading-relaxed line-clamp-4">{excerpt}</p>}
+                    {files.length > 0 && (
+                      <div className="flex flex-wrap gap-1.5 pt-1">
+                        {files.slice(0, 3).map((f) => (
+                          <a
+                            key={f.fileId}
+                            href={fileUrl(f.fileId)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            title={f.fileName}
+                            className="inline-flex items-center gap-1 max-w-full px-2 py-1 rounded bg-slate-50 border border-aaj-border text-[10px] font-bold text-aaj-gray hover:text-aaj-royal hover:border-aaj-royal"
+                          >
+                            <Paperclip size={10} className="shrink-0" />
+                            <span className="truncate max-w-[180px]">{f.fileName || 'Pièce jointe'}</span>
+                          </a>
+                        ))}
+                        {files.length > 3 && (
+                          <span className="px-2 py-1 text-[10px] font-black text-aaj-gray">+{files.length - 3}</span>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setViewCallId(c.id)}
+                    className="mx-5 mb-4 flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2 rounded bg-slate-50 border border-aaj-border text-[10px] font-black uppercase tracking-widest text-aaj-dark hover:border-aaj-royal text-left"
+                  >
+                    <span className="inline-flex items-center gap-1.5">
+                      <Users size={12} className="text-aaj-royal" /> {apps.length} candidature(s)
+                    </span>
+                    {fresh > 0 && <span className="px-1.5 py-0.5 rounded bg-red-500 text-white text-[9px]">{fresh} nouv.</span>}
+                    {shortlisted > 0 && <span className="text-amber-700">{shortlisted} présél.</span>}
+                    {accepted > 0 && <span className="text-emerald-700">{accepted} retenue(s)</span>}
+                  </button>
+                  <div className="px-5 py-3 border-t border-aaj-border flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[9px] font-bold uppercase tracking-widest text-aaj-gray">
+                      {formatCreatedAt(c.createdAt)}
+                    </span>
+                    <div className="inline-flex flex-wrap items-center gap-3">
+                      <button type="button" onClick={() => setEditing(c)} className="text-[9px] font-black uppercase tracking-widest text-aaj-royal hover:underline inline-flex items-center gap-1">
+                        <Pencil size={10} /> Modifier
+                      </button>
+                      {c.status !== 'open' && (
+                        <button type="button" onClick={() => setCallStatus(c, 'open')} className="text-[9px] font-black uppercase tracking-widest text-emerald-700 hover:underline">
+                          {c.status === 'draft' ? 'Publier' : 'Rouvrir'}
+                        </button>
+                      )}
+                      {c.status === 'open' && (
+                        <button type="button" onClick={() => setCallStatus(c, 'closed')} className="text-[9px] font-black uppercase tracking-widest text-amber-700 hover:underline">
+                          Clôturer
+                        </button>
+                      )}
+                      <button type="button" onClick={() => removeCall(c)} className="text-[9px] font-black uppercase tracking-widest text-red-600 hover:underline">
+                        Supprimer
+                      </button>
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
           </div>
         ) : (
           <div className="border border-aaj-border rounded overflow-x-auto">
