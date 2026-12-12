@@ -21,6 +21,7 @@ import {
   Newspaper,
   SlidersHorizontal,
   Building2,
+  CalendarDays,
   Zap,
 } from 'lucide-react';
 import { AdCarousel } from '../ads/AdSpace';
@@ -35,6 +36,7 @@ import {
   type WidgetId,
 } from '../../lib/dashboardLayout';
 import type { NavItem } from '../memberspace/memberNav';
+import { AgendaWidget, toAgendaDate, type AgendaItem } from './AgendaWidget';
 
 export interface DashboardAction {
   id: string;
@@ -316,6 +318,59 @@ export const DashboardOverview = (props: DashboardOverviewProps) => {
             </div>
           </WidgetCard>
         );
+
+      case 'agenda': {
+        const items: AgendaItem[] = [];
+        for (const n of newsItems) {
+          const d = toAgendaDate(n.date);
+          if (!d) continue;
+          items.push({
+            id: `news-${n.id}`,
+            date: d,
+            title: n.title,
+            detail: n.category || 'Évènement',
+            kind: 'event',
+            onOpen: () => setSelectedNews(n),
+          });
+        }
+        if (can('calls_view')) {
+          for (const c of callItems) {
+            const d = toAgendaDate(c.deadline);
+            if (!d || c.status === 'draft') continue;
+            items.push({
+              id: `call-${c.id}`,
+              date: d,
+              title: c.title,
+              detail: "Clôture de l'appel à candidatures",
+              kind: 'call',
+              onOpen: () => setActiveTab('calls'),
+            });
+          }
+        }
+        if (can('commissions_view')) {
+          for (const pv of commissionPVs) {
+            const d = toAgendaDate(pv.date);
+            if (!d) continue;
+            items.push({
+              id: `pv-${pv.id}`,
+              date: d,
+              title: `Commission ${pv.town || ''}`.trim(),
+              detail: pv.type ? `Séance · ${pv.type}` : 'Séance de la commission',
+              kind: 'commission',
+              color: pv.town ? colorForTown(pv.town, commissionColors) : undefined,
+              onOpen: () => {
+                setSelectedCommune(pv.town || null);
+                setActiveTab('commissions');
+              },
+            });
+          }
+        }
+        return (
+          <WidgetCard title="Agenda" icon={<CalendarDays size={17} />}>
+            <AgendaWidget items={items} />
+          </WidgetCard>
+        );
+      }
 
       case 'quickLinks':
         return (

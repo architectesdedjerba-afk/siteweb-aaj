@@ -33,6 +33,7 @@ export type WidgetId =
   | 'membership'
   | 'commissions'
   | 'quickLinks'
+  | 'agenda'
   | 'calls'
   | 'jobs'
   | 'ads'
@@ -106,6 +107,12 @@ export const WIDGET_CATALOG: WidgetDefinition[] = [
     sizes: ALL_SIZES,
   },
   {
+    id: 'agenda',
+    label: 'Agenda',
+    description: "Calendrier des évènements, clôtures d'appels et séances des commissions.",
+    sizes: ['third', 'half', 'large'],
+  },
+  {
     id: 'calls',
     label: 'Appels à candidatures',
     description: 'Les appels ouverts et leur date limite.',
@@ -141,11 +148,12 @@ export const DEFAULT_DASHBOARD_LAYOUT: DashboardLayout = {
   widgets: [
     { id: 'actions', visible: true, size: 'full' },
     { id: 'news', visible: true, size: 'large' },
-    { id: 'membership', visible: true, size: 'third' },
+    { id: 'agenda', visible: true, size: 'third' },
     { id: 'commissions', visible: true, size: 'large' },
+    { id: 'membership', visible: true, size: 'third' },
+    { id: 'calls', visible: true, size: 'third' },
+    { id: 'jobs', visible: true, size: 'third' },
     { id: 'quickLinks', visible: true, size: 'third' },
-    { id: 'calls', visible: true, size: 'half' },
-    { id: 'jobs', visible: true, size: 'half' },
     { id: 'ads', visible: true, size: 'full' },
     { id: 'unescoAdmin', visible: true, size: 'full' },
   ],
