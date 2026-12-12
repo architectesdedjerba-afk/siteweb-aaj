@@ -29,6 +29,7 @@ export const NewsAdmin = ({ newsItems, newsCategoriesList, can, user, userProfil
     title: '',
     content: '',
     category: '',
+    date: '',
     fileUrl: '',
     fileName: '',
     fileMimeType: '',
@@ -61,8 +62,11 @@ export const NewsAdmin = ({ newsItems, newsCategoriesList, can, user, userProfil
     if (!can('news_manage')) return;
     setIsSaving(true);
     try {
+      const { date: eventDate, ...rest } = newNews;
       await addDoc(collection(db, 'news'), {
-        ...newNews,
+        ...rest,
+        // Date facultative : l'annonce apparaît alors dans l'agenda de l'accueil.
+        ...(eventDate ? { date: eventDate } : {}),
         createdAt: serverTimestamp(),
         authorEmail: user?.email,
         authorDisplayName: userProfile?.displayName || user?.email || '',
@@ -72,6 +76,7 @@ export const NewsAdmin = ({ newsItems, newsCategoriesList, can, user, userProfil
         title: '',
         content: '',
         category: '',
+        date: '',
         fileUrl: '',
         fileName: '',
         fileMimeType: '',
@@ -125,6 +130,25 @@ export const NewsAdmin = ({ newsItems, newsCategoriesList, can, user, userProfil
               </option>
             ))}
           </select>
+        </div>
+
+        <div className="space-y-2">
+          <label
+            htmlFor="news-event-date"
+            className="text-[10px] uppercase font-black tracking-widest text-aaj-gray ml-1"
+          >
+            Date de l&apos;évènement (facultatif)
+          </label>
+          <input
+            id="news-event-date"
+            type="date"
+            value={newNews.date}
+            onChange={(e) => setNewNews({ ...newNews, date: e.target.value })}
+            className="w-full bg-slate-50 border border-aaj-border rounded px-4 py-3 text-xs font-bold focus:ring-1 focus:ring-aaj-royal outline-none transition-all"
+          />
+          <p className="text-[10px] text-aaj-gray ml-1">
+            Si renseignée, l&apos;annonce apparaît dans l&apos;agenda de l&apos;accueil des adhérents.
+          </p>
         </div>
 
         <div className="space-y-2">
