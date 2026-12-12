@@ -62,6 +62,14 @@ export const WIDGET_SIZE_CLASS: Record<WidgetSize, string> = {
   third: 'md:col-span-1 lg:col-span-4',
 };
 
+/** Mêmes largeurs, en grille 12 colonnes fixe (aperçu, indépendant de l'écran). */
+export const WIDGET_SIZE_CLASS_DESKTOP: Record<WidgetSize, string> = {
+  full: 'col-span-12',
+  large: 'col-span-8',
+  half: 'col-span-6',
+  third: 'col-span-4',
+};
+
 const ALL_SIZES: WidgetSize[] = ['third', 'half', 'large', 'full'];
 
 export const WIDGET_CATALOG: WidgetDefinition[] = [
