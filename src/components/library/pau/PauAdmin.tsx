@@ -41,6 +41,15 @@ const PART_HELP: Record<PauLayerPart, string> = {
   textes: 'Textes du plan vectorisés (affichés à partir du zoom 15).',
 };
 
+type FicheTab = 'plan' | 'reglement' | 'documents' | 'reglages';
+
+const smallBtn =
+  'inline-flex items-center gap-1.5 px-3 py-1.5 border border-aaj-border rounded text-[10px] font-black uppercase tracking-widest hover:border-aaj-royal hover:text-aaj-royal disabled:opacity-40';
+
+const Pastille = ({ on }: { on: boolean }) => (
+  <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${on ? 'bg-green-600' : 'border-2 border-aaj-border'}`} />
+);
+
 const inputCls =
   'w-full bg-white border border-aaj-border rounded px-3 py-2 text-xs font-bold focus:ring-1 focus:ring-aaj-royal focus:border-aaj-royal outline-none';
 const labelCls = 'text-[10px] uppercase font-black tracking-widest text-aaj-gray';
@@ -57,6 +66,8 @@ export const PauAdmin = ({ docs }: { docs: any[] }) => {
   const [editing, setEditing] = useState<PauCarte | null>(null);
   const [newName, setNewName] = useState('');
   const [creating, setCreating] = useState(false);
+  const [showNew, setShowNew] = useState(false);
+  const [importNew, setImportNew] = useState(false);
 
   const reload = () =>
     pauApi
@@ -80,6 +91,7 @@ export const PauAdmin = ({ docs }: { docs: any[] }) => {
       const { item } = await pauApi.create({ nom, actif: true, ordre: cartes.length });
       setCartes((l) => [...l, item]);
       setNewName('');
+      setShowNew(false);
       setEditing(item);
     } catch (e: any) {
       toast.error(e?.message || 'Création impossible');
@@ -99,122 +111,125 @@ export const PauAdmin = ({ docs }: { docs: any[] }) => {
     }
   };
 
+  const nbZones = (c: PauCarte) => Object.keys(c.reglement?.zones || {}).length;
+
   return (
-    <section className="mb-12">
-      <h3 className="text-xl font-black uppercase tracking-tighter mb-2 flex items-center gap-2">
-        <MapIcon size={20} className="text-aaj-royal" /> Cartes PAU interactives
-      </h3>
-      <p className="text-[11px] text-aaj-gray max-w-3xl mb-6 leading-relaxed">
-        Plans d&apos;aménagement affichés sur la carte de la Bibliothèque. Importez les couches en
-        KMZ, KML ou GeoJSON (par exemple avec « Exporter en KMZ » de la plateforme Cortoba, qui
-        applique déjà le calage), le règlement en JSON (« Exporter JSON »), puis liez les documents
-        PDF correspondants.
-      </p>
-
-      <div className="border border-aaj-border rounded overflow-x-auto mb-4">
-        <table className="w-full text-[11px]">
-          <thead className="bg-slate-50 text-[9px] uppercase tracking-widest text-aaj-gray">
-            <tr>
-              <th className="text-left px-4 py-3">Carte</th>
-              <th className="text-left px-4 py-3">État</th>
-              <th className="text-left px-4 py-3">Couches</th>
-              <th className="text-left px-4 py-3">Règlement</th>
-              <th className="text-left px-4 py-3">Documents</th>
-              <th className="px-4 py-3" />
-            </tr>
-          </thead>
-          <tbody>
-            {loading && (
-              <tr>
-                <td colSpan={6} className="px-4 py-6 text-center text-aaj-gray">
-                  Chargement…
-                </td>
-              </tr>
-            )}
-            {!loading && cartes.length === 0 && (
-              <tr>
-                <td colSpan={6} className="px-4 py-6 text-center text-aaj-gray">
-                  Aucune carte.
-                </td>
-              </tr>
-            )}
-            {cartes.map((c) => {
-              const nz = Object.keys(c.reglement?.zones || {}).length;
-              return (
-                <tr key={c.id} className="border-t border-aaj-border">
-                  <td className="px-4 py-3">
-                    <div className="font-black uppercase tracking-wider">{c.nom}</div>
-                    <div className="text-aaj-gray-light font-mono">{c.id}</div>
-                  </td>
-                  <td className="px-4 py-3">
-                    <span className={c.actif ? 'text-green-700 font-bold' : 'text-aaj-gray'}>
-                      ● {c.actif ? 'Active' : 'Masquée'}
-                    </span>
-                  </td>
-                  <td className="px-4 py-3">
-                    <div className="flex flex-wrap gap-1">
-                      {PARTS.map((p) => (
-                        <span
-                          key={p}
-                          className={`px-2 py-0.5 rounded border text-[10px] ${
-                            c.layers[p] ? 'border-aaj-royal text-aaj-royal' : 'border-aaj-border text-aaj-gray-light'
-                          }`}
-                        >
-                          {PAU_PART_LABELS[p]}
-                        </span>
-                      ))}
-                      {c.layers.image && (
-                        <span className="px-2 py-0.5 rounded border text-[10px] border-aaj-royal text-aaj-royal">
-                          Plan scanné
-                        </span>
-                      )}
-                    </div>
-                  </td>
-                  <td className="px-4 py-3">{nz ? `${nz} zones` : 'Aucun'}</td>
-                  <td className="px-4 py-3">{c.docIds.length || '—'}</td>
-                  <td className="px-4 py-3 whitespace-nowrap text-right">
-                    <button
-                      type="button"
-                      onClick={() => setEditing(c)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-aaj-border rounded text-[10px] font-black uppercase tracking-widest hover:border-aaj-royal hover:text-aaj-royal mr-2"
-                    >
-                      <Pencil size={12} /> Modifier
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => remove(c)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-red-200 text-red-600 rounded text-[10px] font-black uppercase tracking-widest hover:bg-red-50"
-                    >
-                      <Trash2 size={12} /> Supprimer
-                    </button>
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+    <section>
+      <div className="flex flex-wrap items-end justify-between gap-4 mb-6">
+        <p className="text-[11px] text-aaj-gray max-w-2xl leading-relaxed">
+          Plans d&apos;aménagement affichés sur la carte interactive de la Bibliothèque. Les pastilles
+          vides montrent ce qu&apos;il reste à compléter.
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setImportNew(true)}
+            className="inline-flex items-center gap-2 bg-aaj-dark text-white px-4 py-2.5 rounded text-[10px] font-black uppercase tracking-widest hover:bg-aaj-royal"
+          >
+            <FileUp size={14} /> Nouvelle carte depuis un fichier
+          </button>
+          {showNew ? (
+            <span className="inline-flex gap-2">
+              <input
+                autoFocus
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') create();
+                  if (e.key === 'Escape') setShowNew(false);
+                }}
+                placeholder="Nom (ex. PAU Djerba Ajim)"
+                className={`${inputCls} w-56`}
+              />
+              <button
+                type="button"
+                onClick={create}
+                disabled={creating || !newName.trim()}
+                className="shrink-0 inline-flex items-center gap-1.5 px-3 border border-aaj-border rounded text-[10px] font-black uppercase tracking-widest hover:border-aaj-royal hover:text-aaj-royal disabled:opacity-40"
+              >
+                {creating ? <Loader2 size={12} className="animate-spin" /> : <Check size={12} />} Créer
+              </button>
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setShowNew(true)}
+              className="inline-flex items-center gap-2 px-4 py-2.5 border border-aaj-border rounded text-[10px] font-black uppercase tracking-widest hover:border-aaj-royal hover:text-aaj-royal"
+            >
+              <PlusCircle size={14} /> Carte vide
+            </button>
+          )}
+        </div>
       </div>
 
-      <div className="flex gap-2 max-w-xl">
-        <input
-          value={newName}
-          onChange={(e) => setNewName(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && create()}
-          placeholder="Nom de la nouvelle carte (ex. PAU Djerba Ajim)"
-          className={inputCls}
+      {loading && <p className="text-[11px] text-aaj-gray py-6">Chargement…</p>}
+      {!loading && cartes.length === 0 && (
+        <p className="text-[11px] text-aaj-gray py-6">Aucune carte. Commencez par « Nouvelle carte depuis un fichier ».</p>
+      )}
+      <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+        {cartes.map((c) => {
+          const nz = nbZones(c);
+          const etats: [string, boolean][] = [
+            ['Plan', !!c.layers.image],
+            ['Zones', !!c.layers.zones],
+            ['Voirie', !!c.layers.voirie],
+            [nz ? `Règlement (${nz})` : 'Règlement', nz > 0],
+            [c.docIds.length ? `${c.docIds.length} document${c.docIds.length > 1 ? 's' : ''}` : 'Documents', c.docIds.length > 0],
+          ];
+          return (
+            <div
+              key={c.id}
+              className={`group border rounded p-4 flex flex-col gap-3 transition-colors ${
+                c.actif ? 'border-aaj-border hover:border-aaj-royal' : 'border-dashed border-aaj-border bg-slate-50/60'
+              }`}
+            >
+              <div className="flex items-start gap-2">
+                <button type="button" onClick={() => setEditing(c)} className="flex-1 min-w-0 text-left">
+                  <div className="text-xs font-black uppercase tracking-wider truncate">{c.nom}</div>
+                  <div className="text-[10px] text-aaj-gray truncate">
+                    {c.commune || '—'}
+                    {!c.actif && ' · masquée'}
+                  </div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => remove(c)}
+                  className="p-1 text-aaj-gray-light hover:text-red-600 opacity-60 group-hover:opacity-100"
+                  title="Supprimer la carte"
+                >
+                  <Trash2 size={13} />
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-x-3 gap-y-1.5">
+                {etats.map(([label, on]) => (
+                  <span key={label} className={`inline-flex items-center gap-1.5 text-[10px] ${on ? 'text-aaj-dark font-bold' : 'text-aaj-gray-light'}`}>
+                    <Pastille on={on} /> {label}
+                  </span>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditing(c)}
+                className="self-start inline-flex items-center gap-1.5 px-3 py-1.5 border border-aaj-border rounded text-[10px] font-black uppercase tracking-widest hover:border-aaj-royal hover:text-aaj-royal"
+              >
+                <Pencil size={12} /> Ouvrir
+              </button>
+            </div>
+          );
+        })}
+      </div>
+
+      {importNew && (
+        <PauPlanImport
+          carte={null}
+          ordreNouvelle={cartes.length}
+          onSaved={(c) => {
+            setCartes((l) => (l.some((x) => x.id === c.id) ? l.map((x) => (x.id === c.id ? c : x)) : [...l, c]));
+            setEditing(c);
+          }}
+          onClose={() => setImportNew(false)}
         />
-        <button
-          type="button"
-          onClick={create}
-          disabled={creating || !newName.trim()}
-          className="shrink-0 inline-flex items-center gap-2 bg-aaj-dark text-white px-4 rounded text-[10px] font-black uppercase tracking-widest hover:bg-aaj-royal disabled:bg-aaj-gray"
-        >
-          {creating ? <Loader2 size={14} className="animate-spin" /> : <PlusCircle size={14} />}
-          Ajouter une carte
-        </button>
-      </div>
-
-      <CortobaImport existing={cartes} onDone={reload} />
+      )}
 
       {editing &&
         createPortal(
@@ -231,6 +246,22 @@ export const PauAdmin = ({ docs }: { docs: any[] }) => {
         )}
     </section>
   );
+};
+
+/** Onglet « Import Cortoba » : charge la liste des cartes puis l'import groupé. */
+export const PauCortobaImport = () => {
+  const toast = useToast();
+  const [cartes, setCartes] = useState<PauCarte[]>([]);
+  const reload = () =>
+    pauApi
+      .list()
+      .then((r) => setCartes(r.items))
+      .catch((e) => toast.error(e?.message || 'Chargement des cartes PAU impossible'));
+  useEffect(() => {
+    reload();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return <CortobaImport existing={cartes} onDone={reload} />;
 };
 
 const PauEditModal = ({
@@ -259,6 +290,7 @@ const PauEditModal = ({
   const [busyPart, setBusyPart] = useState<PauLayerPart | 'image' | null>(null);
   const regInput = useRef<HTMLInputElement>(null);
   const [planTool, setPlanTool] = useState<null | 'import' | 'recaler'>(null);
+  const [tab, setTab] = useState<FicheTab>('plan');
 
   useEffect(() => {
     if (planTool) return;
@@ -387,64 +419,95 @@ const PauEditModal = ({
         />
       )}
       <div className="bg-white rounded shadow-2xl w-full max-w-4xl">
-        <div className="flex items-center justify-between px-6 py-4 border-b border-aaj-border">
-          <h3 className="text-lg font-black uppercase tracking-tight">{carte.nom}</h3>
-          <button type="button" onClick={onClose} aria-label="Fermer" className="text-aaj-gray hover:text-aaj-dark">
-            <X size={20} />
-          </button>
+        <div className="px-6 pt-4 border-b border-aaj-border">
+          <div className="flex items-center gap-4">
+            <h3 className="flex-1 min-w-0 text-lg font-black uppercase tracking-tight truncate">{nom || carte.nom}</h3>
+            <label className="flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-aaj-gray cursor-pointer">
+              <input type="checkbox" checked={actif} onChange={(e) => setActif(e.target.checked)} />
+              Visible
+            </label>
+            <button type="button" onClick={onClose} aria-label="Fermer" className="text-aaj-gray hover:text-aaj-dark">
+              <X size={20} />
+            </button>
+          </div>
+          <div className="flex gap-1 mt-3 -mb-px overflow-x-auto">
+            {(
+              [
+                ['plan', 'Plan & couches'],
+                ['reglement', `Règlement${zoneCodes.length ? ` (${zoneCodes.length})` : ''}`],
+                ['documents', `Documents${docIds.length ? ` (${docIds.length})` : ''}`],
+                ['reglages', 'Réglages'],
+              ] as [FicheTab, string][]
+            ).map(([k, label]) => (
+              <button
+                key={k}
+                type="button"
+                onClick={() => setTab(k)}
+                className={`px-4 py-2.5 text-[10px] font-black uppercase tracking-widest border-b-2 whitespace-nowrap ${
+                  tab === k ? 'border-aaj-royal text-aaj-royal' : 'border-transparent text-aaj-gray hover:text-aaj-dark'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
 
-        <div className="p-6 space-y-8">
-          {/* Identité */}
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-            <label className="md:col-span-2 space-y-1.5">
-              <span className={labelCls}>Nom de la carte</span>
-              <input value={nom} onChange={(e) => setNom(e.target.value)} className={inputCls} />
-            </label>
-            <label className="space-y-1.5">
-              <span className={labelCls}>Commune</span>
-              <input value={commune} onChange={(e) => setCommune(e.target.value)} className={inputCls} />
-            </label>
-            <label className="space-y-1.5">
-              <span className={labelCls}>Ordre</span>
-              <input
-                type="number"
-                value={ordre}
-                onChange={(e) => setOrdre(parseInt(e.target.value, 10) || 0)}
-                className={inputCls}
-              />
-            </label>
-            <label className="flex items-center gap-2 text-xs font-bold md:col-span-4">
-              <input type="checkbox" checked={actif} onChange={(e) => setActif(e.target.checked)} />
-              Visible sur la carte de la Bibliothèque
-            </label>
-          </div>
-
-          {/* Couches */}
-          <div>
-            <div className="flex flex-wrap items-center justify-between gap-3 mb-2">
-              <div className={labelCls}>Couches</div>
-              <button
-                type="button"
-                onClick={() => setPlanTool('import')}
-                disabled={busyPart !== null}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-aaj-dark text-white rounded text-[10px] font-black uppercase tracking-widest hover:bg-aaj-royal"
-              >
-                <FileUp size={12} /> Importer un plan (PDF, DWG, DXF, KMZ, image…)
-              </button>
-            </div>
+        <div className="p-6 space-y-8 min-h-[420px]">
+          {tab === 'plan' && (
+            <>
+          {/* Plan et couches */}
+          <div className="space-y-4">
+            <button
+              type="button"
+              onClick={() => setPlanTool('import')}
+              disabled={busyPart !== null}
+              className="w-full flex items-center gap-4 border-2 border-dashed border-aaj-border rounded p-5 text-left hover:border-aaj-royal hover:bg-blue-50/40 transition-colors"
+            >
+              <FileUp size={24} className="text-aaj-royal shrink-0" />
+              <span>
+                <span className="block text-sm font-black uppercase tracking-tight">Importer un plan</span>
+                <span className="block text-[11px] text-aaj-gray">
+                  PDF, DWG, DXF, KMZ, KML, image ou GeoJSON : assistant en 3 étapes (fichier, calage, contenu).
+                </span>
+              </span>
+            </button>
             <div className="border border-aaj-border rounded divide-y divide-aaj-border">
+              <div className="flex flex-wrap items-center gap-3 px-4 py-3">
+                <Pastille on={!!carte.layers.image} />
+                <div className="flex-1 min-w-[180px]">
+                  <div className="text-xs font-black">Plan scanné</div>
+                  <div className="text-[10px] text-aaj-gray">
+                    {carte.layers.image ? 'Calé sur le satellite, affiché sous les zones' : 'Absent'}
+                  </div>
+                </div>
+                {carte.layers.image && (
+                  <>
+                    <button type="button" disabled={busyPart !== null} onClick={() => setPlanTool('recaler')} className={smallBtn}>
+                      <Crosshair size={12} /> Recaler
+                    </button>
+                    <button
+                      type="button"
+                      disabled={busyPart !== null}
+                      onClick={() => deleteLayer('image')}
+                      className="p-1.5 border border-red-200 text-red-600 rounded hover:bg-red-50"
+                      title="Retirer le plan scanné"
+                    >
+                      <Trash2 size={12} />
+                    </button>
+                  </>
+                )}
+              </div>
               {PARTS.map((part) => {
                 const meta = carte.layers[part];
                 return (
                   <div key={part} className="flex flex-wrap items-center gap-3 px-4 py-3">
-                    <div className="flex-1 min-w-[220px]">
+                    <Pastille on={!!meta} />
+                    <div className="flex-1 min-w-[180px]">
                       <div className="text-xs font-black">{PAU_PART_LABELS[part]}</div>
-                      <div className="text-[10px] text-aaj-gray">
-                        {meta ? `Importée · ${fmtSize(meta.size)}` : 'Absente'} — {PART_HELP[part]}
-                      </div>
+                      <div className="text-[10px] text-aaj-gray">{meta ? `Importée · ${fmtSize(meta.size)}` : 'Absente'}</div>
                     </div>
-                    <label className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-aaj-border rounded text-[10px] font-black uppercase tracking-widest cursor-pointer hover:border-aaj-royal hover:text-aaj-royal">
+                    <label className={`${smallBtn} cursor-pointer`} title={`Remplacer par un fichier KMZ, KML ou GeoJSON. ${PART_HELP[part]}`}>
                       {busyPart === part ? <Loader2 size={12} className="animate-spin" /> : <Upload size={12} />}
                       {meta ? 'Remplacer' : 'Importer'}
                       <input
@@ -473,59 +536,12 @@ const PauEditModal = ({
                   </div>
                 );
               })}
-              {carte.layers.image && (
-                <div className="flex flex-wrap items-center gap-3 px-4 py-3">
-                  <div className="flex-1 min-w-[220px]">
-                    <div className="text-xs font-black">Plan scanné</div>
-                    <div className="text-[10px] text-aaj-gray">
-                      Calé sur le satellite — affiché sous les zones, blanc transparent (sauf avec le fond blanc).
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={busyPart !== null}
-                    onClick={() => setPlanTool('recaler')}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 border border-aaj-border rounded text-[10px] font-black uppercase tracking-widest hover:border-aaj-royal hover:text-aaj-royal"
-                  >
-                    <Crosshair size={12} /> Recaler
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busyPart !== null}
-                    onClick={() => deleteLayer('image')}
-                    className="p-1.5 border border-red-200 text-red-600 rounded hover:bg-red-50"
-                    title="Retirer le plan scanné"
-                  >
-                    <Trash2 size={12} />
-                  </button>
-                </div>
-              )}
             </div>
           </div>
-
-          {/* Documents liés */}
-          <div>
-            <div className={`${labelCls} mb-2`}>Documents de la Bibliothèque liés à cette carte</div>
-            {planDocs.length === 0 ? (
-              <p className="text-[11px] text-aaj-gray">Aucun document « Plan d&apos;Aménagement ».</p>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-1.5 max-h-56 overflow-auto border border-aaj-border rounded p-3">
-                {planDocs.map((d) => (
-                  <label key={d.id} className="flex items-center gap-2 text-[11px] cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={docIds.includes(d.id)}
-                      onChange={(e) =>
-                        setDocIds((l) => (e.target.checked ? [...l, d.id] : l.filter((x) => x !== d.id)))
-                      }
-                    />
-                    <span className={`truncate ${d.archived ? 'text-aaj-gray-light line-through' : ''}`}>{d.name}</span>
-                  </label>
-                ))}
-              </div>
-            )}
-          </div>
-
+            </>
+          )}
+          {tab === 'reglement' && (
+            <>
           {/* Règlement */}
           <div>
             <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
@@ -651,6 +667,61 @@ const PauEditModal = ({
             </div>
           </div>
 
+            </>
+          )}
+          {tab === 'documents' && (
+            <>
+          {/* Documents liés */}
+          <div>
+            <p className="text-[11px] text-aaj-gray mb-3">
+              Cochez les documents « Plan d&apos;Aménagement » de cette carte : ils apparaissent dans la fenêtre
+              des zones, et un bouton « Carte » s&apos;affiche à côté d&apos;eux dans la Bibliothèque.
+            </p>
+            {planDocs.length === 0 ? (
+              <p className="text-[11px] text-aaj-gray">Aucun document « Plan d&apos;Aménagement ».</p>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-1.5 max-h-[420px] overflow-auto border border-aaj-border rounded p-3">
+                {planDocs.map((d) => (
+                  <label key={d.id} className="flex items-center gap-2 text-[11px] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={docIds.includes(d.id)}
+                      onChange={(e) =>
+                        setDocIds((l) => (e.target.checked ? [...l, d.id] : l.filter((x) => x !== d.id)))
+                      }
+                    />
+                    <span className={`truncate ${d.archived ? 'text-aaj-gray-light line-through' : ''}`}>{d.name}</span>
+                  </label>
+                ))}
+              </div>
+            )}
+          </div>
+
+            </>
+          )}
+          {tab === 'reglages' && (
+            <div className="space-y-8">
+          {/* Identité */}
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+            <label className="md:col-span-2 space-y-1.5">
+              <span className={labelCls}>Nom de la carte</span>
+              <input value={nom} onChange={(e) => setNom(e.target.value)} className={inputCls} />
+            </label>
+            <label className="space-y-1.5">
+              <span className={labelCls}>Commune</span>
+              <input value={commune} onChange={(e) => setCommune(e.target.value)} className={inputCls} />
+            </label>
+            <label className="space-y-1.5">
+              <span className={labelCls}>Ordre</span>
+              <input
+                type="number"
+                value={ordre}
+                onChange={(e) => setOrdre(parseInt(e.target.value, 10) || 0)}
+                className={inputCls}
+              />
+            </label>
+          </div>
+
           {/* Affichage par défaut */}
           <div>
             <div className={`${labelCls} mb-1`}>Affichage par défaut</div>
@@ -685,8 +756,9 @@ const PauEditModal = ({
           </div>
 
           {/* Calage */}
-          <div>
-            <div className={`${labelCls} mb-1`}>Calage</div>
+          <details className="border border-aaj-border rounded px-4 py-3">
+            <summary className={`${labelCls} cursor-pointer`}>Réglage avancé : calage numérique des couches</summary>
+            <div className="mt-3" />
             <p className="text-[10px] text-aaj-gray mb-2">
               Laisser à 0 si les couches sont déjà calées (export KMZ Cortoba). Mêmes valeurs que le
               calage de la plateforme Cortoba : décalage en mètres (Est / Nord), rotation en degrés,
@@ -713,7 +785,9 @@ const PauEditModal = ({
                 </label>
               ))}
             </div>
-          </div>
+          </details>
+            </div>
+          )}
         </div>
 
         <div className="flex justify-end gap-3 px-6 py-4 border-t border-aaj-border">
@@ -792,11 +866,12 @@ const CortobaImport = ({ existing, onDone }: { existing: PauCarte[]; onDone: () 
   };
 
   return (
-    <details className="mt-6 border border-aaj-border rounded bg-slate-50">
-      <summary className="cursor-pointer px-4 py-3 text-[10px] font-black uppercase tracking-widest text-aaj-royal">
-        Importer toutes les cartes de la plateforme Cortoba
-      </summary>
-      <div className="px-4 pb-4 space-y-4 text-[11px] text-aaj-dark">
+    <div className="border border-aaj-border rounded bg-slate-50 max-w-4xl">
+      <div className="px-5 py-4 space-y-4 text-[11px] text-aaj-dark">
+        <p className="text-aaj-gray">
+          Récupère en une fois toutes les cartes PAU de la plateforme Cortoba (zones, voirie, textes,
+          plans scannés, règlement et calage). À utiliser après des modifications faites sur Cortoba.
+        </p>
         <ol className="list-decimal ml-5 space-y-2 leading-relaxed">
           <li>
             Ouvrez la plateforme Cortoba (connecté en administrateur), puis la console du navigateur
@@ -863,6 +938,6 @@ const CortobaImport = ({ existing, onDone }: { existing: PauCarte[]; onDone: () 
           </table>
         )}
       </div>
-    </details>
+    </div>
   );
 };
