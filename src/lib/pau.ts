@@ -308,15 +308,26 @@ export interface PauZones {
   pivot: [number, number];
 }
 
+/** Code de zone plausible : UAa1, NAa, UBb, Ua4, UVa… */
+const PAU_CODE_RE = /^(?!NULL$)[UN](?=[A-Za-z]*[A-Z\d])[A-Za-z]{1,3}\d{0,2}[a-z]?$/;
+const isNumericName = (s: string) => /^-?\d+(?:[.,]\d+)?$/.test(s.replace(/\s/g, ''));
+
 /** Éclate les MultiPolygon, normalise les propriétés et calcule les emprises. */
 export function normalizePauZones(gj: any): PauZones {
   const features: PauZoneFeature[] = [];
   const B: [number, number, number, number] = [180, 90, -180, -90];
   const list = gj?.type === 'Feature' ? [gj] : gj?.features || [];
+  const sansCode: PauZoneFeature[] = [];
   for (const f of list) {
     if (!f?.geometry) continue;
     const p = f.properties || {};
-    let z = String(p.zone ?? p.code ?? p.ZONE ?? p.Zone ?? p.name ?? p.Name ?? '?').trim();
+    let z = String(p.zone ?? p.code ?? p.ZONE ?? p.Zone ?? p.name ?? p.Name ?? '').trim();
+    // Nom purement numérique (souvent la surface exportée par le SIG) : ce n'est
+    // pas un code de zone. On cherche un vrai code dans les autres propriétés.
+    if (!z || isNumericName(z)) {
+      const code = Object.values(p).find((v) => typeof v === 'string' && PAU_CODE_RE.test(v.trim()));
+      z = code ? String(code).trim() : '?';
+    }
     if (/^p[ée]rim[eè]tre/i.test(z)) z = 'PERIMETRE';
     let hash = 0;
     for (let k = 0; k < z.length; k++) hash = (hash * 31 + z.charCodeAt(k)) >>> 0;
@@ -343,12 +354,31 @@ export function normalizePauZones(gj: any): PauZones {
       if (bb[1] < B[1]) B[1] = bb[1];
       if (bb[2] > B[2]) B[2] = bb[2];
       if (bb[3] > B[3]) B[3] = bb[3];
-      features.push({
+      const feat: PauZoneFeature = {
         type: 'Feature',
-        properties: props,
+        properties: { ...props },
         geometry: { type: 'Polygon', coordinates: rings },
         bbox: bb,
-      });
+      };
+      features.push(feat);
+      if (z === '?') sansCode.push(feat);
+    }
+  }
+  // Polygones sans code : ceux qui englobent les zones codées sont des périmètres
+  // (contour du PAU), les autres restent des zones « sans code ».
+  const codees = features.filter((f) => f.properties.zone !== '?' && f.properties.zone !== 'PERIMETRE');
+  for (const f of sansCode) {
+    const [x0, y0, x1, y1] = f.bbox;
+    const dedans = codees.filter((c) => {
+      const cx = (c.bbox[0] + c.bbox[2]) / 2;
+      const cy = (c.bbox[1] + c.bbox[3]) / 2;
+      return cx >= x0 && cx <= x1 && cy >= y0 && cy <= y1;
+    }).length;
+    if (!codees.length || dedans >= Math.max(2, codees.length * 0.3)) {
+      f.properties.zone = 'PERIMETRE';
+      f.properties.libelle = 'Périmètre du PAU';
+    } else {
+      f.properties.libelle = f.properties.libelle || 'Zone sans code';
     }
   }
   const pivot: [number, number] = features.length
@@ -515,7 +545,9 @@ function kmlToGeoJSON(text: string): { zones: any; lignes: any } {
     Array.from(pm.getElementsByTagName('SimpleData')).forEach((d) => {
       props[d.getAttribute('name') || ''] = d.textContent || '';
     });
-    if (!props.zone && nm) props.zone = (nm.textContent || '').trim();
+    const nmTxt = (nm?.textContent || '').trim();
+    // Un nom numérique est une surface ou un identifiant, pas un code de zone
+    if (!props.zone && nmTxt && !isNumericName(nmTxt)) props.zone = nmTxt;
     const sk = su?.textContent?.trim() || '';
     if (!props.couleur && styles[sk]) props.couleur = styles[sk] as string;
     if (/p[ée]rim[eè]tre/i.test(props.zone || '')) props.zone = 'PERIMETRE';
