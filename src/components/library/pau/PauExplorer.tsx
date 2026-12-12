@@ -8,7 +8,7 @@
  */
 
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Crosshair, Download, Eye, EyeOff, FileText, Layers, Map as MapIcon, RotateCcw, SlidersHorizontal, X } from 'lucide-react';
+import { Crosshair, Download, FileText, Layers, Map as MapIcon, RotateCcw, SlidersHorizontal, X } from 'lucide-react';
 import {
   PAU_REG_CHAMPS,
   cleanPauAffichage,
@@ -85,7 +85,8 @@ export const PauExplorer = forwardRef<PauExplorerHandle, Props>(({ docs, onCarte
         if (!alive) return;
         const list = r.items.filter((c) => c.actif && (c.layers.zones || c.layers.image));
         setCartes(list);
-        setVisibleIds(list.map((c) => c.id));
+        // Carte vide au chargement : l'utilisateur coche les plans à afficher.
+        setVisibleIds([]);
         onCartes?.(r.items);
       })
       .catch((e) => alive && setError(e?.message || 'Chargement impossible'))
@@ -184,7 +185,7 @@ export const PauExplorer = forwardRef<PauExplorerHandle, Props>(({ docs, onCarte
 
   return (
     <section className="mb-12" aria-labelledby="pau-map-title">
-      <div className="flex flex-wrap items-end justify-between gap-4 mb-4">
+      <div className="flex flex-wrap items-center justify-between gap-4 mb-3">
         <div>
           <h3
             id="pau-map-title"
@@ -192,9 +193,6 @@ export const PauExplorer = forwardRef<PauExplorerHandle, Props>(({ docs, onCarte
           >
             <MapIcon size={14} /> Carte interactive des plans d&apos;aménagement
           </h3>
-          <p className="text-[11px] text-aaj-gray mt-1">
-            Cliquez sur une zone pour consulter ses règles d&apos;urbanisme et les documents associés.
-          </p>
         </div>
         <div className="flex flex-wrap items-center gap-3 text-[10px] font-black uppercase tracking-widest">
           <div className="inline-flex border border-aaj-border rounded overflow-hidden">
@@ -231,7 +229,7 @@ export const PauExplorer = forwardRef<PauExplorerHandle, Props>(({ docs, onCarte
         </div>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-[1fr_320px] gap-4">
+      <div className="grid grid-cols-1 lg:grid-cols-[1fr_300px] gap-4">
         <div className="relative" ref={mapBoxRef}>
           <PauMap
             cartes={cartes}
@@ -246,7 +244,7 @@ export const PauExplorer = forwardRef<PauExplorerHandle, Props>(({ docs, onCarte
             onZoneClick={onZoneClick}
             onMapClick={closeZone}
             onLegend={onLegend}
-            className="h-[460px] md:h-[600px] w-full border border-aaj-border rounded z-0"
+            className="h-[70vh] min-h-[480px] md:h-[calc(100vh-160px)] md:min-h-[720px] w-full border border-aaj-border rounded z-0"
           />
           {legend.length > 0 && (
             <details
@@ -293,6 +291,24 @@ export const PauExplorer = forwardRef<PauExplorerHandle, Props>(({ docs, onCarte
             CUF, hauteur, retraits…) et les documents officiels.
           </p>
 
+          {cartes.length > 0 && (
+            <div className="flex items-center justify-between text-[10px] font-black uppercase tracking-wider">
+              <span className="text-aaj-gray">
+                {visibleIds.length === 0
+                  ? 'Cochez les plans à afficher'
+                  : `${visibleIds.length} / ${cartes.length} affiché${visibleIds.length > 1 ? 's' : ''}`}
+              </span>
+              <span className="flex gap-3">
+                <button type="button" className="text-aaj-royal hover:underline" onClick={() => setVisibleIds(cartes.map((c) => c.id))}>
+                  Tout cocher
+                </button>
+                <button type="button" className="text-aaj-gray hover:underline disabled:opacity-40" disabled={visibleIds.length === 0} onClick={() => setVisibleIds([])}>
+                  Tout décocher
+                </button>
+              </span>
+            </div>
+          )}
+
           <div className="border border-aaj-border rounded divide-y divide-aaj-border">
             {cartes.map((c) => {
               const on = visibleIds.includes(c.id);
@@ -302,14 +318,14 @@ export const PauExplorer = forwardRef<PauExplorerHandle, Props>(({ docs, onCarte
               return (
                 <div key={c.id}>
                 <div className="flex items-center gap-2 px-3 py-2.5">
-                  <button
-                    type="button"
-                    onClick={() => toggleVisible(c.id)}
-                    title={on ? 'Masquer' : 'Afficher'}
-                    className={`shrink-0 ${on ? 'text-aaj-royal' : 'text-aaj-gray-light'}`}
-                  >
-                    {on ? <Eye size={16} /> : <EyeOff size={16} />}
-                  </button>
+                  <input
+                    type="checkbox"
+                    checked={on}
+                    onChange={() => toggleVisible(c.id)}
+                    title={on ? 'Masquer sur la carte' : 'Afficher sur la carte'}
+                    aria-label={`Afficher ${c.nom}`}
+                    className="shrink-0 w-4 h-4 accent-aaj-royal cursor-pointer"
+                  />
                   <div className="flex-1 min-w-0">
                     <div className={`text-[11px] font-black uppercase tracking-wider truncate ${on ? '' : 'text-aaj-gray-light'}`}>
                       {c.nom}
