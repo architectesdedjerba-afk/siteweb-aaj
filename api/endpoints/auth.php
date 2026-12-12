@@ -296,7 +296,11 @@ function auth_create_account(): void
             ->execute([$trialStartedAt, $uid]);
     }
 
-    $emailSent = send_welcome_email($email, $displayName, $tempPassword);
+    // Import groupé : l'administrateur peut créer les comptes sans envoyer
+    // tout de suite les identifiants (le membre utilisera « mot de passe
+    // oublié », ou l'invitation sera envoyée plus tard).
+    $sendWelcome = !array_key_exists('sendWelcomeEmail', $body) || !empty($body['sendWelcomeEmail']);
+    $emailSent = $sendWelcome ? send_welcome_email($email, $displayName, $tempPassword) : false;
 
     $row = $pdo->prepare('SELECT * FROM users WHERE uid = ? LIMIT 1');
     $row->execute([$uid]);

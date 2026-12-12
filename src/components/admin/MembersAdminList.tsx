@@ -24,6 +24,7 @@ import {
   Search,
   Trash2,
   UserCircle,
+  UserPlus,
   X,
   XCircle,
 } from 'lucide-react';
@@ -41,6 +42,7 @@ import {
   YearHistory,
 } from './MembersAdminExtras';
 import type { ImportRow, PaymentInput } from './MembersAdminExtras';
+import { MembersImportModal } from './MembersBulkImport';
 import type { Role } from '../../types';
 
 export const NON_MEMBER_ROLES = ['super-admin', 'agent-administration'];
@@ -167,6 +169,7 @@ export function MembersAdminList({
   const [view, setView] = useState<'list' | 'history' | 'duplicates' | 'journal'>('list');
   const [payTargets, setPayTargets] = useState<any[] | null>(null);
   const [importOpen, setImportOpen] = useState(false);
+  const [membersImportOpen, setMembersImportOpen] = useState(false);
   const [reminders, setReminders] = useState<
     Map<string, { lastSentAt: string; count: number; auto: boolean }>
   >(new Map());
@@ -1002,7 +1005,16 @@ export function MembersAdminList({
                     className="px-3 py-2.5 rounded border border-aaj-border bg-white text-aaj-dark text-[10px] font-black uppercase tracking-widest hover:border-aaj-royal hover:text-aaj-royal transition-colors flex items-center gap-2"
                     title={`Importer des paiements ${year} depuis un fichier Excel ou CSV`}
                   >
-                    <Upload size={12} /> Importer
+                    <Upload size={12} /> Importer paiements
+                  </button>
+                )}
+                {!showArchived && (
+                  <button
+                    onClick={() => setMembersImportOpen(true)}
+                    className="px-3 py-2.5 rounded border border-aaj-border bg-white text-aaj-dark text-[10px] font-black uppercase tracking-widest hover:border-aaj-royal hover:text-aaj-royal transition-colors flex items-center gap-2"
+                    title="Comparer une liste Excel ou CSV avec les membres du site et créer les comptes manquants"
+                  >
+                    <UserPlus size={12} /> Importer des membres
                   </button>
                 )}
                 <button
@@ -1345,6 +1357,15 @@ export function MembersAdminList({
           year={year}
           onCancel={() => setImportOpen(false)}
           onApply={applyImport}
+        />
+      )}
+      {membersImportOpen && (
+        <MembersImportModal
+          members={allUsers.filter((m) => !NON_MEMBER_ROLES.includes(m.role))}
+          memberTypes={memberTypes}
+          year={year}
+          onCancel={() => setMembersImportOpen(false)}
+          onCreated={() => undefined}
         />
       )}
     </div>

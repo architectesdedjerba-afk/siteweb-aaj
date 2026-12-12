@@ -82,6 +82,8 @@ export const api = {
     address?: string;
     cotisations?: Record<string, any>;
     trialStartedAt?: string;
+    /** false : crée le compte sans envoyer l'e-mail de bienvenue. */
+    sendWelcomeEmail?: boolean;
   }) =>
     http<{ ok: true; user: any; emailSent: boolean; tempPassword?: string }>('/auth/accounts', {
       method: 'POST',
