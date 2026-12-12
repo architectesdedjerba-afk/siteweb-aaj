@@ -325,7 +325,8 @@ export const AdsAdmin = ({ canCreateAccounts }: { canCreateAccounts: boolean }) 
             ))}
           </select>
           <AdEditorForm
-            key={newAdPartnerId}
+            partnerName={partners.find((p) => p.id === newAdPartnerId)?.name}
+            partnerLogo={partners.find((p) => p.id === newAdPartnerId)?.logoUrl}
             submitLabel="Publier"
             extraPayload={{ partnerId: newAdPartnerId || undefined }}
             onCancel={() => setCreating(false)}
