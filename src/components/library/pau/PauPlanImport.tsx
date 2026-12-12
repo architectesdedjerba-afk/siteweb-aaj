@@ -35,7 +35,7 @@ import {
   guessCommune,
   pauApi,
   pauImageFit,
-  pauImageUrl,
+  fetchPauImage,
   pauMapply,
   readPauKml,
   type PauCarte,
@@ -225,9 +225,9 @@ export const PauPlanImport = ({
       setBusy('Chargement du plan enregistré…');
       try {
         const cfg = (await fetchPauLayer(carte, 'image')) as PauImageCfg | null;
-        const url = pauImageUrl(carte);
-        if (!cfg || !url) throw new Error('Plan scanné introuvable');
-        const blob = await (await fetch(url, { credentials: 'include' })).blob();
+        const blobP = fetchPauImage(carte);
+        if (!cfg || !blobP) throw new Error('Plan scanné introuvable');
+        const blob = await blobP;
         const bmp = await createImageBitmap(blob);
         const c = document.createElement('canvas');
         c.width = cfg.w;
@@ -1117,7 +1117,7 @@ const CalageEditor = ({
       m.preview = null;
     }
     if (fit) {
-      m.preview = new PauImageLayer(raster.url, raster.w, raster.h, fit, opac);
+      m.preview = new PauImageLayer(raster.blob, raster.w, raster.h, fit, opac);
       m.preview.addTo(m.sat);
       if (first && apercu) m.sat.fitBounds(m.preview.getBounds(), { padding: [20, 20] });
     }

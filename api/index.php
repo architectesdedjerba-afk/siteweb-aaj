@@ -100,6 +100,10 @@ try {
         handle_unesco($method, array_slice($segments, 1));
     }
 
+    if ($root === 'map-key') {
+        handle_map_key($method);
+    }
+
     if ($root === 'pau') {
         require __DIR__ . '/endpoints/pau.php';
         handle_pau($method, array_slice($segments, 1));
