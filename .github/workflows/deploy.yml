@@ -35,7 +35,43 @@ jobs:
       - name: Build
         run: npm run build
 
+      # Test de fumée : pages publiques et onglets de l'espace adhérents dans
+      # Chromium avec une API simulée. Un écran d'erreur arrête le déploiement.
+      - name: Install Playwright (smoke test)
+        run: |
+          npm install --no-save --no-audit --no-fund playwright@1.63.0
+          npx playwright install --with-deps chromium
+
+      - name: Smoke test
+        run: npm run smoke
+
       - name: Deploy frontend via FTP(S)
+        id: ftp_front
+        continue-on-error: true
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+        with:
+          server: ${{ secrets.FTP_HOST }}
+          username: ${{ secrets.FTP_USERNAME }}
+          password: ${{ secrets.FTP_PASSWORD }}
+          protocol: ftps
+          port: 21
+          local-dir: ./dist/
+          server-dir: ./
+          dangerous-clean-slate: false
+          log-level: minimal
+          exclude: |
+            **/.git*
+            **/.git*/**
+            **/node_modules/**
+            **/.env*
+
+      # L'hébergeur ne répond parfois pas (timeout FTP) : nouvel essai après 30 s.
+      - name: Wait before retry (Deploy frontend via FTP(S))
+        if: steps.ftp_front.outcome == 'failure'
+        run: sleep 30
+
+      - name: Deploy frontend via FTP(S) (retry)
+        if: steps.ftp_front.outcome == 'failure'
         uses: SamKirkland/FTP-Deploy-Action@v4.3.5
         with:
           server: ${{ secrets.FTP_HOST }}
@@ -54,6 +90,33 @@ jobs:
             **/.env*
 
       - name: Deploy PHP API via FTP(S)
+        id: ftp_api
+        continue-on-error: true
+        uses: SamKirkland/FTP-Deploy-Action@v4.3.5
+        with:
+          server: ${{ secrets.FTP_HOST }}
+          username: ${{ secrets.FTP_USERNAME }}
+          password: ${{ secrets.FTP_PASSWORD }}
+          protocol: ftps
+          port: 21
+          local-dir: ./api/
+          server-dir: ./api/
+          dangerous-clean-slate: false
+          log-level: minimal
+          exclude: |
+            **/.git*
+            **/.git*/**
+            **/.env*
+            **/config.php
+            **/uploads-storage/**
+
+      # L'hébergeur ne répond parfois pas (timeout FTP) : nouvel essai après 30 s.
+      - name: Wait before retry (Deploy PHP API via FTP(S))
+        if: steps.ftp_api.outcome == 'failure'
+        run: sleep 30
+
+      - name: Deploy PHP API via FTP(S) (retry)
+        if: steps.ftp_api.outcome == 'failure'
         uses: SamKirkland/FTP-Deploy-Action@v4.3.5
         with:
           server: ${{ secrets.FTP_HOST }}
