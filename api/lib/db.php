@@ -44,6 +44,7 @@ function ensure_column(string $table, string $column, string $definition): void
             'archived_at'         => 'DATETIME NULL',
             'trial_started_at'    => 'DATETIME NULL',
             'trial_first_used_at' => 'DATETIME NULL',
+            'dashboard_layout'    => 'TEXT NULL',
         ],
         'commission_pvs' => [
             'files'       => 'JSON NULL',

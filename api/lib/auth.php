@@ -191,5 +191,8 @@ function user_profile_view(array $row): array
         'trialFirstUsedAt'  => iso_datetime($row['trial_first_used_at'] ?? null),
         'createdAt'         => iso_datetime($row['created_at'] ?? null),
         'archivedAt'        => iso_datetime($row['archived_at'] ?? null),
+        'dashboardLayout'   => !empty($row['dashboard_layout'])
+            ? (json_decode((string)$row['dashboard_layout'], true) ?: null)
+            : null,
     ];
 }

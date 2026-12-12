@@ -34,12 +34,17 @@ import {
   adSchedule,
   countsTowardQuota,
   formatAdDate,
+  adFileIds,
+  resolvePlacements,
+  AD_SLOT_BY_ID,
+  type AdPlacements,
+  type AdSlot,
   useAdsList,
   type PartnerAd,
   type PartnerAdKind,
 } from '../../lib/partnerAds';
 import { PhotoCropperModal } from '../PhotoCropperModal';
-import { AdBanner, AdCard } from './AdSpace';
+import { AdContextPreview, AdPlacementsEditor, formatWidth } from './AdPlacementsEditor';
 
 interface AdForm {
   kind: PartnerAdKind;
@@ -52,6 +57,7 @@ interface AdForm {
   endsAt: string;
   imageUrl: string;
   imageFileId: string;
+  placements: AdPlacements;
 }
 
 const EMPTY_FORM: AdForm = {
@@ -65,6 +71,7 @@ const EMPTY_FORM: AdForm = {
   endsAt: '',
   imageUrl: '',
   imageFileId: '',
+  placements: resolvePlacements({ placements: null }),
 };
 
 const CTA_SUGGESTIONS = ['Voir l’offre', 'Découvrir', 'Demander un devis', 'Voir le catalogue'];
@@ -99,6 +106,8 @@ export const AdEditorForm = ({
   onSaved,
   submitLabel,
   extraPayload,
+  partnerName,
+  partnerLogo,
 }: {
   initial?: PartnerAd | null;
   onCancel: () => void;
@@ -106,6 +115,9 @@ export const AdEditorForm = ({
   submitLabel: string;
   /** Champs ajoutés au payload (ex. partnerId côté modération). */
   extraPayload?: Record<string, unknown>;
+  /** Identité affichée dans l'aperçu (sinon celle enregistrée sur la pub). */
+  partnerName?: string | null;
+  partnerLogo?: string | null;
 }) => {
   const toast = useToast();
   const [form, setForm] = useState<AdForm>(() =>
@@ -121,15 +133,19 @@ export const AdEditorForm = ({
           endsAt: initial.endsAt || '',
           imageUrl: initial.imageUrl || '',
           imageFileId: initial.imageFileId || '',
+          placements: resolvePlacements(initial),
         }
       : EMPTY_FORM
   );
   const [cropFile, setCropFile] = useState<File | null>(null);
+  /** null = visuel principal ; sinon visuel dédié à un emplacement. */
+  const [cropSlot, setCropSlot] = useState<AdSlot | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [uploadingSlot, setUploadingSlot] = useState<AdSlot | null>(null);
   const [saving, setSaving] = useState(false);
   const set = <K extends keyof AdForm>(k: K, v: AdForm[K]) => setForm((f) => ({ ...f, [k]: v }));
 
-  const pickFile = (file: File | undefined) => {
+  const pickFile = (file: File | undefined, slot: AdSlot | null = null) => {
     if (!file) return;
     if (!/^image\/(jpeg|png|webp)$/.test(file.type)) {
       toast.error('Formats acceptés : JPG, PNG ou WebP.');
@@ -139,21 +155,42 @@ export const AdEditorForm = ({
       toast.error('Image trop lourde (15 Mo maximum).');
       return;
     }
+    setCropSlot(slot);
     setCropFile(file);
   };
 
+  const cropFormat = cropSlot
+    ? AD_SLOT_BY_ID[cropSlot].formats.find((f) => f.id === form.placements[cropSlot].format) ||
+      AD_SLOT_BY_ID[cropSlot].formats[0]
+    : null;
+
   const uploadCropped = async (dataUrl: string) => {
+    const slot = cropSlot;
     setCropFile(null);
     setUploading(true);
+    setUploadingSlot(slot);
     try {
       const blob = await (await fetch(dataUrl)).blob();
-      const file = new File([blob], `publicite-${Date.now()}.jpg`, { type: 'image/jpeg' });
+      const file = new File([blob], `publicite-${slot || 'principal'}-${Date.now()}.jpg`, {
+        type: 'image/jpeg',
+      });
       const res = await api.uploadFile(file, AD_UPLOAD_FOLDER);
-      setForm((f) => ({ ...f, imageUrl: res.url, imageFileId: res.id }));
+      setForm((f) =>
+        slot
+          ? {
+              ...f,
+              placements: {
+                ...f.placements,
+                [slot]: { ...f.placements[slot], imageUrl: res.url, imageFileId: res.id },
+              },
+            }
+          : { ...f, imageUrl: res.url, imageFileId: res.id }
+      );
     } catch (err: any) {
       toast.error(err?.message || 'Échec de l’envoi du visuel.');
     } finally {
       setUploading(false);
+      setUploadingSlot(null);
     }
   };
 
@@ -196,8 +233,8 @@ export const AdEditorForm = ({
   const preview: PartnerAd = {
     id: 'preview',
     status: 'pending',
-    partnerName: initial?.partnerName || 'Votre société',
-    partnerLogo: initial?.partnerLogo,
+    partnerName: partnerName || initial?.partnerName || 'Votre société',
+    partnerLogo: partnerLogo || initial?.partnerLogo,
     ...form,
   };
 
@@ -206,7 +243,12 @@ export const AdEditorForm = ({
       <div className="space-y-5">
         {/* Visuel */}
         <div>
-          <span className={labelCls}>Visuel · format 16:10 (1200 × 750 px)</span>
+          <span className={labelCls}>
+            Visuel principal · 16:10 (1200 × 750 px){' '}
+            <span className="normal-case tracking-normal font-bold">
+              — fiche détaillée et emplacements sans visuel dédié
+            </span>
+          </span>
           <label
             className={`relative flex flex-col items-center justify-center aspect-[16/10] w-full border-2 border-dashed rounded cursor-pointer overflow-hidden transition-colors ${
               form.imageUrl
@@ -381,6 +423,14 @@ export const AdEditorForm = ({
           </div>
         </div>
 
+        <AdPlacementsEditor
+          value={form.placements}
+          onChange={(placements) => set('placements', placements)}
+          mainImage={form.imageUrl}
+          uploadingSlot={uploadingSlot}
+          onPickImage={(slot, file) => pickFile(file, slot)}
+        />
+
         <div className="flex flex-col sm:flex-row gap-3 pt-2">
           <button
             type="submit"
@@ -400,33 +450,24 @@ export const AdEditorForm = ({
         </div>
       </div>
 
-      {/* Aperçu en direct */}
-      <div className="space-y-6">
-        <div>
-          <span className={labelCls}>Aperçu · bannière « Vue d’ensemble »</span>
-          <AdBanner ad={preview} />
-        </div>
-        <div className="grid grid-cols-1 sm:grid-cols-[1fr_180px] gap-6 items-start">
-          <div>
-            <span className={labelCls}>Aperçu · vitrine</span>
-            <AdCard ad={preview} />
-          </div>
-          <div>
-            <span className={labelCls}>Aperçu · menu latéral</span>
-            <AdCard ad={preview} compact />
-          </div>
-        </div>
+      {/* Aperçu en direct, emplacement par emplacement */}
+      <div className="xl:sticky xl:top-24">
+        <AdContextPreview ad={preview} />
       </div>
 
       <PhotoCropperModal
         file={cropFile}
         onCancel={() => setCropFile(null)}
         onConfirm={uploadCropped}
-        aspect={16 / 10}
-        outputSize={1200}
+        aspect={cropFormat ? cropFormat.aspect : 16 / 10}
+        outputSize={cropFormat ? formatWidth(cropFormat.size) : 1200}
         quality={0.86}
         cropShape="rect"
-        title="Cadrer votre visuel"
+        title={
+          cropSlot && cropFormat
+            ? `Cadrer le visuel · ${AD_SLOT_BY_ID[cropSlot].label} (${cropFormat.size.split('·')[0].trim()})`
+            : 'Cadrer votre visuel principal'
+        }
       />
     </form>
   );
@@ -477,7 +518,7 @@ export const PartnerAdsPortal = ({ uid }: { uid: string }) => {
     if (!window.confirm(`Supprimer « ${ad.title} » ?`)) return;
     try {
       await api.remove(AD_COLLECTION, ad.id);
-      if (ad.imageFileId) api.deleteFile(ad.imageFileId).catch(() => {});
+      adFileIds(ad).forEach((id) => api.deleteFile(id).catch(() => {}));
       toast.success('Publicité supprimée.');
       reload();
     } catch (err: any) {
@@ -586,6 +627,8 @@ export const PartnerAdsPortal = ({ uid }: { uid: string }) => {
             </p>
           )}
           <AdEditorForm
+            partnerName={partner?.name}
+            partnerLogo={partner?.logoUrl}
             initial={editing === 'new' ? null : editing}
             submitLabel={editing === 'new' ? 'Soumettre à validation' : 'Enregistrer et soumettre'}
             onCancel={() => setEditing(null)}

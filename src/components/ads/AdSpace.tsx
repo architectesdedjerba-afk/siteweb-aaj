@@ -7,7 +7,8 @@
  *  - AdSidebarSlot  : encart « Sponsorisé » sous la navigation
  *  - AdShowcase     : vitrine complète (onglet « Nos Partenaires »)
  *  - AdDetailModal  : fiche détaillée (grand visuel, code promo, lien)
- * Tous les visuels sont au format 16:10 (1200 × 750 px recommandés).
+ * Chaque publicité choisit ses emplacements et, pour chacun, un format
+ * (ratio, texte ou image seule, visuel dédié, cadrage) — voir AD_SLOTS.
  */
 
 import { useEffect, useState } from 'react';
@@ -25,6 +26,12 @@ import {
 } from 'lucide-react';
 import {
   AD_KIND_LABEL,
+  adPlacement,
+  adsForSlot,
+  defaultPlacements,
+  AD_SLOT_BY_ID,
+  type AdSlot,
+  type ResolvedPlacement,
   formatAdDate,
   safeAdLink,
   trackAdClick,
@@ -76,64 +83,134 @@ const PartnerIdentity = ({ ad, dark = false }: { ad: PartnerAd; dark?: boolean }
   </div>
 );
 
-/** Visuel de bannière (utilisé aussi comme aperçu dans le portail partenaire). */
-export const AdBanner = ({ ad, onOpen }: { ad: PartnerAd; onOpen?: () => void }) => (
+/** Placement résolu, avec repli sur le format par défaut (aperçus, anciennes pubs). */
+export const placementOrDefault = (ad: PartnerAd, slot: AdSlot): ResolvedPlacement => {
+  const p = adPlacement(ad, slot);
+  if (p) return p;
+  const c = defaultPlacements()[slot];
+  return { ...c, def: AD_SLOT_BY_ID[slot].formats[0], image: ad.imageUrl };
+};
+
+/** Visuel d'un emplacement : rempli (recadré) ou entier sur fond coloré. */
+const AdVisual = ({
+  p,
+  alt,
+  zoom = true,
+  lazy = false,
+}: {
+  p: ResolvedPlacement;
+  alt: string;
+  zoom?: boolean;
+  lazy?: boolean;
+}) =>
+  p.image ? (
+    <img
+      src={p.image}
+      alt={alt}
+      loading={lazy ? 'lazy' : undefined}
+      className={`absolute inset-0 w-full h-full ${
+        p.fit === 'contain' ? 'object-contain' : 'object-cover'
+      } ${zoom && p.fit !== 'contain' ? 'group-hover:scale-[1.03] transition-transform duration-700' : ''}`}
+    />
+  ) : (
+    <div className="absolute inset-0 flex items-center justify-center text-aaj-gray text-[10px] font-black uppercase tracking-widest text-center px-2">
+      Visuel {p.def.size.split('·')[1]?.trim()}
+    </div>
+  );
+
+/** Publicité « image seule » : tout le visuel est cliquable. */
+const AdImageOnly = ({
+  ad,
+  p,
+  onOpen,
+  compact = false,
+}: {
+  ad: PartnerAd;
+  p: ResolvedPlacement;
+  onOpen?: () => void;
+  compact?: boolean;
+}) => (
   <button
     type="button"
     onClick={onOpen}
-    className="group w-full text-left grid grid-cols-1 md:grid-cols-[1.5fr_1fr] rounded overflow-hidden border border-aaj-border bg-aaj-dark hover:border-aaj-royal transition-colors"
+    aria-label={ad.title}
+    title={ad.title}
+    className="group relative block w-full rounded overflow-hidden border border-aaj-border hover:border-aaj-royal hover:shadow-lg transition-all"
+    style={{ aspectRatio: String(p.def.aspect), backgroundColor: p.image ? p.bg : '#e2e8f0' }}
   >
-    {/* La cellule fait au moins 16:10 (spacer) et s'étire si le texte est plus haut. */}
-    <div className="relative bg-slate-200 overflow-hidden">
-      <div className="aspect-[16/10]" aria-hidden="true" />
-      {ad.imageUrl ? (
-        <img
-          src={ad.imageUrl}
-          alt={ad.title}
-          className="absolute inset-0 w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-700"
-        />
-      ) : (
-        <div className="absolute inset-0 flex items-center justify-center text-aaj-gray text-[10px] font-black uppercase tracking-widest">
-          Visuel 1200 × 750
-        </div>
-      )}
-      <div className="absolute top-3 left-3">
+    <AdVisual p={p} alt={ad.title} />
+    {!compact && (
+      <div className="absolute top-2 left-2">
         <KindBadge kind={ad.kind} />
       </div>
-    </div>
-    <div className="p-6 md:p-8 flex flex-col justify-between gap-6 text-white">
-      <div className="space-y-4">
-        <div className="flex items-center justify-between gap-3">
-          <PartnerIdentity ad={ad} dark />
-          <SponsoredLabel dark />
-        </div>
-        <h3 className="text-xl md:text-2xl font-black uppercase tracking-tight leading-tight break-words !text-white">
-          {ad.title || 'Titre de votre publicité'}
-        </h3>
-        {ad.description && (
-          <p className="text-sm text-white/70 leading-relaxed line-clamp-3">{ad.description}</p>
-        )}
-        {ad.promoCode && (
-          <div className="inline-flex items-center gap-2 border border-dashed border-amber-300/70 text-amber-300 px-3 py-1.5 rounded text-[11px] font-black tracking-[2px] uppercase">
-            <Tag size={12} /> Code : {ad.promoCode}
-          </div>
-        )}
-      </div>
-      <div className="flex items-center justify-between gap-3">
-        <span className="inline-flex items-center gap-2 bg-white text-aaj-dark px-4 py-2.5 rounded text-[10px] font-black uppercase tracking-[2px] group-hover:bg-aaj-royal group-hover:text-white transition-colors">
-          {ad.ctaLabel || 'Découvrir'} <ExternalLink size={12} />
-        </span>
-        {ad.endsAt && (
-          <span className="text-[9px] font-bold uppercase tracking-widest text-white/50">
-            Jusqu&apos;au {formatAdDate(ad.endsAt)}
-          </span>
-        )}
-      </div>
-    </div>
+    )}
+    {/* Pastille opaque : lisible quel que soit le visuel ou le fond. */}
+    <span className="absolute top-2 right-2 text-[8px] font-black uppercase tracking-[2px] px-1.5 py-0.5 rounded bg-aaj-dark/75 text-white">
+      Sponsorisé
+    </span>
+    {!compact && (
+      <span className="absolute bottom-3 right-3 inline-flex items-center gap-2 bg-white text-aaj-dark px-3 py-2 rounded text-[9px] font-black uppercase tracking-[2px] opacity-0 group-hover:opacity-100 group-focus-visible:opacity-100 transition-opacity shadow">
+        {ad.ctaLabel || 'Découvrir'} <ExternalLink size={11} />
+      </span>
+    )}
   </button>
 );
 
-/** Carte compacte (vitrine + encart latéral). */
+/** Visuel de bannière (utilisé aussi comme aperçu dans le portail partenaire). */
+export const AdBanner = ({ ad, onOpen }: { ad: PartnerAd; onOpen?: () => void }) => {
+  const p = placementOrDefault(ad, 'banner');
+  if (!p.def.showText) return <AdImageOnly ad={ad} p={p} onOpen={onOpen} />;
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className="group w-full text-left grid grid-cols-1 md:grid-cols-[1.5fr_1fr] rounded overflow-hidden border border-aaj-border bg-aaj-dark hover:border-aaj-royal transition-colors"
+    >
+      {/* La cellule fait au moins 16:10 (spacer) et s'étire si le texte est plus haut. */}
+      <div
+        className="relative overflow-hidden"
+        style={{ backgroundColor: p.image ? p.bg : '#e2e8f0' }}
+      >
+        <div className="aspect-[16/10]" aria-hidden="true" />
+        <AdVisual p={p} alt={ad.title} />
+        <div className="absolute top-3 left-3">
+          <KindBadge kind={ad.kind} />
+        </div>
+      </div>
+      <div className="p-6 md:p-8 flex flex-col justify-between gap-6 text-white">
+        <div className="space-y-4">
+          <div className="flex items-center justify-between gap-3">
+            <PartnerIdentity ad={ad} dark />
+            <SponsoredLabel dark />
+          </div>
+          <h3 className="text-xl md:text-2xl font-black uppercase tracking-tight leading-tight break-words !text-white">
+            {ad.title || 'Titre de votre publicité'}
+          </h3>
+          {ad.description && (
+            <p className="text-sm text-white/70 leading-relaxed line-clamp-3">{ad.description}</p>
+          )}
+          {ad.promoCode && (
+            <div className="inline-flex items-center gap-2 border border-dashed border-amber-300/70 text-amber-300 px-3 py-1.5 rounded text-[11px] font-black tracking-[2px] uppercase">
+              <Tag size={12} /> Code : {ad.promoCode}
+            </div>
+          )}
+        </div>
+        <div className="flex items-center justify-between gap-3">
+          <span className="inline-flex items-center gap-2 bg-white text-aaj-dark px-4 py-2.5 rounded text-[10px] font-black uppercase tracking-[2px] group-hover:bg-aaj-royal group-hover:text-white transition-colors">
+            {ad.ctaLabel || 'Découvrir'} <ExternalLink size={12} />
+          </span>
+          {ad.endsAt && (
+            <span className="text-[9px] font-bold uppercase tracking-widest text-white/50">
+              Jusqu&apos;au {formatAdDate(ad.endsAt)}
+            </span>
+          )}
+        </div>
+      </div>
+    </button>
+  );
+};
+
+/** Carte de la vitrine (slot « showcase ») ou de l'encart latéral (compact, slot « sidebar »). */
 export const AdCard = ({
   ad,
   onOpen,
@@ -142,55 +219,55 @@ export const AdCard = ({
   ad: PartnerAd;
   onOpen?: () => void;
   compact?: boolean;
-}) => (
-  <button
-    type="button"
-    onClick={onOpen}
-    className="group w-full text-left rounded overflow-hidden border border-aaj-border bg-white hover:border-aaj-royal hover:shadow-lg transition-all"
-  >
-    <div className="relative aspect-[16/10] bg-slate-100 overflow-hidden">
-      {ad.imageUrl && (
-        <img
-          src={ad.imageUrl}
-          alt={ad.title}
-          loading="lazy"
-          className="absolute inset-0 w-full h-full object-cover group-hover:scale-[1.04] transition-transform duration-700"
-        />
-      )}
-      <div className="absolute top-2 left-2">
-        <KindBadge kind={ad.kind} />
-      </div>
-      {ad.promoCode && !compact && (
-        <span className="absolute bottom-2 right-2 bg-aaj-dark/85 text-amber-300 text-[9px] font-black uppercase tracking-[2px] px-2 py-1 rounded">
-          Code promo
-        </span>
-      )}
-    </div>
-    <div className={compact ? 'p-3 space-y-1.5' : 'p-4 space-y-2'}>
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-[9px] font-black uppercase tracking-[2px] text-aaj-royal truncate">
-          {ad.partnerName || 'Partenaire AAJ'}
-        </span>
-        {compact && <SponsoredLabel />}
-      </div>
-      <p
-        className={`font-black uppercase tracking-tight text-aaj-dark leading-snug ${
-          compact ? 'text-[11px] line-clamp-2' : 'text-sm line-clamp-2'
-        }`}
+}) => {
+  const p = placementOrDefault(ad, compact ? 'sidebar' : 'showcase');
+  if (!p.def.showText) return <AdImageOnly ad={ad} p={p} onOpen={onOpen} compact={compact} />;
+  return (
+    <button
+      type="button"
+      onClick={onOpen}
+      className="group w-full text-left rounded overflow-hidden border border-aaj-border bg-white hover:border-aaj-royal hover:shadow-lg transition-all"
+    >
+      <div
+        className="relative overflow-hidden"
+        style={{ aspectRatio: String(p.def.aspect), backgroundColor: p.image ? p.bg : '#f1f5f9' }}
       >
-        {ad.title}
-      </p>
-      {!compact && ad.description && (
-        <p className="text-xs text-aaj-gray line-clamp-2">{ad.description}</p>
-      )}
-      {!compact && (
-        <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-[2px] text-aaj-royal group-hover:underline">
-          {ad.ctaLabel || 'Découvrir'} →
-        </span>
-      )}
-    </div>
-  </button>
-);
+        <AdVisual p={p} alt={ad.title} lazy />
+        <div className="absolute top-2 left-2">
+          <KindBadge kind={ad.kind} />
+        </div>
+        {ad.promoCode && !compact && (
+          <span className="absolute bottom-2 right-2 bg-aaj-dark/85 text-amber-300 text-[9px] font-black uppercase tracking-[2px] px-2 py-1 rounded">
+            Code promo
+          </span>
+        )}
+      </div>
+      <div className={compact ? 'p-3 space-y-1.5' : 'p-4 space-y-2'}>
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-[9px] font-black uppercase tracking-[2px] text-aaj-royal truncate">
+            {ad.partnerName || 'Partenaire AAJ'}
+          </span>
+          {compact && <SponsoredLabel />}
+        </div>
+        <p
+          className={`font-black uppercase tracking-tight text-aaj-dark leading-snug ${
+            compact ? 'text-[11px] line-clamp-2' : 'text-sm line-clamp-2'
+          }`}
+        >
+          {ad.title}
+        </p>
+        {!compact && ad.description && (
+          <p className="text-xs text-aaj-gray line-clamp-2">{ad.description}</p>
+        )}
+        {!compact && (
+          <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-[2px] text-aaj-royal group-hover:underline">
+            {ad.ctaLabel || 'Découvrir'} →
+          </span>
+        )}
+      </div>
+    </button>
+  );
+};
 
 export const AdDetailModal = ({ ad, onClose }: { ad: PartnerAd | null; onClose: () => void }) => {
   const [copied, setCopied] = useState(false);
@@ -309,7 +386,14 @@ const useAdOpener = () => {
   return { selected, open, close: () => setSelected(null) };
 };
 
-export const AdCarousel = ({ ads, onSeeAll }: { ads: PartnerAd[]; onSeeAll?: () => void }) => {
+export const AdCarousel = ({
+  ads: allAds,
+  onSeeAll,
+}: {
+  ads: PartnerAd[];
+  onSeeAll?: () => void;
+}) => {
+  const ads = adsForSlot(allAds, 'banner');
   const [index, setIndex] = useState(0);
   const [paused, setPaused] = useState(false);
   const { selected, open, close } = useAdOpener();
@@ -329,6 +413,7 @@ export const AdCarousel = ({ ads, onSeeAll }: { ads: PartnerAd[]; onSeeAll?: () 
 
   if (count === 0) return null;
   const ad = ads[Math.min(index, count - 1)];
+  const split = placementOrDefault(ad, 'banner').def.showText;
 
   return (
     <section
@@ -349,7 +434,7 @@ export const AdCarousel = ({ ads, onSeeAll }: { ads: PartnerAd[]; onSeeAll?: () 
             onClick={onSeeAll}
             className="text-[10px] font-black uppercase tracking-widest text-aaj-royal ml-4 hover:underline"
           >
-            Toute la vitrine ({count})
+            Toute la vitrine ({adsForSlot(allAds, 'showcase').length || count})
           </button>
         )}
       </div>
@@ -371,7 +456,7 @@ export const AdCarousel = ({ ads, onSeeAll }: { ads: PartnerAd[]; onSeeAll?: () 
               type="button"
               aria-label="Publicité précédente"
               onClick={() => setIndex((i) => (i - 1 + count) % count)}
-              className="absolute left-2 top-[25%] md:top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-white/90 text-aaj-dark shadow flex items-center justify-center hover:bg-white"
+              className={`absolute left-2 ${split ? 'top-[25%] md:top-1/2' : 'top-1/2'} -translate-y-1/2 w-9 h-9 rounded-full bg-white/90 text-aaj-dark shadow flex items-center justify-center hover:bg-white`}
             >
               <ChevronLeft size={18} />
             </button>
@@ -379,7 +464,9 @@ export const AdCarousel = ({ ads, onSeeAll }: { ads: PartnerAd[]; onSeeAll?: () 
               type="button"
               aria-label="Publicité suivante"
               onClick={() => setIndex((i) => (i + 1) % count)}
-              className="absolute right-2 md:right-auto md:left-[calc(60%-2.75rem)] top-[25%] md:top-1/2 -translate-y-1/2 w-9 h-9 rounded-full bg-white/90 text-aaj-dark shadow flex items-center justify-center hover:bg-white"
+              className={`absolute right-2 ${
+                split ? 'md:right-auto md:left-[calc(60%-2.75rem)] top-[25%] md:top-1/2' : 'top-1/2'
+              } -translate-y-1/2 w-9 h-9 rounded-full bg-white/90 text-aaj-dark shadow flex items-center justify-center hover:bg-white`}
             >
               <ChevronRight size={18} />
             </button>
@@ -407,7 +494,8 @@ export const AdCarousel = ({ ads, onSeeAll }: { ads: PartnerAd[]; onSeeAll?: () 
   );
 };
 
-export const AdSidebarSlot = ({ ads }: { ads: PartnerAd[] }) => {
+export const AdSidebarSlot = ({ ads: allAds }: { ads: PartnerAd[] }) => {
+  const ads = adsForSlot(allAds, 'sidebar');
   const [index, setIndex] = useState(0);
   const { selected, open, close } = useAdOpener();
   const count = ads.length;
@@ -443,7 +531,8 @@ export const AdSidebarSlot = ({ ads }: { ads: PartnerAd[] }) => {
   );
 };
 
-export const AdShowcase = ({ ads }: { ads: PartnerAd[] }) => {
+export const AdShowcase = ({ ads: allAds }: { ads: PartnerAd[] }) => {
+  const ads = adsForSlot(allAds, 'showcase');
   const [filter, setFilter] = useState<'all' | PartnerAdKind>('all');
   const { selected, open, close } = useAdOpener();
   if (ads.length === 0) return null;
@@ -476,7 +565,7 @@ export const AdShowcase = ({ ads }: { ads: PartnerAd[] }) => {
           ))}
         </div>
       </div>
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-6">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-6 items-start">
         {visible.map((ad) => (
           <AdCard key={ad.id} ad={ad} onOpen={() => open(ad)} />
         ))}
