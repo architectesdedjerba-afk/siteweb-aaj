@@ -112,6 +112,29 @@ export const api = {
       body: JSON.stringify({ to }),
     }),
 
+  // ---- Gérer adhésions : journal, relances, reçus ----
+  memberAudit: (uid?: string, limit = 200) =>
+    http<{
+      items: Array<{
+        id: number;
+        uid: string;
+        actorUid: string | null;
+        actorName: string | null;
+        action: string;
+        details: any;
+        createdAt: string;
+      }>;
+    }>(`/members/audit?limit=${limit}${uid ? `&uid=${encodeURIComponent(uid)}` : ''}`),
+  memberReminders: (year: number) =>
+    http<{ items: Array<{ uid: string; lastSentAt: string; count: number; auto: boolean }> }>(
+      `/members/reminders?year=${year}`
+    ),
+  sendCotisationReceipt: (uid: string, year: number) =>
+    http<{ ok: true; emailSent: boolean; receiptNo: string | null }>('/members/receipt', {
+      method: 'POST',
+      body: JSON.stringify({ uid, year }),
+    }),
+
   /** Relance manuelle de cotisation (e-mail + notification in-app). */
   sendCotisationReminder: (uids: string[], year: number) =>
     http<{ ok: true; sent: number; failed: number; skipped: number; year: number }>(
@@ -190,6 +213,26 @@ export const api = {
   },
   deleteFile: (id: string) =>
     http<{ ok: true }>(`/files/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  // ---- appels à candidatures : pré-remplissage par l'IA ----
+  callsAiExtract: (fileIds: string[], categories: string[]) =>
+    http<{
+      ok: true;
+      model: string;
+      skipped: string[];
+      fields: Record<
+        | 'title'
+        | 'category'
+        | 'organizer'
+        | 'location'
+        | 'description'
+        | 'eligibility'
+        | 'requiredDocuments'
+        | 'deadline'
+        | 'externalLink',
+        string
+      >;
+    }>('/calls-ai/extract', { method: 'POST', body: JSON.stringify({ fileIds, categories }) }),
 
   // ---- UNESCO ----
   unesco: {

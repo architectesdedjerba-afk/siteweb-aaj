@@ -10,7 +10,8 @@
 
 import { useRef } from 'react';
 import type { ChangeEvent } from 'react';
-import { Camera, Loader2, Settings, UserCircle } from 'lucide-react';
+import { Camera, Download, Loader2, Settings, UserCircle } from 'lucide-react';
+import { downloadCotisationReceipt } from '../../lib/cotisationReceipt';
 
 interface ProfileTabProps {
   userProfile: any;
@@ -152,9 +153,7 @@ export const ProfileTab = ({
             </div>
             <div>
               <label className="text-[10px] uppercase font-black tracking-widest text-aaj-gray ml-1">
-                {userProfile?.category === 'Architecte'
-                  ? 'Matricule AAJ'
-                  : 'Matricule Étudiant'}
+                {userProfile?.category === 'Architecte' ? 'Matricule AAJ' : 'Matricule Étudiant'}
               </label>
               <p className="mt-2 text-sm font-bold uppercase border-b border-slate-100 pb-2">
                 {userProfile?.licenseNumber || '-'}
@@ -201,8 +200,22 @@ export const ProfileTab = ({
                           <td className="py-2 font-black">{year}</td>
                           <td className="py-2 font-bold">
                             {e?.paid ? (
-                              <span className="text-green-700">
-                                Payée{e?.amount ? ` (${e.amount} TND)` : ''}
+                              <span className="inline-flex flex-wrap items-center gap-2">
+                                <span className="text-green-700">
+                                  Payée{e?.amount ? ` (${e.amount} TND)` : ''}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    downloadCotisationReceipt(userProfile, year).catch((err) =>
+                                      alert(err?.message || 'Reçu indisponible.')
+                                    )
+                                  }
+                                  className="inline-flex items-center gap-1 text-[9px] font-black uppercase tracking-widest text-aaj-royal hover:underline"
+                                  title="Télécharger le reçu de cotisation (PDF)"
+                                >
+                                  <Download size={10} /> Reçu
+                                </button>
                               </span>
                             ) : (
                               <span className="text-amber-700">Non payée</span>
@@ -217,7 +230,10 @@ export const ProfileTab = ({
                     {totalDons > 0 && (
                       <tfoot>
                         <tr>
-                          <td colSpan={2} className="pt-2 text-[10px] font-black uppercase tracking-widest text-aaj-gray">
+                          <td
+                            colSpan={2}
+                            className="pt-2 text-[10px] font-black uppercase tracking-widest text-aaj-gray"
+                          >
                             Total des dons
                           </td>
                           <td className="pt-2 font-black text-right">{totalDons} TND</td>
