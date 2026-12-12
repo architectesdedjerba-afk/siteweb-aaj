@@ -9,7 +9,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
-import { Plus, Trash2, Save, ArrowUp, ArrowDown } from 'lucide-react';
+import { Plus, Trash2, Save, ArrowUp, ArrowDown, ChevronDown } from 'lucide-react';
 import {
   DEFAULT_PAGE_HOME,
   DEFAULT_PAGE_ABOUT,
@@ -911,8 +911,10 @@ const NameCombobox = ({
   );
 };
 
-// Cases « années du mandat » d'un membre. Toutes cochées par défaut ;
-// on décoche une année si la personne n'a siégé qu'une partie du mandat.
+// Années siégées par un membre : liste déroulante à cocher, avec recherche.
+// Par défaut = années du mandat ; toute autre année peut être cochée.
+const YEAR_MIN = 1990;
+
 const MandateYearChecks = ({
   mandate,
   years,
@@ -922,32 +924,103 @@ const MandateYearChecks = ({
   years?: string[];
   onChange: (years: string[] | undefined) => void;
 }) => {
-  const all = mandateYears(mandate);
-  if (all.length === 0) {
-    return (
-      <p className="text-[10px] font-bold uppercase tracking-widest text-aaj-gray">
-        Années : indiquez le mandat (ex. 2025 – 2026) pour les cocher
-      </p>
-    );
-  }
-  const checked = years ? all.filter((y) => years.includes(y)) : all;
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState('');
+  const boxRef = useRef<HTMLDivElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    searchRef.current?.focus();
+    const close = (e: MouseEvent) => {
+      if (boxRef.current && !boxRef.current.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener('mousedown', close);
+    return () => document.removeEventListener('mousedown', close);
+  }, [open]);
+
+  const def = mandateYears(mandate);
+  const selected = years ? [...new Set(years)].sort() : def;
+  const maxYear = new Date().getFullYear() + 5;
+  const allYears: string[] = [];
+  for (let y = maxYear; y >= YEAR_MIN; y--) allYears.push(String(y));
+  // Années du mandat et années cochées en tête, puis le reste.
+  const head = [...new Set([...def, ...selected])].sort().reverse();
+  const ordered = [...head, ...allYears.filter((y) => !head.includes(y))];
+  const shown = q.trim() ? ordered.filter((y) => y.includes(q.trim())) : ordered;
+
+  const commit = (next: string[]) => {
+    const sorted = [...new Set(next)].sort();
+    const same = sorted.length === def.length && sorted.every((y, i) => y === def[i]);
+    onChange(same ? undefined : sorted);
+  };
+  const toggle = (y: string) =>
+    commit(selected.includes(y) ? selected.filter((x) => x !== y) : [...selected, y]);
+
   return (
-    <div className="flex flex-wrap items-center gap-4" data-testid="mandate-years">
-      <span className="text-[10px] font-black uppercase tracking-widest text-aaj-gray">Années du mandat :</span>
-      {all.map((y) => (
-        <label key={y} className="inline-flex items-center gap-2 text-[11px] font-black text-aaj-dark cursor-pointer">
-          <input
-            type="checkbox"
-            checked={checked.includes(y)}
-            onChange={(e) => {
-              const next = e.target.checked ? [...checked, y] : checked.filter((x) => x !== y);
-              // Toutes cochées = valeur par défaut (pas besoin de stocker).
-              onChange(next.length === all.length ? undefined : all.filter((x) => next.includes(x)));
-            }}
-          />
-          {y}
-        </label>
-      ))}
+    <div ref={boxRef} className="relative" data-testid="mandate-years">
+      <div className="flex flex-wrap items-center gap-3">
+        <span className="text-[10px] font-black uppercase tracking-widest text-aaj-gray">Années du mandat :</span>
+        <button
+          type="button"
+          onClick={() => setOpen((o) => !o)}
+          aria-expanded={open}
+          className="inline-flex items-center gap-2 min-w-[180px] justify-between bg-white border border-aaj-border rounded px-3 py-2 text-[11px] font-black text-aaj-dark hover:border-aaj-royal"
+          data-testid="years-button"
+        >
+          <span>{selected.length ? selected.join(', ') : 'Choisir les années…'}</span>
+          <ChevronDown size={14} className={`transition-transform ${open ? 'rotate-180' : ''}`} />
+        </button>
+        {years && def.length > 0 && (
+          <button
+            type="button"
+            onClick={() => onChange(undefined)}
+            className="text-[10px] font-black uppercase tracking-widest text-aaj-royal hover:text-aaj-dark"
+          >
+            Rétablir le mandat
+          </button>
+        )}
+      </div>
+      {open && (
+        <div className="absolute z-30 mt-1 w-64 bg-white border border-aaj-border rounded shadow-xl">
+          <div className="p-2 border-b border-aaj-border">
+            <input
+              ref={searchRef}
+              type="search"
+              inputMode="numeric"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              placeholder="Rechercher une année…"
+              className={inputCls}
+              data-testid="years-search"
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') setOpen(false);
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  if (shown.length === 1) toggle(shown[0]);
+                }
+              }}
+            />
+          </div>
+          <ul className="max-h-56 overflow-y-auto py-1" role="listbox" aria-multiselectable="true">
+            {shown.length === 0 ? (
+              <li className="px-4 py-2 text-[11px] font-bold text-aaj-gray">Aucune année trouvée.</li>
+            ) : (
+              shown.map((y) => (
+                <li key={y}>
+                  <label className="flex items-center gap-3 px-4 py-1.5 cursor-pointer hover:bg-aaj-soft text-xs font-black text-aaj-dark">
+                    <input type="checkbox" checked={selected.includes(y)} onChange={() => toggle(y)} />
+                    {y}
+                    {def.includes(y) && (
+                      <span className="ml-auto text-[9px] font-bold uppercase tracking-widest text-aaj-gray">mandat</span>
+                    )}
+                  </label>
+                </li>
+              ))
+            )}
+          </ul>
+        </div>
+      )}
     </div>
   );
 };
@@ -1232,7 +1305,7 @@ export const ComiteEditor = ({ members = [] }: { members?: any[] }) => {
                       <Trash2 size={14} />
                     </button>
                   </div>
-                  {mandateYears(h.mandate).length > 0 && (
+                  {(
                     <MandateYearChecks
                       mandate={h.mandate}
                       years={pm.years}
