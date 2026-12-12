@@ -47,12 +47,22 @@ function auth_login(): void
         json_error('invalid_credentials', 'Email et mot de passe requis.', 400);
     }
 
+    // Anti force brute : 8 échecs par compte ou 30 par adresse IP en 15 min.
+    require_once __DIR__ . '/../lib/rate_limit.php';
+    $ip = rate_limit_client_ip();
+    $tooMany = 'Trop de tentatives de connexion. Réessayez dans quelques minutes.';
+    rate_limit_check('login_email', $email, 8, 900, $tooMany);
+    rate_limit_check('login_ip', $ip, 30, 900, $tooMany);
+
     $stmt = db()->prepare('SELECT * FROM users WHERE email = ? LIMIT 1');
     $stmt->execute([$email]);
     $user = $stmt->fetch();
     if (!$user || !$user['password_hash'] || !password_verify($password, (string)$user['password_hash'])) {
+        rate_limit_record('login_email', $email);
+        rate_limit_record('login_ip', $ip);
         json_error('invalid_credentials', 'Identifiants invalides.', 401);
     }
+    rate_limit_clear('login_email', $email);
 
     // When card login is mandatory, members can no longer use a password:
     // only admins keep it (they validate the card logins the AI is unsure of).
@@ -104,6 +114,15 @@ function auth_reset_request(): void
     if ($email === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
         json_error('invalid_email', 'Email invalide.', 400);
     }
+
+    // Anti envoi en masse : 3 demandes par email et 10 par adresse IP par heure.
+    require_once __DIR__ . '/../lib/rate_limit.php';
+    $ip = rate_limit_client_ip();
+    $tooMany = 'Trop de demandes de réinitialisation. Réessayez dans un moment.';
+    rate_limit_check('reset_email', $email, 3, 3600, $tooMany);
+    rate_limit_check('reset_ip', $ip, 10, 3600, $tooMany);
+    rate_limit_record('reset_email', $email);
+    rate_limit_record('reset_ip', $ip);
 
     $stmt = db()->prepare('SELECT * FROM users WHERE email = ? LIMIT 1');
     $stmt->execute([$email]);

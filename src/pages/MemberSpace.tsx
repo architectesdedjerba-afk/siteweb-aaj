@@ -1313,7 +1313,9 @@ export const MemberSpacePage = () => {
       await signInWithEmailAndPassword(auth, email, password);
     } catch (err: any) {
       console.error('Login Error:', err);
-      if (err.code === 'card_login_required') {
+      if (err.code === 'rate_limited') {
+        setError('Trop de tentatives de connexion. Réessayez dans quelques minutes.');
+      } else if (err.code === 'card_login_required') {
         setError('La connexion se fait avec votre carte adhérent.');
         setCardMode(true);
       } else if (err.status === 401 || err.code === 'invalid_credentials') {
@@ -1346,7 +1348,9 @@ export const MemberSpacePage = () => {
       setResetSent(true);
     } catch (err: any) {
       console.error('Reset Error:', err);
-      if (err.code === 'auth/user-not-found') {
+      if (err.code === 'rate_limited') {
+        setError('Trop de demandes de réinitialisation. Réessayez dans un moment.');
+      } else if (err.code === 'auth/user-not-found') {
         setError('Aucun utilisateur trouvé avec cet email.');
       } else {
         setError("Erreur lors de l'envoi de l'email de réinitialisation.");
