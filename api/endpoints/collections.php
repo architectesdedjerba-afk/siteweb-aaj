@@ -705,6 +705,7 @@ function build_specs(): array
             'externalLink' => $r['external_link'],
             'attachmentFileId' => $r['attachment_file_id'],
             'attachmentFileName' => $r['attachment_file_name'],
+            'attachments' => calls_decode_attachments($r),
             'status' => $r['status'],
             'createdBy' => $r['created_by'],
             'createdByName' => $r['created_by_name'],
@@ -724,6 +725,12 @@ function build_specs(): array
                 if (!array_key_exists($k, $p)) continue;
                 $v = $p[$k];
                 $row[$col] = ($v === '' || $v === null) && !in_array($k, ['title', 'description', 'status'], true) ? null : $v;
+            }
+            if (array_key_exists('attachments', $p)) {
+                $list = calls_normalize_attachments($p['attachments']);
+                $row['attachments'] = $list ? json_encode($list, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) : null;
+                $row['attachment_file_id'] = $list[0]['fileId'] ?? null;
+                $row['attachment_file_name'] = $list[0]['fileName'] ?? null;
             }
             if (array_key_exists('deadline', $p)) {
                 $d = (string)($p['deadline'] ?? '');
