@@ -1990,9 +1990,9 @@ function partner_ads_row_to_payload(array $r): array
  * src/lib/partnerAds.ts.
  */
 const PARTNER_AD_FORMATS = [
-    'banner'   => ['split', 'wide', 'cinema'],
-    'showcase' => ['card', 'portrait', 'square', 'image'],
-    'sidebar'  => ['card', 'square', 'tall'],
+    'banner'   => ['split', 'wide', 'cinema', 'custom'],
+    'showcase' => ['card', 'portrait', 'square', 'image', 'custom'],
+    'sidebar'  => ['card', 'square', 'tall', 'custom'],
 ];
 
 function partner_ads_decode_placements($raw): ?array
@@ -2026,6 +2026,12 @@ function partner_ads_normalize_placements($raw): ?array
         }
         $on = !empty($c['enabled']);
         if ($on) $enabled++;
+        // Format sur mesure : ratio entier W:H borné (0,25 à 5).
+        $rw = max(1, min(100, (int)($c['ratioW'] ?? 16)));
+        $rh = max(1, min(100, (int)($c['ratioH'] ?? 10)));
+        if ($rw / $rh < 0.25 || $rw / $rh > 5) json_error('invalid_input', 'Ratio sur mesure hors limites (entre 1:4 et 5:1).', 400);
+        $panel = $c['panelBg'] ?? null;
+        $panel = (is_string($panel) && preg_match('/^#[0-9a-fA-F]{6}$/', $panel)) ? strtolower($panel) : null;
         $out[$slot] = [
             'enabled' => $on,
             'format' => $format,
@@ -2033,6 +2039,16 @@ function partner_ads_normalize_placements($raw): ?array
             'bg' => strtolower($bg),
             'imageUrl' => $img !== '' ? $img : null,
             'imageFileId' => ($img !== '' && !empty($c['imageFileId'])) ? substr((string)$c['imageFileId'], 0, 64) : null,
+            'ratioW' => $rw,
+            'ratioH' => $rh,
+            'withText' => !empty($c['withText']),
+            'zoom' => round(max(1.0, min(3.0, (float)($c['zoom'] ?? 1))), 2),
+            'posX' => max(0, min(100, (int)round((float)($c['posX'] ?? 50)))),
+            'posY' => max(0, min(100, (int)round((float)($c['posY'] ?? 50)))),
+            'panelBg' => $panel,
+            'textColor' => ($c['textColor'] ?? '') === 'dark' ? 'dark' : (($c['textColor'] ?? '') === 'light' ? 'light' : null),
+            'imageSide' => ($c['imageSide'] ?? '') === 'right' ? 'right' : 'left',
+            'showBadge' => !array_key_exists('showBadge', $c) || !empty($c['showBadge']),
         ];
     }
     if ($enabled === 0) json_error('invalid_input', 'Choisissez au moins un emplacement.', 400);

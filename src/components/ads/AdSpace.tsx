@@ -29,6 +29,8 @@ import {
   adPlacement,
   adsForSlot,
   defaultPlacements,
+  defaultPanelBg,
+  isDarkColor,
   AD_SLOT_BY_ID,
   type AdSlot,
   type ResolvedPlacement,
@@ -91,32 +93,57 @@ export const placementOrDefault = (ad: PartnerAd, slot: AdSlot): ResolvedPlaceme
   return { ...c, def: AD_SLOT_BY_ID[slot].formats[0], image: ad.imageUrl };
 };
 
-/** Visuel d'un emplacement : rempli (recadré) ou entier sur fond coloré. */
+/** Couleurs du panneau de texte (auto : clair sur la bannière, foncé dans les cartes). */
+const panelStyle = (p: ResolvedPlacement, slot: AdSlot) => {
+  const bg = p.panelBg || defaultPanelBg(slot);
+  const light = p.textColor
+    ? p.textColor === 'light'
+    : !p.panelBg
+      ? slot === 'banner'
+      : isDarkColor(bg);
+  return { bg, light };
+};
+
+/** Visuel d'un emplacement : rempli (recadré) ou entier sur fond coloré, avec zoom et cadrage. */
 const AdVisual = ({
   p,
   alt,
-  zoom = true,
+  hoverZoom = true,
   lazy = false,
 }: {
   p: ResolvedPlacement;
   alt: string;
-  zoom?: boolean;
+  hoverZoom?: boolean;
   lazy?: boolean;
-}) =>
-  p.image ? (
+}) => {
+  if (!p.image) {
+    return (
+      <div className="absolute inset-0 flex items-center justify-center text-aaj-gray text-[10px] font-black uppercase tracking-widest text-center px-2">
+        Visuel {p.def.size.split('·')[1]?.trim()}
+      </div>
+    );
+  }
+  const zoom = p.zoom && p.zoom > 1 ? p.zoom : 1;
+  const pos = `${p.posX ?? 50}% ${p.posY ?? 50}%`;
+  return (
     <img
       src={p.image}
       alt={alt}
       loading={lazy ? 'lazy' : undefined}
+      style={{
+        objectPosition: pos,
+        ...(zoom > 1 ? { transform: `scale(${zoom})`, transformOrigin: pos } : {}),
+      }}
       className={`absolute inset-0 w-full h-full ${
         p.fit === 'contain' ? 'object-contain' : 'object-cover'
-      } ${zoom && p.fit !== 'contain' ? 'group-hover:scale-[1.03] transition-transform duration-700' : ''}`}
+      } ${
+        hoverZoom && zoom === 1 && p.fit !== 'contain'
+          ? 'group-hover:scale-[1.03] transition-transform duration-700'
+          : ''
+      }`}
     />
-  ) : (
-    <div className="absolute inset-0 flex items-center justify-center text-aaj-gray text-[10px] font-black uppercase tracking-widest text-center px-2">
-      Visuel {p.def.size.split('·')[1]?.trim()}
-    </div>
   );
+};
 
 /** Publicité « image seule » : tout le visuel est cliquable. */
 const AdImageOnly = ({
@@ -139,7 +166,7 @@ const AdImageOnly = ({
     style={{ aspectRatio: String(p.def.aspect), backgroundColor: p.image ? p.bg : '#e2e8f0' }}
   >
     <AdVisual p={p} alt={ad.title} />
-    {!compact && (
+    {!compact && p.showBadge !== false && (
       <div className="absolute top-2 left-2">
         <KindBadge kind={ad.kind} />
       </div>
@@ -160,47 +187,80 @@ const AdImageOnly = ({
 export const AdBanner = ({ ad, onOpen }: { ad: PartnerAd; onOpen?: () => void }) => {
   const p = placementOrDefault(ad, 'banner');
   if (!p.def.showText) return <AdImageOnly ad={ad} p={p} onOpen={onOpen} />;
+  const { bg, light } = panelStyle(p, 'banner');
+  const right = p.imageSide === 'right';
   return (
     <button
       type="button"
       onClick={onOpen}
-      className="group w-full text-left grid grid-cols-1 md:grid-cols-[1.5fr_1fr] rounded overflow-hidden border border-aaj-border bg-aaj-dark hover:border-aaj-royal transition-colors"
+      style={{ backgroundColor: bg }}
+      className={`group w-full text-left grid grid-cols-1 ${
+        right ? 'md:grid-cols-[1fr_1.5fr]' : 'md:grid-cols-[1.5fr_1fr]'
+      } rounded overflow-hidden border border-aaj-border hover:border-aaj-royal transition-colors`}
     >
-      {/* La cellule fait au moins 16:10 (spacer) et s'étire si le texte est plus haut. */}
+      {/* La cellule garde au moins le ratio du format et s'étire si le texte est plus haut. */}
       <div
-        className="relative overflow-hidden"
+        className={`relative overflow-hidden ${right ? 'md:order-2' : ''}`}
         style={{ backgroundColor: p.image ? p.bg : '#e2e8f0' }}
       >
-        <div className="aspect-[16/10]" aria-hidden="true" />
+        <div style={{ aspectRatio: String(p.def.aspect) }} aria-hidden="true" />
         <AdVisual p={p} alt={ad.title} />
-        <div className="absolute top-3 left-3">
-          <KindBadge kind={ad.kind} />
-        </div>
+        {p.showBadge !== false && (
+          <div className="absolute top-3 left-3">
+            <KindBadge kind={ad.kind} />
+          </div>
+        )}
       </div>
-      <div className="p-6 md:p-8 flex flex-col justify-between gap-6 text-white">
+      <div
+        className={`p-6 md:p-8 flex flex-col justify-between gap-6 ${
+          light ? 'text-white' : 'text-aaj-dark'
+        }`}
+      >
         <div className="space-y-4">
           <div className="flex items-center justify-between gap-3">
-            <PartnerIdentity ad={ad} dark />
-            <SponsoredLabel dark />
+            <PartnerIdentity ad={ad} dark={light} />
+            <SponsoredLabel dark={light} />
           </div>
-          <h3 className="text-xl md:text-2xl font-black uppercase tracking-tight leading-tight break-words !text-white">
+          <h3
+            className={`text-xl md:text-2xl font-black uppercase tracking-tight leading-tight break-words ${
+              light ? '!text-white' : '!text-aaj-dark'
+            }`}
+          >
             {ad.title || 'Titre de votre publicité'}
           </h3>
           {ad.description && (
-            <p className="text-sm text-white/70 leading-relaxed line-clamp-3">{ad.description}</p>
+            <p
+              className={`text-sm leading-relaxed line-clamp-3 ${
+                light ? 'text-white/70' : 'text-aaj-gray'
+              }`}
+            >
+              {ad.description}
+            </p>
           )}
           {ad.promoCode && (
-            <div className="inline-flex items-center gap-2 border border-dashed border-amber-300/70 text-amber-300 px-3 py-1.5 rounded text-[11px] font-black tracking-[2px] uppercase">
+            <div
+              className={`inline-flex items-center gap-2 border border-dashed px-3 py-1.5 rounded text-[11px] font-black tracking-[2px] uppercase ${
+                light ? 'border-amber-300/70 text-amber-300' : 'border-amber-500 text-amber-700'
+              }`}
+            >
               <Tag size={12} /> Code : {ad.promoCode}
             </div>
           )}
         </div>
         <div className="flex items-center justify-between gap-3">
-          <span className="inline-flex items-center gap-2 bg-white text-aaj-dark px-4 py-2.5 rounded text-[10px] font-black uppercase tracking-[2px] group-hover:bg-aaj-royal group-hover:text-white transition-colors">
+          <span
+            className={`inline-flex items-center gap-2 px-4 py-2.5 rounded text-[10px] font-black uppercase tracking-[2px] group-hover:bg-aaj-royal group-hover:text-white transition-colors ${
+              light ? 'bg-white text-aaj-dark' : 'bg-aaj-dark text-white'
+            }`}
+          >
             {ad.ctaLabel || 'Découvrir'} <ExternalLink size={12} />
           </span>
           {ad.endsAt && (
-            <span className="text-[9px] font-bold uppercase tracking-widest text-white/50">
+            <span
+              className={`text-[9px] font-bold uppercase tracking-widest ${
+                light ? 'text-white/50' : 'text-aaj-gray'
+              }`}
+            >
               Jusqu&apos;au {formatAdDate(ad.endsAt)}
             </span>
           )}
@@ -220,22 +280,27 @@ export const AdCard = ({
   onOpen?: () => void;
   compact?: boolean;
 }) => {
-  const p = placementOrDefault(ad, compact ? 'sidebar' : 'showcase');
+  const slot: AdSlot = compact ? 'sidebar' : 'showcase';
+  const p = placementOrDefault(ad, slot);
   if (!p.def.showText) return <AdImageOnly ad={ad} p={p} onOpen={onOpen} compact={compact} />;
+  const { bg, light } = panelStyle(p, slot);
   return (
     <button
       type="button"
       onClick={onOpen}
-      className="group w-full text-left rounded overflow-hidden border border-aaj-border bg-white hover:border-aaj-royal hover:shadow-lg transition-all"
+      style={{ backgroundColor: bg }}
+      className="group w-full text-left rounded overflow-hidden border border-aaj-border hover:border-aaj-royal hover:shadow-lg transition-all"
     >
       <div
         className="relative overflow-hidden"
         style={{ aspectRatio: String(p.def.aspect), backgroundColor: p.image ? p.bg : '#f1f5f9' }}
       >
         <AdVisual p={p} alt={ad.title} lazy />
-        <div className="absolute top-2 left-2">
-          <KindBadge kind={ad.kind} />
-        </div>
+        {p.showBadge !== false && (
+          <div className="absolute top-2 left-2">
+            <KindBadge kind={ad.kind} />
+          </div>
+        )}
         {ad.promoCode && !compact && (
           <span className="absolute bottom-2 right-2 bg-aaj-dark/85 text-amber-300 text-[9px] font-black uppercase tracking-[2px] px-2 py-1 rounded">
             Code promo
@@ -244,23 +309,33 @@ export const AdCard = ({
       </div>
       <div className={compact ? 'p-3 space-y-1.5' : 'p-4 space-y-2'}>
         <div className="flex items-center justify-between gap-2">
-          <span className="text-[9px] font-black uppercase tracking-[2px] text-aaj-royal truncate">
+          <span
+            className={`text-[9px] font-black uppercase tracking-[2px] truncate ${
+              light ? 'text-white/80' : 'text-aaj-royal'
+            }`}
+          >
             {ad.partnerName || 'Partenaire AAJ'}
           </span>
-          {compact && <SponsoredLabel />}
+          {compact && <SponsoredLabel dark={light} />}
         </div>
         <p
-          className={`font-black uppercase tracking-tight text-aaj-dark leading-snug ${
-            compact ? 'text-[11px] line-clamp-2' : 'text-sm line-clamp-2'
-          }`}
+          className={`font-black uppercase tracking-tight leading-snug ${
+            light ? 'text-white' : 'text-aaj-dark'
+          } ${compact ? 'text-[11px] line-clamp-2' : 'text-sm line-clamp-2'}`}
         >
           {ad.title}
         </p>
         {!compact && ad.description && (
-          <p className="text-xs text-aaj-gray line-clamp-2">{ad.description}</p>
+          <p className={`text-xs line-clamp-2 ${light ? 'text-white/70' : 'text-aaj-gray'}`}>
+            {ad.description}
+          </p>
         )}
         {!compact && (
-          <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-[2px] text-aaj-royal group-hover:underline">
+          <span
+            className={`inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-[2px] group-hover:underline ${
+              light ? 'text-white' : 'text-aaj-royal'
+            }`}
+          >
             {ad.ctaLabel || 'Découvrir'} →
           </span>
         )}
