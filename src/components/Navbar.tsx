@@ -22,7 +22,13 @@ export const Navbar = () => {
   const isAuthed = Boolean(user && profile);
   // Masqué pendant la vérification de session (évite le flash « Connexion »)
   // et sur l'espace adhérents lui-même, où il pointerait vers la page courante.
-  const showMemberButton = !loading && !location.pathname.startsWith("/espace-adherents");
+  const inMemberSpace = location.pathname.startsWith("/espace-adherents");
+  const showMemberButton = !loading && !inMemberSpace;
+  // Sur l'espace adhérents, la barre d'outils de la page (menu, recherche,
+  // statut, déconnexion) est injectée dans ces deux emplacements pour tenir
+  // sur une seule ligne avec la navigation du site.
+  const desktopLinks = inMemberSpace ? "hidden xl:flex items-center gap-5" : "hidden md:flex items-center gap-8";
+  const burgerVisibility = inMemberSpace ? "xl:hidden" : "md:hidden";
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 8);
@@ -77,17 +83,21 @@ export const Navbar = () => {
     >
       <div
         className={`h-full ${
-          location.pathname.startsWith("/espace-adherents")
+          inMemberSpace
             ? "w-full px-3 sm:px-4 md:px-6 lg:px-8 xl:px-10"
             : "max-w-7xl mx-auto px-6"
         }`}
       >
-        <div className="flex justify-between items-center h-full">
-          <Link to="/" className="flex items-center gap-1 group" aria-label="Accueil AAJ">
+        <div className={`flex justify-between items-center h-full ${inMemberSpace ? "gap-3 xl:gap-5" : ""}`}>
+          <Link to="/" className="flex items-center gap-1 group shrink-0" aria-label="Accueil AAJ">
             <span className="font-display font-extrabold text-xl tracking-widest text-aaj-dark">AA<span className="text-aaj-royal">J</span></span>
           </Link>
 
-          <div className="hidden md:flex items-center gap-8">
+          {inMemberSpace && (
+            <div id="navbar-member-start" className="flex-1 min-w-0 flex items-center gap-2" />
+          )}
+
+          <div className={desktopLinks}>
             {navLinks.map((link) => {
               const active = location.pathname === link.path;
               return (
@@ -95,7 +105,7 @@ export const Navbar = () => {
                   key={link.path}
                   to={link.path}
                   aria-current={active ? "page" : undefined}
-                  className={`text-[13px] font-bold uppercase tracking-widest transition-all hover:text-aaj-royal ${
+                  className={`${inMemberSpace ? "text-[12px] tracking-wider" : "text-[13px] tracking-widest"} font-bold uppercase whitespace-nowrap transition-all hover:text-aaj-royal ${
                     active ? "text-aaj-royal border-b-2 border-aaj-royal pb-1" : "text-aaj-dark"
                   }`}
                 >
@@ -117,7 +127,11 @@ export const Navbar = () => {
             )}
           </div>
 
-          <div className="md:hidden">
+          {inMemberSpace && (
+            <div id="navbar-member-end" className="shrink-0 flex items-center gap-2" />
+          )}
+
+          <div className={burgerVisibility}>
             <button
               type="button"
               onClick={() => setIsOpen(!isOpen)}
@@ -139,7 +153,7 @@ export const Navbar = () => {
             initial={{ opacity: 0, height: 0 }}
             animate={{ opacity: 1, height: "auto" }}
             exit={{ opacity: 0, height: 0 }}
-            className="md:hidden bg-white border-b border-slate-100 overflow-hidden"
+            className={`${burgerVisibility} bg-white border-b border-slate-100 overflow-hidden`}
           >
             <div className="px-4 pt-2 pb-6 space-y-4">
               {navLinks.map((link) => (
