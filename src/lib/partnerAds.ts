@@ -55,6 +55,20 @@ export interface AdPlacementConfig {
   /** Visuel spécifique à cet emplacement (sinon : visuel principal). */
   imageUrl?: string | null;
   imageFileId?: string | null;
+  /** Format « sur mesure » : ratio largeur:hauteur et présence du texte. */
+  ratioW?: number;
+  ratioH?: number;
+  withText?: boolean;
+  /** Réglage du visuel : zoom (1 = 100 %) et point de cadrage (0–100 %). */
+  zoom?: number;
+  posX?: number;
+  posY?: number;
+  /** Formats avec texte : couleur du panneau, couleur du texte, côté du visuel. */
+  panelBg?: string | null;
+  textColor?: 'light' | 'dark' | null;
+  imageSide?: 'left' | 'right';
+  /** Badge « Offre » / « Nouveau produit » sur le visuel. */
+  showBadge?: boolean;
 }
 
 export type AdPlacements = Record<AdSlot, AdPlacementConfig>;
@@ -179,6 +193,40 @@ export const defaultPlacements = (): AdPlacements => ({
 });
 
 /** Configuration complète (valeurs par défaut pour les pubs anciennes). */
+export const CUSTOM_FORMAT_ID = 'custom';
+export const RATIO_MIN = 0.25;
+export const RATIO_MAX = 5;
+
+/** Définition du format retenu (y compris « sur mesure »). */
+export const formatDefFor = (slot: AdSlot, c: AdPlacementConfig): AdFormatDef => {
+  if (c.format === CUSTOM_FORMAT_ID) {
+    const w = c.ratioW || 16;
+    const h = c.ratioH || 10;
+    const aspect = Math.min(RATIO_MAX, Math.max(RATIO_MIN, w / h));
+    return {
+      id: CUSTOM_FORMAT_ID,
+      label: 'Sur mesure',
+      aspect,
+      size: `${w}:${h} · 1200 × ${Math.round(1200 / aspect)}`,
+      showText: !!c.withText,
+    };
+  }
+  const slotDef = AD_SLOT_BY_ID[slot];
+  return slotDef.formats.find((f) => f.id === c.format) || slotDef.formats[0];
+};
+
+/** Couleur sombre ? (pour choisir un texte clair). */
+export const isDarkColor = (hex: string) => {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex);
+  if (!m) return false;
+  const n = parseInt(m[1], 16);
+  const lum = (0.299 * ((n >> 16) & 255) + 0.587 * ((n >> 8) & 255) + 0.114 * (n & 255)) / 255;
+  return lum < 0.55;
+};
+
+/** Couleur du panneau de texte par défaut selon l'emplacement. */
+export const defaultPanelBg = (slot: AdSlot) => (slot === 'banner' ? DEFAULT_AD_BG : '#ffffff');
+
 export const resolvePlacements = (ad: Pick<PartnerAd, 'placements'>): AdPlacements => {
   const def = defaultPlacements();
   const p = ad.placements;
@@ -186,7 +234,10 @@ export const resolvePlacements = (ad: Pick<PartnerAd, 'placements'>): AdPlacemen
   const out = {} as AdPlacements;
   for (const slot of AD_SLOTS) {
     const c = p[slot.id];
-    const fmt = slot.formats.some((f) => f.id === c?.format) ? c!.format : slot.formats[0].id;
+    const fmt =
+      c?.format === CUSTOM_FORMAT_ID || slot.formats.some((f) => f.id === c?.format)
+        ? c!.format
+        : slot.formats[0].id;
     out[slot.id] = c ? { ...def[slot.id], ...c, format: fmt } : { ...def[slot.id], enabled: false };
   }
   return out;
@@ -201,9 +252,7 @@ export interface ResolvedPlacement extends AdPlacementConfig {
 export const adPlacement = (ad: PartnerAd, slot: AdSlot): ResolvedPlacement | null => {
   const c = resolvePlacements(ad)[slot];
   if (!c.enabled) return null;
-  const def =
-    AD_SLOT_BY_ID[slot].formats.find((f) => f.id === c.format) || AD_SLOT_BY_ID[slot].formats[0];
-  return { ...c, def, image: c.imageUrl || ad.imageUrl };
+  return { ...c, def: formatDefFor(slot, c), image: c.imageUrl || ad.imageUrl };
 };
 
 export const adsForSlot = (ads: PartnerAd[], slot: AdSlot) =>

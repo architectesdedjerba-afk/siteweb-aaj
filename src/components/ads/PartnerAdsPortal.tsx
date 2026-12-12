@@ -37,6 +37,7 @@ import {
   adFileIds,
   resolvePlacements,
   AD_SLOT_BY_ID,
+  formatDefFor,
   type AdPlacements,
   type AdSlot,
   useAdsList,
@@ -159,10 +160,7 @@ export const AdEditorForm = ({
     setCropFile(file);
   };
 
-  const cropFormat = cropSlot
-    ? AD_SLOT_BY_ID[cropSlot].formats.find((f) => f.id === form.placements[cropSlot].format) ||
-      AD_SLOT_BY_ID[cropSlot].formats[0]
-    : null;
+  const cropFormat = cropSlot ? formatDefFor(cropSlot, form.placements[cropSlot]) : null;
 
   const uploadCropped = async (dataUrl: string) => {
     const slot = cropSlot;
