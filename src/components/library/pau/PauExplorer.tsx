@@ -86,7 +86,13 @@ export const PauExplorer = forwardRef<PauExplorerHandle, Props>(({ docs, onCarte
       const el = mapBoxRef.current;
       if (!el || !el.offsetParent) return;
       const top = el.getBoundingClientRect().top + window.scrollY;
-      setMapH(Math.max(420, Math.round(window.innerHeight - top - 16)));
+      // Ce qui suit la carte : marge basse du conteneur et pied de page.
+      const footer = document.querySelector('body footer') as HTMLElement | null;
+      let below = footer?.offsetHeight ?? 0;
+      for (let p = el.parentElement; p && p.tagName !== 'MAIN'; p = p.parentElement) {
+        below += parseFloat(getComputedStyle(p).paddingBottom) || 0;
+      }
+      setMapH(Math.max(360, Math.floor(window.innerHeight - top - below)));
     };
     calc();
     window.addEventListener('resize', calc);
