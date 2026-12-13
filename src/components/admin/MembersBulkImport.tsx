@@ -189,7 +189,9 @@ export function MembersImportModal({
     return {
       new: candidates.filter((c) => !c.member),
       close: candidates.filter((c) => c.match === 'close'),
-      found: candidates.filter((c) => c.match === 'email' || c.match === 'name'),
+      found: candidates.filter(
+        (c) => c.match === 'email' || c.match === 'name' || c.match === 'phone'
+      ),
       missing,
     };
   }, [candidates, members]);
@@ -295,6 +297,7 @@ export function MembersImportModal({
     const label: Record<string, string> = {
       email: 'Sur le site (même e-mail)',
       name: 'Sur le site (même nom)',
+      phone: 'Sur le site (même GSM)',
       close: 'À vérifier (nom proche)',
     };
     const rows = candidates.map((c) => [
@@ -626,7 +629,9 @@ export function MembersImportModal({
                             )}
                             <div className="text-[10px] text-aaj-gray">{c.member.email}</div>
                           </td>
-                          <td className="p-2">{c.match === 'email' ? 'E-mail' : 'Nom'}</td>
+                          <td className="p-2">
+                            {c.match === 'email' ? 'E-mail' : c.match === 'phone' ? 'GSM' : 'Nom'}
+                          </td>
                           <td className="p-2">
                             {paidSite ? (
                               <span className="text-green-700 font-bold">Payée sur le site</span>

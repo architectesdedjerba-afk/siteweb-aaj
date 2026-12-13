@@ -134,6 +134,18 @@ export const extractPhone = (v: unknown): string => {
   return digits || String(v).replace(/\D+/g, '').slice(0, 8);
 };
 
+/** Tous les numéros d'une cellule, ramenés à leurs 8 derniers chiffres. */
+export const extractPhones = (v: unknown): string[] => {
+  if (v === null || v === undefined) return [];
+  const raw = typeof v === 'number' ? String(Math.round(v)) : String(v);
+  const out: string[] = [];
+  for (const part of raw.split(/[/;,]|\s-\s|-(?=\d{8})|\s{2,}/)) {
+    const d = part.replace(/\D+/g, '');
+    if (d.length >= 8) out.push(d.slice(-8));
+  }
+  return [...new Set(out)];
+};
+
 /** Date de naissance → « AAAA-MM-JJ », ou '' si illisible. */
 export const parseBirthDate = (v: unknown): string => {
   if (v instanceof Date && !Number.isNaN(v.getTime())) return v.toISOString().slice(0, 10);
@@ -241,6 +253,8 @@ export interface SourceRow {
   emails: string[];
   rawEmail: string;
   phone: string;
+  /** Tous les numéros connus (8 chiffres), pour le rapprochement. */
+  phones: string[];
   birthDate: string;
   city: string;
   address: string;
@@ -325,6 +339,7 @@ export const readMemberSheet = (table: unknown[][], source: string): SheetReadRe
       emails: extractEmails(cell(r, 'email')),
       rawEmail: String(cell(r, 'email') ?? '').trim(),
       phone: extractPhone(cell(r, 'phone')),
+      phones: extractPhones(cell(r, 'phone')),
       birthDate: parseBirthDate(cell(r, 'birthDate')),
       city: String(cell(r, 'city') ?? '').trim(),
       address: String(cell(r, 'address') ?? '').trim(),
@@ -346,6 +361,8 @@ export interface Candidate {
   emails: string[];
   rawEmail: string;
   phone: string;
+  /** Tous les numéros connus (8 chiffres), pour le rapprochement. */
+  phones: string[];
   birthDate: string;
   city: string;
   address: string;
@@ -354,7 +371,7 @@ export interface Candidate {
   sources: string[];
   /** Compte du site correspondant, s'il y en a un. */
   member: any | null;
-  match: 'email' | 'name' | 'close' | null;
+  match: 'email' | 'name' | 'phone' | 'close' | null;
 }
 
 const fill = (a: string, b: string) => a || b;
@@ -383,6 +400,7 @@ export const mergeSourceRows = (rows: SourceRow[]): Omit<Candidate, 'member' | '
         emails: [...r.emails],
         rawEmail: r.rawEmail,
         phone: r.phone,
+        phones: [...r.phones],
         birthDate: r.birthDate,
         city: r.city,
         address: r.address,
@@ -395,6 +413,7 @@ export const mergeSourceRows = (rows: SourceRow[]): Omit<Candidate, 'member' | '
     for (const e of r.emails) if (!same.emails.includes(e)) same.emails.push(e);
     same.rawEmail = fill(same.rawEmail, r.rawEmail);
     same.phone = fill(same.phone, r.phone);
+    for (const t of r.phones) if (!same.phones.includes(t)) same.phones.push(t);
     same.birthDate = fill(same.birthDate, r.birthDate);
     same.city = fill(same.city, r.city);
     same.address = fill(same.address, r.address);
@@ -431,13 +450,28 @@ export const matchCandidates = (
       if (m) return { ...p, member: m, match: 'email' as const };
     }
     let close: any = null;
+    let byPhone: any = null;
     for (const m of members) {
+      // Même GSM et au moins un mot du nom en commun (« Karim » / « Abdelkérim »
+      // BEN HELAL) : c'est la même personne. Un numéro seul ne suffit pas
+      // (ligne de bureau partagée).
+      if (!byPhone && p.phones.length) {
+        const mp = extractPhones(m.mobile ?? m.phone ?? m.gsm);
+        if (
+          mp.some((x) => p.phones.includes(x)) &&
+          memberNames(m).some((n) =>
+            nameTokens(n).some((a) => nameTokens(p.fullName).some((b) => similarToken(a, b)))
+          )
+        )
+          byPhone = m;
+      }
       for (const n of memberNames(m)) {
         const c = compareNames(p.fullName, n);
         if (c === 'exact') return { ...p, member: m, match: 'name' as const };
         if (c === 'close' && !close) close = m;
       }
     }
+    if (byPhone) return { ...p, member: byPhone, match: 'phone' as const };
     return close
       ? { ...p, member: close, match: 'close' as const }
       : { ...p, member: null, match: null };
