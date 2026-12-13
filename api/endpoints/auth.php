@@ -16,6 +16,9 @@ function handle_auth(string $method, array $rest): void
     if ($sub === 'logout' && $method === 'POST') {
         auth_logout(); return;
     }
+    if ($sub === 'refresh' && $method === 'POST') {
+        auth_refresh(); return;
+    }
     if ($sub === 'me' && $method === 'GET') {
         auth_me(); return;
     }
@@ -74,12 +77,7 @@ function auth_login(): void
         );
     }
 
-    $token = jwt_sign([
-        'uid' => $user['uid'],
-        'email' => $user['email'],
-        'ep' => (int)($user['session_epoch'] ?? 0),
-    ]);
-    jwt_cookie_set($token);
+    auth_open_session($user);
 
     json_response([
         'ok'      => true,
@@ -92,6 +90,36 @@ function auth_logout(): void
 {
     jwt_cookie_clear();
     json_response(['ok' => true]);
+}
+
+/**
+ * Prolonge la session. Appelé par le navigateur quand le membre est actif
+ * (souris, clavier, toucher) : les requêtes automatiques (notifications,
+ * compteurs) n'appellent pas cette route et ne prolongent donc pas une
+ * session PC inactive. Dans l'application, vérifie aussi que ce téléphone
+ * est toujours celui qui est connecté.
+ */
+function auth_refresh(): void
+{
+    $user = current_user();
+    if (!$user) {
+        json_response([
+            'user'   => null,
+            'reason' => $GLOBALS['auth_reject_reason'] ?? 'expired',
+        ]);
+    }
+    $payload = $GLOBALS['auth_token_payload'] ?? [];
+    $claims = [];
+    if (!empty($payload['amr'])) $claims['amr'] = $payload['amr'];
+    $sameDevice = ($payload['kind'] ?? '') === 'app' && !empty($payload['asid']);
+    if ($sameDevice) $claims['asid'] = $payload['asid'];
+    auth_open_session($user, $claims, !$sameDevice);
+    $app = is_app_request();
+    json_response([
+        'user'        => true,
+        'kind'        => $app ? 'app' : 'web',
+        'idleSeconds' => $app ? null : session_web_idle_seconds(),
+    ]);
 }
 
 function auth_me(): void

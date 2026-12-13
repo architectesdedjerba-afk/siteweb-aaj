@@ -1189,6 +1189,11 @@ function run_auto_migrations(): void
     } catch (Throwable $e) {
         error_log('[migrations] ' . $e->getMessage());
     }
+    try {
+        migration_029_app_session_id();
+    } catch (Throwable $e) {
+        error_log('[migrations] ' . $e->getMessage());
+    }
 }
 
 /**
@@ -1201,5 +1206,17 @@ function migration_028_calls_attachments(): void
     if (!table_exists('calls')) return;
     if (!column_exists('calls', 'attachments')) {
         db()->exec('ALTER TABLE `calls` ADD COLUMN `attachments` MEDIUMTEXT NULL AFTER `attachment_file_name`');
+    }
+}
+
+/**
+ * Migration 029 — application mobile : un seul téléphone connecté à la fois.
+ * users.app_session_id contient l'identifiant de la session du dernier
+ * téléphone connecté ; les jetons des autres téléphones sont refusés.
+ */
+function migration_029_app_session_id(): void
+{
+    if (!column_exists('users', 'app_session_id')) {
+        db()->exec('ALTER TABLE `users` ADD COLUMN `app_session_id` VARCHAR(64) NULL');
     }
 }

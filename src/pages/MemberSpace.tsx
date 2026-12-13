@@ -58,6 +58,7 @@ import {
   auth,
   db,
 } from '../lib/firebase';
+import { consumeLogoutReason } from '../lib/sessionGuard';
 import { motion, AnimatePresence } from 'motion/react';
 import type { Role } from '../types';
 import {
@@ -1160,6 +1161,14 @@ export const MemberSpacePage = () => {
     { town: 'Midoun', date: '18 AVR 2026', status: 'En attente', count: 8 },
     { town: 'Ajim', date: '22 AVR 2026', status: 'Prévu', count: 5 },
   ];
+
+  // Déconnexion forcée (30 min d'inactivité sur PC, ou compte ouvert sur un
+  // autre téléphone) : on explique pourquoi sur l'écran de connexion.
+  useEffect(() => {
+    if (user) return;
+    const reason = consumeLogoutReason();
+    if (reason) setError(reason);
+  }, [user]);
 
   // Form states
   const [email, setEmail] = useState('');

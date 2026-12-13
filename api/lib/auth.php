@@ -36,6 +36,25 @@ function current_user(): ?array
         $cache = false;
         return null;
     }
+    // Application mobile : un seul téléphone connecté à la fois. Chaque
+    // connexion depuis l'application remplace users.app_session_id ; le jeton
+    // de l'ancien téléphone ne correspond plus et il est déconnecté.
+    $kind = (string)($payload['kind'] ?? '');
+    if ($kind === 'app' && array_key_exists('app_session_id', $user)
+        && !hash_equals((string)($user['app_session_id'] ?? ''), (string)($payload['asid'] ?? ''))) {
+        $GLOBALS['auth_reject_reason'] = 'session_replaced';
+        $cache = false;
+        return null;
+    }
+    // Jetons émis avant les règles PC 30 min / téléphone unique : sur PC on
+    // ne les garde que s'ils ont moins de 30 min ; dans l'application ils
+    // restent valides jusqu'au prochain /auth/refresh, qui les convertit.
+    if ($kind === '' && !is_app_request()
+        && (int)($payload['iat'] ?? 0) + session_web_idle_seconds() <= time()) {
+        $cache = false;
+        return null;
+    }
+    $GLOBALS['auth_token_payload'] = $payload;
     // Essai 24h — démarrage du compteur côté serveur, dès la première requête
     // authentifiée après le changement du mot de passe temporaire. Le client
     // ne peut donc ni l'éviter ni choisir l'heure.
@@ -66,6 +85,68 @@ function current_user(): ?array
 }
 
 const TRIAL_DURATION_SECONDS = 86400;
+
+// ----------------------------------------------------------------------
+// Sessions : PC (navigateur) = 30 min d'inactivité ; application mobile =
+// session longue, un seul téléphone à la fois.
+// ----------------------------------------------------------------------
+
+/** La requête vient-elle de l'application Android (user-agent « AAJApp ») ? */
+function is_app_request(): bool
+{
+    return stripos((string)($_SERVER['HTTP_USER_AGENT'] ?? ''), 'AAJApp') !== false;
+}
+
+/** Inactivité tolérée sur PC avant déconnexion (30 min par défaut). */
+function session_web_idle_seconds(): int
+{
+    global $CONFIG;
+    return max(300, (int)($CONFIG['jwt']['web_idle_seconds'] ?? 1800));
+}
+
+/** Durée d'une session de l'application, prolongée à chaque ouverture (1 an par défaut). */
+function session_app_ttl_seconds(): int
+{
+    global $CONFIG;
+    return max(86400, (int)($CONFIG['jwt']['app_ttl_seconds'] ?? 365 * 86400));
+}
+
+/**
+ * Ouvre (ou prolonge) la session du membre et pose le cookie.
+ * $newDevice : depuis l'application, attribue un nouvel identifiant de
+ * téléphone, ce qui déconnecte le téléphone précédent.
+ */
+function auth_open_session(array $user, array $claims = [], bool $newDevice = true): string
+{
+    $base = [
+        'uid'   => $user['uid'],
+        'email' => $user['email'],
+        'ep'    => (int)($user['session_epoch'] ?? 0),
+    ];
+    if (is_app_request()) {
+        $asid = (string)($claims['asid'] ?? '');
+        if ($newDevice || $asid === '') {
+            $asid = bin2hex(random_bytes(16));
+            try {
+                db()->prepare('UPDATE users SET app_session_id = ? WHERE uid = ?')
+                    ->execute([$asid, $user['uid']]);
+            } catch (Throwable $e) {
+                // Colonne pas encore créée (migration 029) : la session marche,
+                // seule la règle « un seul téléphone » attend la migration.
+                error_log('[auth] app_session_id: ' . $e->getMessage());
+            }
+        }
+        $ttl = session_app_ttl_seconds();
+        $claims = array_merge($claims, ['kind' => 'app', 'asid' => $asid]);
+    } else {
+        $ttl = session_web_idle_seconds();
+        unset($claims['asid']);
+        $claims['kind'] = 'web';
+    }
+    $token = jwt_sign(array_merge($base, $claims, ['iat' => time(), 'exp' => time() + $ttl]));
+    jwt_cookie_set($token, $ttl);
+    return $token;
+}
 
 /** Rôles qui ne paient pas de cotisation (et ne sont jamais bloqués). */
 const COTISATION_EXEMPT_ROLES = ['admin', 'super-admin', 'representative', 'agent-administration', 'partner'];
@@ -135,7 +216,7 @@ function trial_route_allowed(string $uid): bool
     $path = (string)(parse_url((string)($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PATH) ?: '/');
     if (!preg_match('#/api/?(.*)$#', $path, $m)) return false;
     $p = trim($m[1], '/');
-    if (in_array($p, ['auth/me', 'auth/logout', 'auth/login', 'auth/password'], true)) return true;
+    if (in_array($p, ['auth/me', 'auth/logout', 'auth/login', 'auth/password', 'auth/refresh'], true)) return true;
     if ($method === 'GET' && $p === 'collections/users/' . $uid) return true;
     return false;
 }

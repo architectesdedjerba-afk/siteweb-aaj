@@ -7,6 +7,7 @@ import { createContext, useContext, useEffect, useState, ReactNode } from 'react
 import { auth, db, doc, onAuthStateChanged, onSnapshot, type User } from './firebase';
 import type { UserProfile, Role } from '../types';
 import { DEFAULT_ROLES } from './permissions';
+import { useSessionGuard } from './sessionGuard';
 
 interface AuthContextValue {
   user: User | null;
@@ -39,6 +40,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [role, setRole] = useState<Role | null>(null);
   const [loading, setLoading] = useState(true);
+
+  // PC : 30 min d'inactivité ; application : un seul téléphone connecté.
+  useSessionGuard(user);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (fbUser) => {
