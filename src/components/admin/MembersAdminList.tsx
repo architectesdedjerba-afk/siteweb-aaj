@@ -20,6 +20,8 @@ import {
   Download,
   Loader2,
   Mail,
+  Pencil,
+  Undo2,
   Upload,
   Search,
   Trash2,
@@ -32,13 +34,18 @@ import { doc, updateDoc, db } from '../../lib/firebase';
 import { api } from '../../lib/api';
 import { isCotisationInGrace } from '../../lib/cotisation';
 import { downloadCotisationReceipt, PAYMENT_METHODS } from '../../lib/cotisationReceipt';
+import { loadCotisationTarifs, tarifFor } from '../../lib/cotisationTarifs';
+import type { CotisationTarifs } from '../../lib/cotisationTarifs';
 import {
+  AccountingExport,
   AuditJournal,
   buildPaidEntry,
+  DeclarationsPanel,
   DuplicatesPanel,
   findDuplicateGroups,
   ImportModal,
   PaymentModal,
+  TarifsPanel,
   YearHistory,
 } from './MembersAdminExtras';
 import type { ImportRow, PaymentInput } from './MembersAdminExtras';
@@ -136,6 +143,8 @@ interface Props {
   currentUserUid?: string;
   currentUserName?: string;
   canEditStatus: boolean;
+  /** Peut modifier les tarifs (config_manage). */
+  canManageConfig?: boolean;
   onEdit: (member: any) => void;
   onToggleSuspense: (member: any) => void;
   onArchive: (member: any) => void;
@@ -154,6 +163,7 @@ export function MembersAdminList({
   currentUserUid,
   currentUserName,
   canEditStatus,
+  canManageConfig = false,
   onEdit,
   onToggleSuspense,
   onArchive,
@@ -166,8 +176,17 @@ export function MembersAdminList({
   const [year, setYear] = useState(String(currentYear));
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState<string | null>(null);
-  const [view, setView] = useState<'list' | 'history' | 'duplicates' | 'journal'>('list');
+  const [view, setView] = useState<'list' | 'history' | 'duplicates' | 'journal' | 'tarifs'>(
+    'list'
+  );
   const [payTargets, setPayTargets] = useState<any[] | null>(null);
+  const [editTarget, setEditTarget] = useState<any | null>(null);
+  const [tarifs, setTarifs] = useState<CotisationTarifs>({});
+  useEffect(() => {
+    void loadCotisationTarifs().then(setTarifs);
+  }, []);
+  /** Montant suggéré : tarif de la catégorie, sinon dernier montant connu. */
+  const suggestedFor = (m: any) => tarifFor(tarifs, m.category) ?? lastKnownAmount(m);
   const [importOpen, setImportOpen] = useState(false);
   const [membersImportOpen, setMembersImportOpen] = useState(false);
   const [reminders, setReminders] = useState<
@@ -234,11 +253,13 @@ export function MembersAdminList({
     );
     let paid = 0;
     let collected = 0;
+    let expected = 0;
     let dons = 0;
     let inTrial = 0;
     let expired = 0;
     for (const m of active) {
       const entry = m.cotisations?.[year];
+      if (m.status === 'active') expected += tarifFor(tarifs, m.category) ?? 0;
       if (entry?.paid) {
         paid++;
         const a = Number(entry.amount);
@@ -255,12 +276,13 @@ export function MembersAdminList({
       paid,
       unpaid: active.length - paid,
       collected,
+      expected,
       dons,
       inTrial,
       expired,
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [allUsers, year, rolesList]);
+  }, [allUsers, year, rolesList, tarifs]);
 
   // ---------------- Filtres + tri ----------------
   const q = prefs.search.trim().toLowerCase();
@@ -397,7 +419,7 @@ export function MembersAdminList({
       const cotisations = {
         ...(m.cotisations || {}),
         [year]: buildPaidEntry(m.cotisations?.[year], {
-          amount: r.amount,
+          amount: r.amount ?? tarifFor(tarifs, m.category),
           paidAt: r.paidAt || new Date().toISOString(),
           method: r.method,
           reference: r.reference,
@@ -431,6 +453,53 @@ export function MembersAdminList({
       );
     } catch (err: any) {
       alert(`Erreur : ${err?.message || 'envoi impossible'}.`);
+    }
+  };
+
+  /** Correction d'un paiement déjà enregistré (le n° de reçu est conservé). */
+  const applyCorrection = async (m: any, p: PaymentInput) => {
+    setBusy('pay');
+    const prev = m.cotisations?.[year] || {};
+    const cotisations = {
+      ...(m.cotisations || {}),
+      [year]: { ...buildPaidEntry(prev, p), receiptNo: prev.receiptNo },
+    };
+    try {
+      const { item } = await api.update('users', m.uid, { cotisations });
+      onPatched(m.uid, { cotisations: item?.cotisations || cotisations });
+      if (p.sendReceipt) {
+        const r = await api.sendCotisationReceipt(m.uid, Number(year));
+        if (!r.emailSent) alert("Correction enregistrée, mais le reçu n'a pas pu être envoyé.");
+      }
+    } catch (err: any) {
+      alert(`Erreur : ${err?.message || 'correction impossible'}.`);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  /** Annule un paiement saisi par erreur (le don éventuel est conservé). */
+  const cancelPayment = async (m: any) => {
+    const e = m.cotisations?.[year];
+    if (
+      !window.confirm(
+        `Annuler le paiement de la cotisation ${year} de ${m.displayName}${
+          e?.receiptNo ? ` (reçu ${e.receiptNo})` : ''
+        } ?\n\nLa cotisation repassera « non payée ». L'opération est tracée dans le journal.`
+      )
+    )
+      return;
+    setBusy('pay');
+    const entry: Record<string, any> = { paid: false };
+    if (e?.don !== undefined) entry.don = e.don;
+    const cotisations = { ...(m.cotisations || {}), [year]: entry };
+    try {
+      const { item } = await api.update('users', m.uid, { cotisations });
+      onPatched(m.uid, { cotisations: item?.cotisations || cotisations });
+    } catch (err: any) {
+      alert(`Erreur : ${err?.message || 'annulation impossible'}.`);
+    } finally {
+      setBusy(null);
     }
   };
 
@@ -566,7 +635,9 @@ export function MembersAdminList({
   // ---------------- Rendu ----------------
   const yearOptions = [currentYear - 1, currentYear, currentYear + 1].map(String);
   const selectCls =
-    'w-full px-3 py-2.5 border border-aaj-border rounded text-[10px] font-black uppercase tracking-widest bg-white focus:outline-none focus:ring-2 focus:ring-aaj-royal/30 focus:border-aaj-royal';
+    'flex-none pl-2.5 pr-7 py-2 border border-aaj-border rounded text-[10px] font-black uppercase tracking-widest bg-white focus:outline-none focus:ring-2 focus:ring-aaj-royal/30 focus:border-aaj-royal';
+  const toolBtn =
+    'px-3 py-2 rounded border text-[10px] font-black uppercase tracking-widest transition-colors flex items-center gap-1.5 whitespace-nowrap disabled:opacity-50';
   const linkBtn = 'text-[10px] font-black uppercase tracking-widest hover:underline px-2 py-1';
 
   const TrialBadge = ({ m }: { m: any }) => {
@@ -602,6 +673,9 @@ export function MembersAdminList({
       </span>
     ) : null;
 
+  const cellLink =
+    'inline-flex items-center gap-1 text-[9px] font-black uppercase tracking-widest hover:underline disabled:opacity-50';
+
   const CotisationCell = ({ m }: { m: any }) => {
     const e = m.cotisations?.[year];
     if (e?.paid) {
@@ -627,6 +701,50 @@ export function MembersAdminList({
                 .join(' · ')}
             </p>
           )}
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 pt-0.5">
+            <button
+              type="button"
+              onClick={() =>
+                downloadCotisationReceipt(m, year).catch((err) =>
+                  alert(err?.message || 'Reçu indisponible.')
+                )
+              }
+              className={`${cellLink} text-green-700`}
+              title={`Télécharger le reçu ${year} (PDF)`}
+            >
+              <Download size={10} /> Reçu
+            </button>
+            {m.status !== 'archived' && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => sendReceipt(m)}
+                  className={`${cellLink} text-green-700`}
+                  title={`Envoyer le reçu ${year} par e-mail`}
+                >
+                  <Mail size={10} /> Envoyer
+                </button>
+                <button
+                  type="button"
+                  disabled={!!busy}
+                  onClick={() => setEditTarget(m)}
+                  className={`${cellLink} text-aaj-royal`}
+                  title="Corriger le montant, la date, le mode ou la référence"
+                >
+                  <Pencil size={10} /> Modifier
+                </button>
+                <button
+                  type="button"
+                  disabled={!!busy}
+                  onClick={() => cancelPayment(m)}
+                  className={`${cellLink} text-red-600`}
+                  title="Annuler ce paiement (saisi par erreur)"
+                >
+                  <Undo2 size={10} /> Annuler
+                </button>
+              </>
+            )}
+          </div>
         </div>
       );
     }
@@ -685,28 +803,6 @@ export function MembersAdminList({
         </>
       ) : (
         <>
-          {isPaid(m, year) && (
-            <>
-              <button
-                onClick={() =>
-                  downloadCotisationReceipt(m, year).catch((err) =>
-                    alert(err?.message || 'Reçu indisponible.')
-                  )
-                }
-                className={`${linkBtn} text-green-700 inline-flex items-center gap-1`}
-                title={`Télécharger le reçu ${year} (PDF)`}
-              >
-                <Download size={11} /> Reçu
-              </button>
-              <button
-                onClick={() => sendReceipt(m)}
-                className={`${linkBtn} text-green-700 inline-flex items-center gap-1`}
-                title={`Envoyer le reçu ${year} par e-mail`}
-              >
-                <Mail size={11} /> Envoyer
-              </button>
-            </>
-          )}
           {canRemind(m) && (
             <button
               onClick={() => sendReminder([m])}
@@ -815,7 +911,14 @@ export function MembersAdminList({
           <StatCard
             label={`Encaissé ${year}`}
             value={formatTnd(stats.collected)}
-            sub={stats.dons ? `+ ${formatTnd(stats.dons)} de dons` : 'cotisations saisies'}
+            sub={
+              [
+                stats.expected > 0 && `sur ${formatTnd(stats.expected)} attendus`,
+                stats.dons > 0 && `+ ${formatTnd(stats.dons)} de dons`,
+              ]
+                .filter(Boolean)
+                .join(' · ') || 'cotisations saisies'
+            }
           />
           <StatCard
             label="Essais 24h"
@@ -828,6 +931,14 @@ export function MembersAdminList({
         </div>
       )}
 
+      {!showArchived && (
+        <DeclarationsPanel
+          membersByUid={membersByUid}
+          defaultReceivedBy={currentUserName}
+          onApproved={(uid, user) => onPatched(uid, { cotisations: user?.cotisations })}
+        />
+      )}
+
       {/* Vues */}
       <div className="flex flex-wrap gap-1 border-b border-aaj-border">
         {(
@@ -836,6 +947,7 @@ export function MembersAdminList({
             ['history', 'Historique annuel'],
             ['duplicates', `Doublons (${duplicateGroups.length})`],
             ['journal', 'Journal'],
+            ['tarifs', 'Tarifs'],
           ] as const
         ).map(([k, label]) => (
           <button
@@ -853,15 +965,27 @@ export function MembersAdminList({
       </div>
 
       {view === 'history' && (
-        <YearHistory
-          members={allUsers.filter(
-            (m) => !NON_MEMBER_ROLES.includes(m.role) && m.status !== 'archived'
-          )}
-          onShowLapsed={(y) => {
-            setYear(y);
-            setPrefs((p) => ({ ...DEFAULT_PREFS, sort: p.sort, cotisation: 'lapsed' }));
-            setView('list');
-          }}
+        <div className="space-y-6">
+          <AccountingExport members={allUsers.filter((m) => !NON_MEMBER_ROLES.includes(m.role))} />
+          <YearHistory
+            members={allUsers.filter(
+              (m) => !NON_MEMBER_ROLES.includes(m.role) && m.status !== 'archived'
+            )}
+            onShowLapsed={(y) => {
+              setYear(y);
+              setPrefs((p) => ({ ...DEFAULT_PREFS, sort: p.sort, cotisation: 'lapsed' }));
+              setView('list');
+            }}
+          />
+        </div>
+      )}
+      {view === 'tarifs' && (
+        <TarifsPanel
+          key={JSON.stringify(tarifs)}
+          tarifs={tarifs}
+          categories={memberTypes.map((t) => t.label)}
+          canEdit={canManageConfig}
+          onSaved={setTarifs}
         />
       )}
       {view === 'duplicates' && <DuplicatesPanel groups={duplicateGroups} onEdit={onEdit} />}
@@ -869,163 +993,159 @@ export function MembersAdminList({
 
       {view === 'list' && (
         <>
-          {/* Recherche & filtres */}
-          <div className="border border-aaj-border rounded p-3 sm:p-4 bg-slate-50/50 space-y-3">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3">
-              <div className="sm:col-span-2 lg:col-span-4 relative">
-                <Search
-                  size={14}
-                  className="absolute left-3 top-1/2 -translate-y-1/2 text-aaj-gray pointer-events-none"
-                />
-                <input
-                  type="text"
-                  value={prefs.search}
-                  onChange={(e) => setPref('search', e.target.value)}
-                  placeholder="Nom, email, matricule, téléphone…"
-                  className="w-full pl-9 pr-9 py-2.5 border border-aaj-border rounded text-xs font-bold tracking-wide bg-white focus:outline-none focus:ring-2 focus:ring-aaj-royal/30 focus:border-aaj-royal placeholder:text-aaj-gray/70"
-                />
-                {prefs.search && (
-                  <button
-                    onClick={() => setPref('search', '')}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-aaj-gray hover:text-aaj-dark"
-                    title="Effacer la recherche"
-                  >
-                    <X size={12} />
-                  </button>
-                )}
-              </div>
-              <div className="lg:col-span-2">
-                <select
-                  value={year}
-                  onChange={(e) => setYear(e.target.value)}
-                  className={selectCls}
-                  title="Année de cotisation affichée"
-                >
-                  {yearOptions.map((y) => (
-                    <option key={y} value={y}>
-                      Année : {y}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="lg:col-span-2">
-                <select
-                  value={prefs.cotisation}
-                  onChange={(e) => setPref('cotisation', e.target.value as Prefs['cotisation'])}
-                  className={selectCls}
-                >
-                  <option value="all">Cotisation : Toutes</option>
-                  <option value="paid">Payée ({year})</option>
-                  <option value="unpaid">Non payée ({year})</option>
-                  <option value="lapsed">
-                    Payée {Number(year) - 1}, pas {year}
-                  </option>
-                </select>
-              </div>
-              <div className="lg:col-span-2">
-                <select
-                  value={prefs.status}
-                  onChange={(e) => setPref('status', e.target.value as Prefs['status'])}
-                  className={selectCls}
-                  disabled={showArchived}
-                >
-                  <option value="all">Statut : Tous</option>
-                  <option value="active">Actifs</option>
-                  <option value="suspended">Suspendus</option>
-                </select>
-              </div>
-              <div className="lg:col-span-2">
-                <select
-                  value={prefs.trial}
-                  onChange={(e) => setPref('trial', e.target.value as TrialFilter)}
-                  className={selectCls}
-                >
-                  <option value="all">Essai 24h : Tous</option>
-                  <option value="pre-use">Pas encore connecté</option>
-                  <option value="in-trial">Essai en cours</option>
-                  <option value="expired">Essai expiré</option>
-                  <option value="none">Sans essai</option>
-                </select>
-              </div>
-              <div className="lg:col-span-3">
-                <select
-                  value={prefs.category}
-                  onChange={(e) => setPref('category', e.target.value)}
-                  className={selectCls}
-                >
-                  <option value="all">Catégorie : Toutes</option>
-                  {memberTypes.map((t) => (
-                    <option key={t.letter} value={t.label}>
-                      {t.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="lg:col-span-3">
-                <select
-                  value={prefs.city}
-                  onChange={(e) => setPref('city', e.target.value)}
-                  className={selectCls}
-                >
-                  <option value="all">Ville : Toutes</option>
-                  {villes.map((v) => (
-                    <option key={v} value={v}>
-                      {v}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              <div className="sm:col-span-2 lg:col-span-6 flex flex-wrap items-center justify-end gap-2">
-                {filtersActive && (
-                  <button
-                    onClick={() => setPrefs((p) => ({ ...DEFAULT_PREFS, sort: p.sort }))}
-                    className="text-[10px] font-black uppercase tracking-widest text-aaj-royal hover:underline flex items-center gap-1 px-2"
-                  >
-                    <X size={12} /> Réinitialiser les filtres
-                  </button>
-                )}
-                {!showArchived && unpaidVisible.length > 0 && (
-                  <button
-                    onClick={() => sendReminder(unpaidVisible)}
-                    disabled={!!busy}
-                    className="px-3 py-2.5 rounded border border-amber-300 bg-amber-50 text-amber-800 text-[10px] font-black uppercase tracking-widest hover:bg-amber-100 transition-colors flex items-center gap-2 disabled:opacity-50"
-                    title={`Rappel e-mail aux adhérents affichés dont la cotisation ${year} n'est pas payée`}
-                  >
-                    {busy === 'remind' ? (
-                      <Loader2 size={12} className="animate-spin" />
-                    ) : (
-                      <Bell size={12} />
-                    )}
-                    Relancer les non-payés ({unpaidVisible.length})
-                  </button>
-                )}
-                {!showArchived && (
-                  <button
-                    onClick={() => setImportOpen(true)}
-                    className="px-3 py-2.5 rounded border border-aaj-border bg-white text-aaj-dark text-[10px] font-black uppercase tracking-widest hover:border-aaj-royal hover:text-aaj-royal transition-colors flex items-center gap-2"
-                    title={`Importer des paiements ${year} depuis un fichier Excel ou CSV`}
-                  >
-                    <Upload size={12} /> Importer paiements
-                  </button>
-                )}
-                {!showArchived && (
-                  <button
-                    onClick={() => setMembersImportOpen(true)}
-                    className="px-3 py-2.5 rounded border border-aaj-border bg-white text-aaj-dark text-[10px] font-black uppercase tracking-widest hover:border-aaj-royal hover:text-aaj-royal transition-colors flex items-center gap-2"
-                    title="Comparer une liste Excel ou CSV avec les membres du site et créer les comptes manquants"
-                  >
-                    <UserPlus size={12} /> Importer des membres
-                  </button>
-                )}
+          {/* Recherche, filtres et actions — une seule ligne sur grand écran */}
+          <div className="border border-aaj-border rounded p-2.5 bg-slate-50/50 flex flex-wrap xl:flex-nowrap items-center gap-2">
+            <div className="relative flex-1 min-w-[220px]">
+              <Search
+                size={14}
+                className="absolute left-3 top-1/2 -translate-y-1/2 text-aaj-gray pointer-events-none"
+              />
+              <input
+                type="text"
+                value={prefs.search}
+                onChange={(e) => setPref('search', e.target.value)}
+                placeholder="Nom, email, matricule, tél…"
+                className="w-full pl-9 pr-8 py-2 border border-aaj-border rounded text-xs font-bold tracking-wide bg-white focus:outline-none focus:ring-2 focus:ring-aaj-royal/30 focus:border-aaj-royal placeholder:text-aaj-gray/70"
+              />
+              {prefs.search && (
                 <button
-                  onClick={exportCsv}
-                  disabled={filtered.length === 0}
-                  className="px-3 py-2.5 rounded border border-aaj-border bg-white text-aaj-dark text-[10px] font-black uppercase tracking-widest hover:border-aaj-royal hover:text-aaj-royal transition-colors flex items-center gap-2 disabled:opacity-50"
-                  title="Exporter la liste affichée (filtres appliqués) — s'ouvre dans Excel"
+                  onClick={() => setPref('search', '')}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-aaj-gray hover:text-aaj-dark"
+                  title="Effacer la recherche"
                 >
-                  <Download size={12} /> Exporter Excel ({filtered.length})
+                  <X size={12} />
                 </button>
-              </div>
+              )}
+            </div>
+            <select
+              value={year}
+              onChange={(e) => setYear(e.target.value)}
+              className={`${selectCls} w-[90px]`}
+              title="Année de cotisation affichée"
+            >
+              {yearOptions.map((y) => (
+                <option key={y} value={y}>
+                  {y}
+                </option>
+              ))}
+            </select>
+            <select
+              value={prefs.cotisation}
+              onChange={(e) => setPref('cotisation', e.target.value as Prefs['cotisation'])}
+              className={`${selectCls} w-[140px]`}
+              title="Filtrer par cotisation"
+            >
+              <option value="all">Cotisation</option>
+              <option value="paid">Payée {year}</option>
+              <option value="unpaid">Non payée {year}</option>
+              <option value="lapsed">
+                Payée {Number(year) - 1}, pas {year}
+              </option>
+            </select>
+            <select
+              value={prefs.status}
+              onChange={(e) => setPref('status', e.target.value as Prefs['status'])}
+              className={`${selectCls} w-[110px]`}
+              disabled={showArchived}
+              title="Filtrer par statut du compte"
+            >
+              <option value="all">Statut</option>
+              <option value="active">Actifs</option>
+              <option value="suspended">Suspendus</option>
+            </select>
+            <select
+              value={prefs.trial}
+              onChange={(e) => setPref('trial', e.target.value as TrialFilter)}
+              className={`${selectCls} w-[125px]`}
+              title="Filtrer par essai 24h"
+            >
+              <option value="all">Essai 24h</option>
+              <option value="pre-use">Pas encore connecté</option>
+              <option value="in-trial">Essai en cours</option>
+              <option value="expired">Essai expiré</option>
+              <option value="none">Sans essai</option>
+            </select>
+            <select
+              value={prefs.category}
+              onChange={(e) => setPref('category', e.target.value)}
+              className={`${selectCls} w-[140px]`}
+              title="Filtrer par catégorie"
+            >
+              <option value="all">Catégorie</option>
+              {memberTypes.map((t) => (
+                <option key={t.letter} value={t.label}>
+                  {t.label}
+                </option>
+              ))}
+            </select>
+            {/* Ville : seulement si des fiches en renseignent une. */}
+            {(prefs.city !== 'all' || members.some((m) => m.city)) && (
+              <select
+                value={prefs.city}
+                onChange={(e) => setPref('city', e.target.value)}
+                className={`${selectCls} w-[120px]`}
+                title="Filtrer par ville"
+              >
+                <option value="all">Ville</option>
+                {villes.map((v) => (
+                  <option key={v} value={v}>
+                    {v}
+                  </option>
+                ))}
+              </select>
+            )}
+            {filtersActive && (
+              <button
+                onClick={() => setPrefs((p) => ({ ...DEFAULT_PREFS, sort: p.sort }))}
+                className="p-2 rounded text-aaj-royal hover:bg-blue-50"
+                title="Réinitialiser les filtres"
+                aria-label="Réinitialiser les filtres"
+              >
+                <X size={14} />
+              </button>
+            )}
+            <div className="flex items-center gap-2 ml-auto">
+              {!showArchived && unpaidVisible.length > 0 && (
+                <button
+                  onClick={() => sendReminder(unpaidVisible)}
+                  disabled={!!busy}
+                  className={`${toolBtn} border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100`}
+                  title={`Rappel e-mail aux adhérents affichés dont la cotisation ${year} n'est pas payée`}
+                >
+                  {busy === 'remind' ? (
+                    <Loader2 size={12} className="animate-spin" />
+                  ) : (
+                    <Bell size={12} />
+                  )}
+                  Relancer ({unpaidVisible.length})
+                </button>
+              )}
+              {!showArchived && (
+                <button
+                  onClick={() => setImportOpen(true)}
+                  className={`${toolBtn} border-aaj-border bg-white text-aaj-dark hover:border-aaj-royal hover:text-aaj-royal`}
+                  title={`Importer des paiements ${year} depuis un fichier Excel ou CSV`}
+                >
+                  <Upload size={12} /> Importer paiements
+                </button>
+              )}
+              {!showArchived && (
+                <button
+                  onClick={() => setMembersImportOpen(true)}
+                  className={`${toolBtn} border-aaj-border bg-white text-aaj-dark hover:border-aaj-royal hover:text-aaj-royal`}
+                  title="Créer des comptes membres en lot depuis des fichiers Excel ou CSV, avec comparaison aux membres du site"
+                >
+                  <UserPlus size={12} /> Importer des membres
+                </button>
+              )}
+              <button
+                onClick={exportCsv}
+                disabled={filtered.length === 0}
+                className={`${toolBtn} border-aaj-border bg-white text-aaj-dark hover:border-aaj-royal hover:text-aaj-royal`}
+                title="Exporter la liste affichée (filtres appliqués) — s'ouvre dans Excel"
+              >
+                <Download size={12} /> Excel ({filtered.length})
+              </button>
             </div>
           </div>
 
@@ -1341,13 +1461,32 @@ export function MembersAdminList({
               ? `Cotisation ${year} — ${payTargets[0].displayName}`
               : `Cotisation ${year} — ${payTargets.length} adhérents`
           }
-          suggestedAmount={payTargets.length === 1 ? lastKnownAmount(payTargets[0]) : undefined}
+          suggestedAmount={
+            payTargets.length === 1
+              ? suggestedFor(payTargets[0])
+              : new Set(payTargets.map((m) => tarifFor(tarifs, m.category))).size === 1
+                ? tarifFor(tarifs, payTargets[0].category)
+                : undefined
+          }
           defaultReceivedBy={currentUserName}
           onCancel={() => setPayTargets(null)}
           onConfirm={(p) => {
             const todo = payTargets;
             setPayTargets(null);
             void applyPayment(todo, p);
+          }}
+        />
+      )}
+      {editTarget && (
+        <PaymentModal
+          title={`Corriger la cotisation ${year} — ${editTarget.displayName}`}
+          initial={editTarget.cotisations?.[year]}
+          defaultReceivedBy={currentUserName}
+          onCancel={() => setEditTarget(null)}
+          onConfirm={(p) => {
+            const m = editTarget;
+            setEditTarget(null);
+            void applyCorrection(m, p);
           }}
         />
       )}

@@ -58,6 +58,7 @@ import {
   auth,
   db,
 } from '../lib/firebase';
+import { consumeLogoutReason } from '../lib/sessionGuard';
 import { motion, AnimatePresence } from 'motion/react';
 import type { Role } from '../types';
 import {
@@ -196,6 +197,8 @@ const ChatFloatingWidget = lazy(() =>
   import('../components/chat/ChatFloatingWidget').then((m) => ({ default: m.ChatFloatingWidget }))
 );
 import { useChatBadge } from '../lib/useChat';
+import { MemberCotisationDetails } from '../components/admin/MembersAdminExtras';
+import { PaymentDeclarationBox } from '../components/profile/PaymentDeclaration';
 const UnescoMemberView = lazy(() =>
   import('../components/unesco/UnescoMemberView').then((m) => ({ default: m.UnescoMemberView }))
 );
@@ -1161,6 +1164,14 @@ export const MemberSpacePage = () => {
     { town: 'Ajim', date: '22 AVR 2026', status: 'Prévu', count: 5 },
   ];
 
+  // Déconnexion forcée (30 min d'inactivité sur PC, ou téléphone libéré par
+  // un admin) : on explique pourquoi sur l'écran de connexion.
+  useEffect(() => {
+    if (user) return;
+    const reason = consumeLogoutReason();
+    if (reason) setError(reason);
+  }, [user]);
+
   // Form states
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -1313,7 +1324,13 @@ export const MemberSpacePage = () => {
       await signInWithEmailAndPassword(auth, email, password);
     } catch (err: any) {
       console.error('Login Error:', err);
-      if (err.code === 'card_login_required') {
+      if (err.code === 'rate_limited') {
+        setError('Trop de tentatives de connexion. Réessayez dans quelques minutes.');
+      } else if (err.code === 'device_already_connected') {
+        setError(
+          "Votre compte est déjà connecté sur un autre téléphone. Déconnectez-vous d'abord de ce téléphone pour vous connecter ici."
+        );
+      } else if (err.code === 'card_login_required') {
         setError('La connexion se fait avec votre carte adhérent.');
         setCardMode(true);
       } else if (err.status === 401 || err.code === 'invalid_credentials') {
@@ -1346,7 +1363,9 @@ export const MemberSpacePage = () => {
       setResetSent(true);
     } catch (err: any) {
       console.error('Reset Error:', err);
-      if (err.code === 'auth/user-not-found') {
+      if (err.code === 'rate_limited') {
+        setError('Trop de demandes de réinitialisation. Réessayez dans un moment.');
+      } else if (err.code === 'auth/user-not-found') {
         setError('Aucun utilisateur trouvé avec cet email.');
       } else {
         setError("Erreur lors de l'envoi de l'email de réinitialisation.");
@@ -2311,7 +2330,7 @@ export const MemberSpacePage = () => {
             <motion.div
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
-              className="relative bg-white w-full max-w-lg shadow-2xl rounded overflow-hidden"
+              className="relative bg-white w-full max-w-lg shadow-2xl rounded max-h-[94vh] overflow-y-auto"
             >
               <div className="p-8 border-b border-aaj-border bg-red-50/60">
                 <div className="flex items-start gap-4">
@@ -2346,6 +2365,8 @@ export const MemberSpacePage = () => {
               </div>
               <div className="p-8 space-y-5 text-sm text-aaj-dark">
                 <PaymentContacts comite={comite} />
+                {/* Paiement déjà fait : le déclarer pour que le trésorier le valide. */}
+                <PaymentDeclarationBox userProfile={userProfile} />
                 <button
                   type="button"
                   onClick={handleLogout}
@@ -3475,6 +3496,8 @@ export const MemberSpacePage = () => {
                         — paiement en avance pris en charge.
                       </p>
                     </div>
+
+                    {editingMember.uid && <MemberCotisationDetails member={editingMember} />}
                   </section>
                 </div>
 

@@ -128,7 +128,8 @@ function member_audit_on_update(array $actor, array $old, array $new): void
             continue;
         }
         if ($wasPaid && !$isPaid) {
-            member_audit_log($actor, (string)$new['uid'], 'cotisation_unpaid', $base + ['year' => (string)$y]);
+            member_audit_log($actor, (string)$new['uid'], 'cotisation_unpaid', $base + ['year' => (string)$y]
+                + array_filter(['receiptNo' => $o['receiptNo'] ?? null], fn($v) => $v !== null && $v !== ''));
             continue;
         }
         $changes = [];

@@ -24,7 +24,9 @@ return [
         'secret'        => 'CHANGE_ME_TO_A_LONG_RANDOM_SECRET',
         'issuer'        => 'aaj-api',
         'audience'      => 'aaj-web',
-        'ttl_seconds'   => 60 * 60 * 24 * 7, // 7 days
+        'ttl_seconds'   => 60 * 60 * 24 * 7, // 7 days (jetons divers)
+        'web_idle_seconds' => 30 * 60,          // PC : déconnexion après 30 min d'inactivité
+        'app_ttl_seconds'  => 60 * 60 * 24 * 365, // application : session longue, un seul téléphone
         'cookie_name'   => 'aaj_session',
         'cookie_secure' => true, // set to false for local HTTP testing only
     ],
@@ -66,7 +68,7 @@ return [
         // (les admins gardent le mot de passe, pour pouvoir valider les cartes).
         // Laisser false pendant la phase de test, puis passer à true.
         'require_for_members' => false,
-        'session_days'        => 7,    // durée de la session ouverte par la carte
+        'session_days'        => 7,    // obsolète : la session carte suit les règles de 'jwt' (PC 30 min / application)
         'scan_ttl_seconds'    => 90,   // validité du QR affiché sur l'ordinateur
         'request_ttl_seconds' => 900,  // attente max (validation admin comprise)
         'frames_retention_days' => 30, // images gardées pour les cas douteux/refusés

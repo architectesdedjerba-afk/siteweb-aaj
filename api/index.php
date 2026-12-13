@@ -66,6 +66,7 @@ try {
     // Rappels de cotisation (fenêtre 24–31 décembre uniquement, idempotent).
     try {
         run_cotisation_reminders();
+        run_cotisation_grace_reminders();
     } catch (Throwable $e) {
         error_log('[cotisation_reminders] ' . $e->getMessage());
     }

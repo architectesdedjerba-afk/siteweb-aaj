@@ -230,6 +230,7 @@ export const MembersAdmin = ({
         currentUserUid={currentUid}
         currentUserName={currentUserName}
         canEditStatus={can('users_editStatus')}
+        canManageConfig={can('config_manage')}
         onEdit={onEditMember}
         onToggleSuspense={handleToggleSuspense}
         onArchive={onArchiveMember}

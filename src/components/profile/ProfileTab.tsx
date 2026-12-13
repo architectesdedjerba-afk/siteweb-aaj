@@ -11,7 +11,11 @@
 import { useRef } from 'react';
 import type { ChangeEvent } from 'react';
 import { Camera, Download, Loader2, Settings, UserCircle } from 'lucide-react';
-import { downloadCotisationReceipt } from '../../lib/cotisationReceipt';
+import {
+  downloadCotisationReceipt,
+  downloadMembershipAttestation,
+} from '../../lib/cotisationReceipt';
+import { PaymentDeclarationBox } from './PaymentDeclaration';
 
 interface ProfileTabProps {
   userProfile: any;
@@ -242,6 +246,26 @@ export const ProfileTab = ({
                     )}
                   </table>
                 )}
+                {(() => {
+                  // Attestation : dernière année payée (année en cours de préférence).
+                  const y = [new Date().getFullYear(), new Date().getFullYear() - 1]
+                    .map(String)
+                    .find((yy) => userProfile?.cotisations?.[yy]?.paid);
+                  return y ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        downloadMembershipAttestation(userProfile, y).catch((err) =>
+                          alert(err?.message || 'Attestation indisponible.')
+                        )
+                      }
+                      className="mt-3 inline-flex items-center gap-1.5 px-3 py-2 rounded border border-aaj-border text-[10px] font-black uppercase tracking-widest text-aaj-royal hover:border-aaj-royal"
+                    >
+                      <Download size={12} /> Attestation d&apos;adhésion {y}
+                    </button>
+                  ) : null;
+                })()}
+                <PaymentDeclarationBox userProfile={userProfile} />
               </div>
             );
           })()}

@@ -35,12 +35,17 @@ function files_upload(): void
         json_error('no_file', 'Aucun fichier envoyé.', 400);
     }
     $folder = preg_replace('/[^a-z0-9_\-]/', '', strtolower((string)($_POST['folder'] ?? 'misc'))) ?: 'misc';
-    if (!in_array($folder, ['news', 'partners', 'users', 'documents', 'commission_pvs', 'contact_messages', 'chat', 'unesco', 'unesco_permits', 'jobs_cv', 'partner_ads', 'calls', 'call_applications', 'misc'], true)) {
+    if (!in_array($folder, ['news', 'partners', 'users', 'documents', 'commission_pvs', 'contact_messages', 'chat', 'unesco', 'unesco_permits', 'jobs_cv', 'partner_ads', 'calls', 'call_applications', 'payment_proofs', 'misc'], true)) {
         json_error('invalid_folder', 'Dossier inconnu.', 400);
     }
 
     if ($folder !== 'jobs_cv' && !$user) {
         json_error('unauthenticated', 'Authentification requise.', 401);
+    }
+    // Essai 24h expiré : seul le justificatif de paiement reste autorisé
+    // (cf. trial_route_allowed dans api/lib/auth.php).
+    if ($user && $folder !== 'payment_proofs' && trial_expired($user)) {
+        json_error('trial_expired', "Période d'essai expirée.", 403);
     }
 
     // Folder-level authorization
@@ -90,6 +95,10 @@ function files_upload(): void
             }
             if ($user['status'] !== 'active' && !is_admin($user)) json_error('forbidden', 'Compte inactif.', 403);
             break;
+        case 'payment_proofs':
+            // Justificatif de paiement joint par l'adhérent à sa déclaration :
+            // accepté même si l'accès est bloqué (cotisation ou essai expiré).
+            break;
         case 'jobs_cv':
             // Anonymous CV/portfolio upload from the public job request form.
             // No auth required; mime + size restrictions enforced below; the
@@ -134,6 +143,11 @@ function files_upload(): void
     $isImageOrPdf = (strpos($mime, 'image/') === 0) || $mime === 'application/pdf';
     if ($folder === 'commission_pvs' || $folder === 'jobs_cv') {
         if (!$isImageOrPdf) json_error('invalid_mime', 'Seules les images et les PDF sont acceptés.', 415);
+    } elseif ($folder === 'payment_proofs') {
+        // Photo ou PDF du reçu bancaire — pas de SVG (script embarqué).
+        if (!in_array($mime, ['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'application/pdf'], true)) {
+            json_error('invalid_mime', 'Formats acceptés : photo (JPG, PNG, WebP) ou PDF.', 415);
+        }
     } elseif ($folder === 'partner_ads') {
         // Visuels publicitaires : images bitmap uniquement (pas de SVG, qui
         // peut embarquer du script).
@@ -170,6 +184,8 @@ function files_upload(): void
     // Dossiers de candidature : visibles du seul candidat et des gestionnaires
     // (voir files_download). Pièces jointes des appels : tous les adhérents.
     if ($folder === 'call_applications') $access = 'private';
+    // Justificatifs de paiement : l'adhérent et les gestionnaires des adhésions.
+    if ($folder === 'payment_proofs') $access = 'private';
     if ($folder === 'calls') $access = 'members';
     // Les visuels publicitaires ne sont diffusés que dans l'espace adhérents.
     if ($folder === 'partner_ads') $access = 'members';
@@ -249,7 +265,8 @@ function files_download(string $id): void
     } elseif ($access === 'private') {
         if (!$user) { http_response_code(403); exit; }
         $isCallReviewer = ($row['folder'] ?? '') === 'call_applications' && user_has_permission($user, 'calls_manage');
-        if (!is_admin($user) && $row['owner_uid'] !== $user['uid'] && !$isCallReviewer) { http_response_code(403); exit; }
+        $isPaymentReviewer = ($row['folder'] ?? '') === 'payment_proofs' && user_has_permission($user, 'members_manage');
+        if (!is_admin($user) && $row['owner_uid'] !== $user['uid'] && !$isCallReviewer && !$isPaymentReviewer) { http_response_code(403); exit; }
     }
 
     $full = rtrim((string)$CONFIG['uploads']['storage_dir'], '/\\') . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, (string)$row['stored_path']);

@@ -16,6 +16,9 @@ function handle_auth(string $method, array $rest): void
     if ($sub === 'logout' && $method === 'POST') {
         auth_logout(); return;
     }
+    if ($sub === 'refresh' && $method === 'POST') {
+        auth_refresh(); return;
+    }
     if ($sub === 'me' && $method === 'GET') {
         auth_me(); return;
     }
@@ -47,12 +50,22 @@ function auth_login(): void
         json_error('invalid_credentials', 'Email et mot de passe requis.', 400);
     }
 
+    // Anti force brute : 8 échecs par compte ou 30 par adresse IP en 15 min.
+    require_once __DIR__ . '/../lib/rate_limit.php';
+    $ip = rate_limit_client_ip();
+    $tooMany = 'Trop de tentatives de connexion. Réessayez dans quelques minutes.';
+    rate_limit_check('login_email', $email, 8, 900, $tooMany);
+    rate_limit_check('login_ip', $ip, 30, 900, $tooMany);
+
     $stmt = db()->prepare('SELECT * FROM users WHERE email = ? LIMIT 1');
     $stmt->execute([$email]);
     $user = $stmt->fetch();
     if (!$user || !$user['password_hash'] || !password_verify($password, (string)$user['password_hash'])) {
+        rate_limit_record('login_email', $email);
+        rate_limit_record('login_ip', $ip);
         json_error('invalid_credentials', 'Identifiants invalides.', 401);
     }
+    rate_limit_clear('login_email', $email);
 
     // When card login is mandatory, members can no longer use a password:
     // only admins keep it (they validate the card logins the AI is unsure of).
@@ -64,12 +77,7 @@ function auth_login(): void
         );
     }
 
-    $token = jwt_sign([
-        'uid' => $user['uid'],
-        'email' => $user['email'],
-        'ep' => (int)($user['session_epoch'] ?? 0),
-    ]);
-    jwt_cookie_set($token);
+    auth_open_session($user);
 
     json_response([
         'ok'      => true,
@@ -80,8 +88,45 @@ function auth_login(): void
 
 function auth_logout(): void
 {
+    // Déconnexion depuis l'application : libère le téléphone, pour qu'un
+    // autre téléphone puisse se connecter.
+    $user = current_user();
+    $payload = $GLOBALS['auth_token_payload'] ?? [];
+    if ($user && ($payload['kind'] ?? '') === 'app' && !empty($payload['asid'])) {
+        auth_release_app_device((string)$user['uid'], (string)$payload['asid']);
+    }
     jwt_cookie_clear();
     json_response(['ok' => true]);
+}
+
+/**
+ * Prolonge la session. Appelé par le navigateur quand le membre est actif
+ * (souris, clavier, toucher) : les requêtes automatiques (notifications,
+ * compteurs) n'appellent pas cette route et ne prolongent donc pas une
+ * session PC inactive. Dans l'application, vérifie aussi que ce téléphone
+ * est toujours celui qui est enregistré pour le compte.
+ */
+function auth_refresh(): void
+{
+    $user = current_user();
+    if (!$user) {
+        json_response([
+            'user'   => null,
+            'reason' => $GLOBALS['auth_reject_reason'] ?? 'expired',
+        ]);
+    }
+    $payload = $GLOBALS['auth_token_payload'] ?? [];
+    $claims = [];
+    if (!empty($payload['amr'])) $claims['amr'] = $payload['amr'];
+    $sameDevice = ($payload['kind'] ?? '') === 'app' && !empty($payload['asid']);
+    if ($sameDevice) $claims['asid'] = $payload['asid'];
+    auth_open_session($user, $claims, !$sameDevice);
+    $app = is_app_request();
+    json_response([
+        'user'        => true,
+        'kind'        => $app ? 'app' : 'web',
+        'idleSeconds' => $app ? null : session_web_idle_seconds(),
+    ]);
 }
 
 function auth_me(): void
@@ -104,6 +149,15 @@ function auth_reset_request(): void
     if ($email === '' || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
         json_error('invalid_email', 'Email invalide.', 400);
     }
+
+    // Anti envoi en masse : 3 demandes par email et 10 par adresse IP par heure.
+    require_once __DIR__ . '/../lib/rate_limit.php';
+    $ip = rate_limit_client_ip();
+    $tooMany = 'Trop de demandes de réinitialisation. Réessayez dans un moment.';
+    rate_limit_check('reset_email', $email, 3, 3600, $tooMany);
+    rate_limit_check('reset_ip', $ip, 10, 3600, $tooMany);
+    rate_limit_record('reset_email', $email);
+    rate_limit_record('reset_ip', $ip);
 
     $stmt = db()->prepare('SELECT * FROM users WHERE email = ? LIMIT 1');
     $stmt->execute([$email]);
