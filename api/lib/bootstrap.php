@@ -40,3 +40,4 @@ require_once __DIR__ . '/kmz.php';
 require_once __DIR__ . '/geo.php';
 require_once __DIR__ . '/card_login.php';
 require_once __DIR__ . '/map_guard.php';
+require_once __DIR__ . '/modules.php';

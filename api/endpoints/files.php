@@ -69,9 +69,11 @@ function files_upload(): void
             if ($user['status'] !== 'active' && !is_admin($user)) json_error('forbidden', 'Compte inactif.', 403);
             break;
         case 'unesco':
+            require_module('unesco', 'Djerba UNESCO');
             if (!(is_admin($user) || user_has_permission($user, 'unesco_manage'))) json_error('forbidden', 'Upload UNESCO réservé aux gestionnaires.', 403);
             break;
         case 'unesco_permits':
+            require_module('unesco', 'Djerba UNESCO');
             if (!(is_admin($user)
                 || user_has_permission($user, 'unesco_permits_submit')
                 || user_has_permission($user, 'unesco_permits_review')

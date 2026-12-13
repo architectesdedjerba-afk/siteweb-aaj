@@ -85,6 +85,7 @@ import {
   saveVilles,
   type MemberType,
 } from '../lib/memberConfig';
+import { isModulesLoaded, moduleForTab, permissionModuleEnabled, useModules } from '../lib/modules';
 // Composants lourds chargés paresseusement — chacun se retrouve dans son
 // propre chunk, ce qui retire ~plusieurs centaines de KB du bundle initial
 // de MemberSpace. Chaque usage est enveloppé dans un <Suspense
@@ -457,7 +458,11 @@ export const MemberSpacePage = () => {
   const showWelcomeBanner =
     (trialState === 'pre-use' || trialState === 'in-trial') && !welcomeBannerDismissed;
 
+  // Modules désactivables (Paramètres → Modules) : leurs permissions sont
+  // refusées à tous, ce qui masque menus, onglets et widgets associés.
+  const modules = useModules(!!user);
   const can = (key: string): boolean => {
+    if (!permissionModuleEnabled(key, modules)) return false;
     if (isSuperAdmin) return true;
     return userRole?.permissions?.[key] === true;
   };
@@ -687,6 +692,12 @@ export const MemberSpacePage = () => {
   // Fallback: si l'onglet courant n'est plus accessible (rôle restreint qui
   // n'a pas dashboard_view, par ex.), bascule sur le premier onglet autorisé.
   useEffect(() => {
+    // Onglet d'un module désactivé (lien ou favori) : retour au tableau de bord.
+    const tabModule = moduleForTab(activeTab);
+    if (tabModule && isModulesLoaded() && !modules[tabModule.key]) {
+      setActiveTab('dashboard');
+      return;
+    }
     if (!userRole) return;
     const tabPerm: Record<string, string | null> = {
       dashboard: 'dashboard_view',
@@ -723,13 +734,14 @@ export const MemberSpacePage = () => {
     });
     if (next && next !== activeTab) setActiveTab(next);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTab, userRole]);
+  }, [activeTab, userRole, modules]);
 
   const canReviewUnesco =
-    isAdmin ||
+    modules.unesco &&
+    (isAdmin ||
     userRole?.permissions?.unesco_manage === true ||
     userRole?.permissions?.unesco_permits_review === true ||
-    userRole?.permissions?.unesco_requests_manage === true;
+    userRole?.permissions?.unesco_requests_manage === true);
   const [unescoPendingReview, setUnescoPendingReview] = useState(0);
   const [unescoStatusCounts, setUnescoStatusCounts] = useState<Record<string, number>>({});
   useEffect(() => {
