@@ -28,6 +28,7 @@ import {
   Search,
   Trash2,
   UserCircle,
+  UserPlus,
   X,
   XCircle,
 } from 'lucide-react';
@@ -60,6 +61,7 @@ import {
 } from './MembersAdminTools';
 import type { PaymentInfo } from './MembersAdminTools';
 import type { MemberNote } from '../../lib/api';
+import { MembersImportModal } from './MembersBulkImport';
 import type { Role } from '../../types';
 
 export const NON_MEMBER_ROLES = ['super-admin', 'agent-administration'];
@@ -214,6 +216,7 @@ export function MembersAdminList({
   /** Montant suggéré : tarif de la catégorie, sinon dernier montant connu. */
   const suggestedFor = (m: any) => tarifFor(tarifs, m.category) ?? lastKnownAmount(m);
   const [importOpen, setImportOpen] = useState(false);
+  const [membersImportOpen, setMembersImportOpen] = useState(false);
   const [reminders, setReminders] = useState<
     Map<string, { lastSentAt: string; count: number; auto: boolean }>
   >(new Map());
@@ -1239,7 +1242,16 @@ export function MembersAdminList({
                   className={`${toolBtn} border-aaj-border bg-white text-aaj-dark hover:border-aaj-royal hover:text-aaj-royal`}
                   title={`Importer des paiements ${year} depuis un fichier Excel ou CSV`}
                 >
-                  <Upload size={12} /> Importer
+                  <Upload size={12} /> Importer paiements
+                </button>
+              )}
+              {!showArchived && (
+                <button
+                  onClick={() => setMembersImportOpen(true)}
+                  className={`${toolBtn} border-aaj-border bg-white text-aaj-dark hover:border-aaj-royal hover:text-aaj-royal`}
+                  title="Créer des comptes membres en lot depuis des fichiers Excel ou CSV, avec comparaison aux membres du site"
+                >
+                  <UserPlus size={12} /> Importer des membres
                 </button>
               )}
               <button
@@ -1628,6 +1640,15 @@ export function MembersAdminList({
           year={year}
           onCancel={() => setImportOpen(false)}
           onApply={applyImport}
+        />
+      )}
+      {membersImportOpen && (
+        <MembersImportModal
+          members={allUsers.filter((m) => !NON_MEMBER_ROLES.includes(m.role))}
+          memberTypes={memberTypes}
+          year={year}
+          onCancel={() => setMembersImportOpen(false)}
+          onCreated={() => undefined}
         />
       )}
     </div>

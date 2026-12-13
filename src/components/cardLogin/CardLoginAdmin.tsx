@@ -40,6 +40,8 @@ const STATUS_LABEL: Record<string, string> = {
   cancelled: 'Annulée',
   scanned: 'En cours',
   analyzing: 'Analyse',
+  device_conflict: 'Autre téléphone connecté',
+  release_requested: 'Téléphone à déconnecter',
 };
 
 const fmt = (iso: string | null) =>
@@ -57,11 +59,21 @@ function RequestCard({
   const [busy, setBusy] = useState<'approve' | 'reject' | null>(null);
   const ai = item.ai;
 
+  const isRelease = item.status === 'release_requested';
+
   const decide = async (decision: 'approve' | 'reject') => {
     setBusy(decision);
     try {
       await cardLogin.adminDecide(item.id, decision, decision === 'approve' ? matricule : undefined);
-      toast.success(decision === 'approve' ? 'Connexion validée.' : 'Connexion refusée.');
+      toast.success(
+        isRelease
+          ? decision === 'approve'
+            ? 'Ancien téléphone déconnecté.'
+            : 'Demande refusée.'
+          : decision === 'approve'
+            ? 'Connexion validée.'
+            : 'Connexion refusée.'
+      );
       onDone();
     } catch (err: any) {
       toast.error(err?.message || 'Action impossible.');
@@ -90,7 +102,11 @@ function RequestCard({
             Ordinateur : {item.device} ({item.pcIp}) · Téléphone : {item.phone} · {fmt(item.createdAt)}
           </p>
         </div>
-        {item.status === 'review' ? (
+        {isRelease ? (
+          <span className="text-[10px] font-black uppercase tracking-[2px] text-amber-700 bg-amber-50 border border-amber-200 px-2 py-1 rounded">
+            Téléphone à déconnecter
+          </span>
+        ) : item.status === 'review' ? (
           <span className="text-[10px] font-black uppercase tracking-[2px] text-amber-700 bg-amber-50 border border-amber-200 px-2 py-1 rounded">
             Expire dans {minutesLeft} min
           </span>
@@ -152,6 +168,36 @@ function RequestCard({
         )}
         {item.reason && <p className="text-aaj-gray">{item.reason}</p>}
       </div>
+
+      {isRelease && (
+        <div className="space-y-3">
+          <p className="text-sm text-aaj-dark bg-amber-50 border border-amber-200 rounded p-3">
+            Le membre a vérifié sa carte sur un nouveau téléphone ({item.device}) et demande la
+            déconnexion de son ancien téléphone (perdu ou changé). Comparez les images de la carte
+            avec le membre avant de valider.
+          </p>
+          <div className="flex flex-wrap items-end gap-3">
+            <button
+              type="button"
+              disabled={busy !== null}
+              onClick={() => decide('approve')}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded bg-emerald-600 text-white text-[10px] font-black uppercase tracking-[2px] hover:bg-emerald-700 disabled:opacity-50"
+            >
+              {busy === 'approve' ? <Loader2 size={14} className="animate-spin" /> : <CheckCircle2 size={14} />}
+              Déconnecter l’ancien téléphone
+            </button>
+            <button
+              type="button"
+              disabled={busy !== null}
+              onClick={() => decide('reject')}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded border border-red-300 text-red-700 text-[10px] font-black uppercase tracking-[2px] hover:bg-red-50 disabled:opacity-50"
+            >
+              {busy === 'reject' ? <Loader2 size={14} className="animate-spin" /> : <XCircle size={14} />}
+              Refuser
+            </button>
+          </div>
+        </div>
+      )}
 
       {item.status === 'review' && (
         <div className="flex flex-wrap items-end gap-3">
@@ -390,7 +436,7 @@ export function CardLoginAdmin() {
         </div>
       ) : items.length === 0 ? (
         <p className="text-aaj-gray text-sm py-12 text-center">
-          {view === 'review' ? 'Aucune connexion en attente de validation.' : 'Aucune connexion récente.'}
+          {view === 'review' ? 'Aucune connexion ni demande en attente de validation.' : 'Aucune connexion récente.'}
         </p>
       ) : (
         <div className="space-y-4">

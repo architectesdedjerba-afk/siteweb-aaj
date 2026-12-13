@@ -24,6 +24,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
+import { protectMapElement } from '../../lib/mapGuard';
 
 // Leaflet's default icon assumes the marker assets live next to the JS
 // file, which Vite doesn't preserve. Point to the canonical CDN URLs so
@@ -261,7 +262,9 @@ export function UnescoMap({
 
     mapRef.current = map;
 
+    const unprotect = protectMapElement(containerRef.current);
     return () => {
+      unprotect();
       map.remove();
       mapRef.current = null;
       geoLayerRef.current = null;

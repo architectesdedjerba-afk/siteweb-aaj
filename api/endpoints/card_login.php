@@ -58,6 +58,7 @@ function handle_card_login(string $method, array $rest): void
     if ($sub === 'pair' && $method === 'POST') { card_pair(); return; }
     if ($sub === 'verify' && $method === 'POST') { card_verify(); return; }
     if ($sub === 'phone-status' && $method === 'GET') { card_phone_status(); return; }
+    if ($sub === 'release-request' && $method === 'POST') { card_release_request(); return; }
     if ($sub === 'retry' && $method === 'POST') { card_retry(); return; }
 
     json_error('not_found', 'Endpoint carte inconnu.', 404);
@@ -108,6 +109,10 @@ function card_status_message(string $status): string
         case 'rejected':  return 'Connexion refusée.';
         case 'cancelled': return 'Demande annulée.';
         case 'expired':   return 'Demande expirée. Recommencez.';
+        case 'device_conflict':
+            return 'Carte vérifiée, mais votre compte est déjà connecté sur un autre téléphone.';
+        case 'release_requested':
+            return 'Demande envoyée à l\'administration. Restez sur cet écran : vous serez connecté dès que l\'ancien téléphone sera déconnecté.';
         default:          return '';
     }
 }
@@ -199,6 +204,19 @@ function card_status(): void
                 $pdo->commit();
                 json_response(['status' => 'rejected', 'message' => card_status_message('rejected'), 'reason' => 'Compte inactif ou carte désactivée.']);
             }
+            // Application : le premier téléphone garde la session. La carte
+            // est vérifiée, mais un autre téléphone occupe le compte : on
+            // garde la demande pour que le membre puisse demander à
+            // l'administration de déconnecter l'ancien téléphone.
+            if (auth_app_device_busy($user)) {
+                $pdo->prepare("UPDATE card_login_requests SET status = 'device_conflict' WHERE id = ?")
+                    ->execute([$id]);
+                $pdo->commit();
+                json_response([
+                    'status'  => 'device_conflict',
+                    'message' => card_status_message('device_conflict'),
+                ]);
+            }
             $pdo->prepare("UPDATE card_login_requests SET status = 'consumed', consumed_at = UTC_TIMESTAMP() WHERE id = ?")
                 ->execute([$id]);
             $pdo->commit();
@@ -240,6 +258,75 @@ function card_cancel(): void
         card_login_delete_frames((string)$row['id']);
     }
     json_response(['ok' => true]);
+}
+
+/** Durée pendant laquelle l'administration peut traiter une demande de libération. */
+const CARD_RELEASE_REQUEST_TTL_SECONDS = 7 * 86400;
+
+/**
+ * Téléphone perdu ou changé : le membre, dont la carte vient d'être
+ * vérifiée sur le nouveau téléphone, demande à l'administration de
+ * déconnecter l'ancien. La vérification de la carte (images + analyse)
+ * sert de preuve d'identité ; l'admin la voit dans « Connexions par carte ».
+ */
+function card_release_request(): void
+{
+    $body = read_json_body();
+    $row = card_load((string)($body['id'] ?? ''));
+    if (!$row) json_error('not_found', 'Demande introuvable.', 404);
+    card_require_secret($row, 'pc_secret_hash', 'X-Card-Login');
+    if ($row['status'] === 'release_requested') {
+        json_response(['status' => 'release_requested', 'message' => card_status_message('release_requested')]);
+    }
+    if ($row['status'] !== 'device_conflict' || empty($row['uid'])) {
+        json_error('bad_state', 'Cette demande ne peut plus être envoyée. Recommencez la connexion.', 409);
+    }
+    $upd = db()->prepare(
+        "UPDATE card_login_requests
+            SET status = 'release_requested', expires_at = ?,
+                decision_reason = CONCAT(COALESCE(decision_reason, ''), ?)
+          WHERE id = ? AND status = 'device_conflict'"
+    );
+    $upd->execute([
+        gmdate('Y-m-d H:i:s', time() + CARD_RELEASE_REQUEST_TTL_SECONDS),
+        ' — Demande de déconnexion de l\'ancien téléphone.',
+        $row['id'],
+    ]);
+    if ($upd->rowCount() !== 1) {
+        json_error('bad_state', 'Cette demande a déjà été traitée.', 409);
+    }
+
+    global $CONFIG;
+    $u = db()->prepare('SELECT display_name, license_number FROM users WHERE uid = ? LIMIT 1');
+    $u->execute([$row['uid']]);
+    $m = $u->fetch() ?: [];
+    $who = trim((string)($m['display_name'] ?? '') . ' (' . (string)($m['license_number'] ?? '?') . ')');
+    $link = '/espace-adherents?tab=admin-card-logins';
+    try {
+        push_notifications_to_users(admin_recipient_uids(), [
+            'type'     => 'system',
+            'title'    => 'Téléphone à déconnecter',
+            'body'     => "$who a vérifié sa carte sur un nouveau téléphone et demande la déconnexion de l'ancien.",
+            'link'     => $link,
+            'icon'     => 'shield',
+            'priority' => 'high',
+        ]);
+        $url = rtrim((string)($CONFIG['site']['url'] ?? ''), '/') . $link;
+        foreach (admin_notify_emails() as $email) {
+            send_mail(
+                $email,
+                '',
+                'AAJ — demande de déconnexion d\'un téléphone',
+                '<p>' . htmlspecialchars($who) . ' a vérifié sa carte adhérent sur un nouveau téléphone '
+                . 'et demande la déconnexion de son ancien téléphone (perdu ou changé).</p>'
+                . '<p><a href="' . htmlspecialchars($url) . '">Ouvrir la demande</a> pour comparer les images de la carte et valider.</p>'
+            );
+        }
+    } catch (Throwable $e) {
+        error_log('[card-login] notify admins release: ' . $e->getMessage());
+    }
+
+    json_response(['status' => 'release_requested', 'message' => card_status_message('release_requested')]);
 }
 
 /** Reason shown to the member: never leak AI internals beyond the summary. */
@@ -597,7 +684,7 @@ function card_admin_list(): void
     $status = (string)($_GET['status'] ?? 'review');
     $where = $status === 'all'
         ? "r.status NOT IN ('pending')"
-        : "r.status = 'review'";
+        : "r.status IN ('review', 'release_requested')";
     $rows = db()->query(
         "SELECT r.*, u.display_name AS member_name, u.license_number AS member_matricule
            FROM card_login_requests r
@@ -637,6 +724,11 @@ function card_admin_decide(array $actor, string $id): void
     try {
         $row = card_load($id, true);
         if (!$row) { $pdo->rollBack(); json_error('not_found', 'Demande introuvable.', 404); }
+        if ($row['status'] === 'release_requested') {
+            $pdo->rollBack();
+            card_admin_decide_release($actor, $id, $decision);
+            return;
+        }
         if ($row['status'] !== 'review') {
             $pdo->rollBack();
             json_error('bad_state', $row['status'] === 'expired'
@@ -704,6 +796,73 @@ function card_admin_decide(array $actor, string $id): void
     json_response(['ok' => true]);
 }
 
+/**
+ * Décision sur une demande de déconnexion de l'ancien téléphone.
+ * Validée : l'ancien téléphone est déconnecté et la demande repasse en
+ * « approved », ce qui connecte le nouveau téléphone s'il attend encore ;
+ * sinon le membre se reconnecte simplement avec sa carte.
+ */
+function card_admin_decide_release(array $actor, string $id, string $decision): void
+{
+    $pdo = db();
+    $pdo->beginTransaction();
+    try {
+        $row = card_load($id, true);
+        if (!$row || $row['status'] !== 'release_requested') {
+            $pdo->rollBack();
+            json_error('bad_state', 'Cette demande a déjà été traitée ou a expiré.', 409);
+        }
+        $uid = (string)$row['uid'];
+        if ($uid === (string)$actor['uid']) {
+            $pdo->rollBack();
+            json_error('self_review', 'Vous ne pouvez pas traiter votre propre demande : un autre administrateur doit le faire.', 403);
+        }
+        $who = (string)($actor['display_name'] ?: $actor['email']);
+        $approve = $decision === 'approve';
+        $pdo->prepare(
+            'UPDATE card_login_requests
+                SET status = ?, reviewed_by = ?, decided_at = UTC_TIMESTAMP(), expires_at = ?,
+                    decision_reason = CONCAT(COALESCE(decision_reason, \'\'), ?)
+              WHERE id = ?'
+        )->execute([
+            $approve ? 'approved' : 'rejected',
+            (string)$actor['uid'],
+            gmdate('Y-m-d H:i:s', time() + card_login_config()['request_ttl_seconds']),
+            $approve ? " — Ancien téléphone déconnecté par $who." : " — Déconnexion refusée par $who.",
+            $id,
+        ]);
+        if ($approve) auth_release_app_device($uid);
+        $pdo->commit();
+    } catch (Throwable $e) {
+        if ($pdo->inTransaction()) $pdo->rollBack();
+        throw $e;
+    }
+
+    // Le membre n'a peut-être plus l'application ouverte : on le prévient par e-mail.
+    try {
+        $u = db()->prepare('SELECT email, display_name FROM users WHERE uid = ? LIMIT 1');
+        $u->execute([$uid]);
+        $m = $u->fetch();
+        if ($m && !empty($m['email'])) {
+            send_mail(
+                (string)$m['email'],
+                (string)($m['display_name'] ?? ''),
+                $approve ? 'AAJ — ancien téléphone déconnecté' : 'AAJ — demande de déconnexion refusée',
+                $approve
+                    ? '<p>Votre ancien téléphone a été déconnecté de l\'application AAJ Adhérents.</p>'
+                      . '<p>Si l\'écran de connexion est encore ouvert sur votre nouveau téléphone, la connexion se fait automatiquement. '
+                      . 'Sinon, connectez-vous avec votre carte adhérent.</p>'
+                    : '<p>Votre demande de déconnexion de votre ancien téléphone a été refusée par l\'administration. '
+                      . 'Contactez l\'administration pour plus d\'informations.</p>'
+            );
+        }
+    } catch (Throwable $e) {
+        error_log('[card-login] notify member release: ' . $e->getMessage());
+    }
+
+    json_response(['ok' => true]);
+}
+
 function card_admin_members(): void
 {
     $q = trim((string)($_GET['q'] ?? ''));
@@ -746,12 +905,15 @@ function card_admin_card(array $actor): void
             // Card lost: refuse it and log the member out everywhere.
             $pdo->prepare('UPDATE users SET card_revoked_at = UTC_TIMESTAMP(), session_epoch = session_epoch + 1 WHERE uid = ?')
                 ->execute([$uid]);
+            auth_release_app_device($uid);
             break;
         case 'restore':
             $pdo->prepare('UPDATE users SET card_revoked_at = NULL WHERE uid = ?')->execute([$uid]);
             break;
         case 'logout':
             $pdo->prepare('UPDATE users SET session_epoch = session_epoch + 1 WHERE uid = ?')->execute([$uid]);
+            // Libère aussi le téléphone (perdu, changé) pour en connecter un autre.
+            auth_release_app_device($uid);
             break;
         case 'validity':
             $v = trim((string)($body['validity'] ?? ''));
