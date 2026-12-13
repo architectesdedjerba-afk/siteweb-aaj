@@ -12,6 +12,7 @@
  */
 
 import { http } from './api';
+import { fetchMapBlob, fetchMapJson } from './mapGuard';
 
 export type PauLayerPart = 'zones' | 'voirie' | 'textes';
 
@@ -135,7 +136,7 @@ export function fetchPauLayer(carte: PauCarte, part: PauLayerPart | 'image'): Pr
   const url = `/pau/${encodeURIComponent(carte.id)}/layers/${part}?v=${meta.version}`;
   let p = layerCache.get(url);
   if (!p) {
-    p = http<any>(url).catch((e) => {
+    p = fetchMapJson<any>(url).catch((e) => {
       layerCache.delete(url);
       throw e;
     });
@@ -163,9 +164,10 @@ export interface PauImageFit {
   Mi: number[];
 }
 
-export function pauImageUrl(carte: PauCarte): string | null {
+/** Plan scanné déchiffré en mémoire (aucune URL publique, cf. mapGuard). */
+export function fetchPauImage(carte: PauCarte): Promise<Blob> | null {
   const meta = carte.layers.image;
-  return meta ? `/api/pau/${encodeURIComponent(carte.id)}/image?v=${meta.version}` : null;
+  return meta ? fetchMapBlob(`/pau/${encodeURIComponent(carte.id)}/image?v=${meta.version}`) : null;
 }
 
 const m3mul = (A: number[], B: number[]) => {

@@ -11,7 +11,7 @@ declare(strict_types=1);
  *
  * Routes (toutes sous /api/pau) :
  *   GET    /                       — liste des cartes (membres actifs)
- *   GET    /{id}/layers/{part}     — couche GeoJSON (membres actifs)
+ *   GET    /{id}/layers/{part}     — couche GeoJSON chiffrée (membres actifs, cf. map_guard)
  *   POST   /                       — créer une carte (library_manage)
  *   PUT    /{id}                   — modifier nom, commune, règlement, documents, calage…
  *   DELETE /{id}                   — supprimer la carte et ses couches
@@ -159,20 +159,14 @@ function pau_list(): void
 
 function pau_layer_get(string $id, string $part): void
 {
-    pau_require_view();
+    $user = pau_require_view();
+    map_guard_check_request($user);
     $st = db()->prepare('SELECT data FROM pau_couches WHERE pau_id = ? AND part = ?');
     $st->execute([$id, $part]);
     $data = $st->fetchColumn();
     if ($data === false) json_error('not_found', 'Couche introuvable.', 404);
-    http_response_code(200);
-    header('Content-Type: application/json; charset=utf-8');
-    // L'URL porte ?v=<version> : la réponse peut rester en cache côté navigateur.
-    header('Cache-Control: private, max-age=86400');
-    if (!headers_sent() && extension_loaded('zlib') && !ini_get('zlib.output_compression')) {
-        ob_start('ob_gzhandler');
-    }
-    echo $data;
-    exit;
+    // Réponse chiffrée, jamais mise en cache (cf. lib/map_guard.php).
+    map_guard_send($user, (string)$data);
 }
 
 /** Applique les champs modifiables d'une carte depuis le corps JSON. */
@@ -332,16 +326,13 @@ function pau_image_delete_files(string $id): void
 
 function pau_image_get(string $id): void
 {
-    pau_require_view();
+    $user = pau_require_view();
+    map_guard_check_request($user);
     $f = pau_image_find($id);
     if (!$f) json_error('not_found', 'Plan introuvable.', 404);
-    $mime = array_search(pathinfo($f, PATHINFO_EXTENSION), PAU_IMAGE_TYPES, true) ?: 'application/octet-stream';
-    http_response_code(200);
-    header('Content-Type: ' . $mime);
-    header('Content-Length: ' . filesize($f));
-    header('Cache-Control: private, max-age=86400');
-    readfile($f);
-    exit;
+    $raw = @file_get_contents($f);
+    if ($raw === false) json_error('storage_error', 'Lecture du plan impossible.', 500);
+    map_guard_send($user, $raw);
 }
 
 /** Corps brut = image JPEG, PNG ou WebP (max 30 Mo). */

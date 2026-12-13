@@ -6,6 +6,7 @@
  * Session is carried via an httpOnly cookie set by the backend.
  */
 
+import { fetchMapJson } from './mapGuard';
 const API_BASE = '/api';
 
 export async function http<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -285,7 +286,7 @@ export const api = {
   // ---- UNESCO ----
   unesco: {
     geojson: () =>
-      http<{
+      fetchMapJson<{
         type: 'FeatureCollection';
         features: Array<{
           type: 'Feature';

@@ -213,3 +213,20 @@
     min-width: 0;
   }
 }
+
+/* Cartes protégées (PAU, UNESCO) : ni sélection, ni glisser, ni impression. */
+.aaj-protected-map,
+.aaj-protected-map * {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-user-drag: none;
+  -webkit-touch-callout: none;
+}
+.aaj-protected-map img {
+  pointer-events: none;
+}
+@media print {
+  .aaj-protected-map {
+    visibility: hidden !important;
+  }
+}
