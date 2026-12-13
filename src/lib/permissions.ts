@@ -64,6 +64,7 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
       { key: 'jobs_manage', label: 'Modérer les offres et demandes d\u2019emploi' },
       { key: 'calls_manage', label: 'Publier les appels à candidatures et traiter les candidatures' },
       { key: 'ads_manage', label: 'Valider et gérer les publicités partenaires' },
+      { key: 'elections_manage', label: 'Organiser les élections (candidatures, liste, dépouillement)' },
     ],
   },
   {
@@ -142,6 +143,7 @@ export const DEFAULT_ROLES: DefaultRole[] = [
       'calls_view',
       'calls_apply',
       'calls_manage',
+      'elections_manage',
       'ads_manage',
     ]),
   },

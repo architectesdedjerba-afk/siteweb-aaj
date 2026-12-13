@@ -36,6 +36,7 @@ require_once __DIR__ . '/calls.php';
 require_once __DIR__ . '/migrations.php';
 require_once __DIR__ . '/cotisation_reminders.php';
 require_once __DIR__ . '/members.php';
+require_once __DIR__ . '/elections.php';
 require_once __DIR__ . '/kmz.php';
 require_once __DIR__ . '/geo.php';
 require_once __DIR__ . '/card_login.php';

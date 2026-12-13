@@ -67,6 +67,7 @@ try {
     try {
         run_cotisation_reminders();
         run_cotisation_grace_reminders();
+        run_election_notices();
     } catch (Throwable $e) {
         error_log('[cotisation_reminders] ' . $e->getMessage());
     }
@@ -115,6 +116,11 @@ try {
     if ($root === 'members') {
         require __DIR__ . '/endpoints/members.php';
         handle_members($method, array_slice($segments, 1));
+    }
+
+    if ($root === 'elections') {
+        require __DIR__ . '/endpoints/elections.php';
+        handle_elections($method, array_slice($segments, 1));
     }
 
     if ($root === 'verify') {

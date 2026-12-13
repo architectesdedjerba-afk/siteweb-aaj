@@ -31,6 +31,7 @@ import {
   Shield,
   UserCircle,
   Users,
+  Vote,
 } from 'lucide-react';
 
 export interface NavItem {
@@ -63,6 +64,9 @@ interface NavContext {
   can: (key: string) => boolean;
   canManageAds: boolean;
   badges: NavBadges;
+  /** Adhérent (pas un compte partenaire) : accès à l'onglet Élections. */
+  isMember?: boolean;
+  canManageElections?: boolean;
 }
 
 type Def = NavItem & { allowed: boolean };
@@ -75,7 +79,7 @@ const group = (id: string, label: string | null, defs: Def[]): NavGroup => ({
 
 const nonEmpty = (groups: NavGroup[]) => groups.filter((g) => g.items.length > 0);
 
-export function buildMemberNav({ can, canManageAds, badges }: NavContext): NavGroup[] {
+export function buildMemberNav({ can, canManageAds, badges, isMember }: NavContext): NavGroup[] {
   const s = 18;
   return nonEmpty([
     group('home', null, [
@@ -138,6 +142,12 @@ export function buildMemberNav({ can, canManageAds, badges }: NavContext): NavGr
         icon: <Shield size={s} />,
         allowed: can('partners_view'),
       },
+      {
+        id: 'elections',
+        label: 'Élections',
+        icon: <Vote size={s} />,
+        allowed: !!isMember,
+      },
     ]),
     group('account', 'Mon compte', [
       { id: 'settings', label: 'Mon profil', icon: <UserCircle size={s} />, allowed: true },
@@ -153,7 +163,7 @@ export function buildMemberNav({ can, canManageAds, badges }: NavContext): NavGr
   ]);
 }
 
-export function buildAdminNav({ can, badges }: NavContext): NavGroup[] {
+export function buildAdminNav({ can, badges, canManageElections }: NavContext): NavGroup[] {
   const s = 18;
   return nonEmpty([
     group('members', 'Adhérents', [
@@ -163,6 +173,12 @@ export function buildAdminNav({ can, badges }: NavContext): NavGroup[] {
         icon: <Users size={s} />,
         badge: badges.membershipPending,
         allowed: can('members_manage'),
+      },
+      {
+        id: 'admin-elections',
+        label: 'Gérer les élections',
+        icon: <Vote size={s} />,
+        allowed: !!canManageElections,
       },
       {
         id: 'admin-profile-requests',

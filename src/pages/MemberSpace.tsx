@@ -97,6 +97,12 @@ import { isCallAcceptingApplications } from '../components/calls/callsShared';
 import { TabLoader } from '../components/TabLoader';
 // Onglets chargés à la demande : chaque onglet a son propre fichier JS,
 // téléchargé seulement quand on l'ouvre (zone des onglets dans un <Suspense>).
+const ElectionsView = lazy(() =>
+  import('../components/elections/ElectionsView').then((m) => ({ default: m.ElectionsView }))
+);
+const ElectionsAdmin = lazy(() =>
+  import('../components/elections/ElectionsAdmin').then((m) => ({ default: m.ElectionsAdmin }))
+);
 const LibraryView = lazy(() =>
   import('../components/library/LibraryView').then((m) => ({ default: m.LibraryView }))
 );
@@ -377,6 +383,8 @@ export const MemberSpacePage = () => {
   const isSuperAdmin = userProfile?.role === 'super-admin' || userRole?.isAllAccess === true;
   const isAdmin = userProfile?.role === 'admin' || isSuperAdmin;
   const isRepresentative = userProfile?.role === 'representative' || isAdmin;
+  const isElectionsMember =
+    !!userProfile && !['partner', 'agent-administration'].includes(userProfile.role);
 
   // 24h trial access — the admin grants the trial when validating an
   // adhesion request before the cotisation is paid. The countdown starts on
@@ -461,6 +469,7 @@ export const MemberSpacePage = () => {
     if (isSuperAdmin) return true;
     return userRole?.permissions?.[key] === true;
   };
+  const canManageElections = isAdmin || can('elections_manage');
 
   // Appels à candidatures — le serveur filtre selon les droits (un adhérent
   // ne reçoit que les appels publiés et ses propres candidatures).
@@ -1902,7 +1911,13 @@ export const MemberSpacePage = () => {
       unescoPendingReview,
       cardReviewCount,
     };
-    const navCtx = { can, canManageAds, badges: navBadges };
+    const navCtx = {
+      can,
+      canManageAds,
+      badges: navBadges,
+      isMember: isElectionsMember,
+      canManageElections,
+    };
     const memberNav = buildMemberNav(navCtx);
     const adminNav = buildAdminNav(navCtx);
     const memberNavItems = flattenNav(memberNav);
@@ -2826,6 +2841,30 @@ export const MemberSpacePage = () => {
                       initialOpenId={notifOpenId}
                       onCreate={() => selectTab('admin-calls', { new: '1' })}
                     />
+                  </motion.div>
+                )}
+
+                {activeTab === 'elections' && isElectionsMember && (
+                  <motion.div
+                    key="elections"
+                    initial={{ opacity: 0, x: 10 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: -10 }}
+                    className="space-y-8"
+                  >
+                    <ElectionsView initialOpenId={notifOpenId} />
+                  </motion.div>
+                )}
+
+                {activeTab === 'admin-elections' && canManageElections && (
+                  <motion.div
+                    key="admin-elections"
+                    initial={{ opacity: 0, x: 10 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: -10 }}
+                    className="space-y-8"
+                  >
+                    <ElectionsAdmin initialOpenId={notifOpenId} />
                   </motion.div>
                 )}
 
