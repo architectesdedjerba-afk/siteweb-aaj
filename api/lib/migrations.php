@@ -1184,4 +1184,42 @@ function run_auto_migrations(): void
     } catch (Throwable $e) {
         error_log('[migrations] ' . $e->getMessage());
     }
+    try {
+        migration_028_calls_attachments();
+    } catch (Throwable $e) {
+        error_log('[migrations] ' . $e->getMessage());
+    }
+    try {
+        migration_029_app_session_id();
+    } catch (Throwable $e) {
+        error_log('[migrations] ' . $e->getMessage());
+    }
+}
+
+/**
+ * Migration 028 — plusieurs pièces jointes par appel à candidatures :
+ * JSON [{ fileId, fileName }, ...]. Les colonnes attachment_file_id/_name
+ * gardent la première pièce (compatibilité).
+ */
+function migration_028_calls_attachments(): void
+{
+    if (!table_exists('calls')) return;
+    if (!column_exists('calls', 'attachments')) {
+        db()->exec('ALTER TABLE `calls` ADD COLUMN `attachments` MEDIUMTEXT NULL AFTER `attachment_file_name`');
+    }
+}
+
+/**
+ * Migration 029 — application mobile : un seul téléphone connecté à la fois.
+ * users.app_session_id identifie le téléphone connecté (le premier garde la
+ * session) ; app_session_expires_at libère la place si la session expire.
+ */
+function migration_029_app_session_id(): void
+{
+    if (!column_exists('users', 'app_session_id')) {
+        db()->exec('ALTER TABLE `users` ADD COLUMN `app_session_id` VARCHAR(64) NULL');
+    }
+    if (!column_exists('users', 'app_session_expires_at')) {
+        db()->exec('ALTER TABLE `users` ADD COLUMN `app_session_expires_at` DATETIME NULL');
+    }
 }

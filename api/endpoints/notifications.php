@@ -268,6 +268,13 @@ function notif_cotisation_reminder(): void
             'data'     => ['year' => $year],
         ]);
         $ok ? $sent++ : $failed++;
+        try {
+            cotisation_reminder_log_ensure_table();
+            db()->prepare('INSERT INTO cotisation_reminder_log (`year`, `uid`, `by_uid`, `email_ok`, `sent_at`) VALUES (?, ?, ?, ?, ?)')
+                ->execute([$year, $row['uid'], $u['uid'], $ok ? 1 : 0, gmdate('Y-m-d H:i:s')]);
+        } catch (Throwable $e) {
+            error_log('[cotisation_reminder_log] ' . $e->getMessage());
+        }
     }
     json_response(['ok' => true, 'sent' => $sent, 'failed' => $failed, 'skipped' => $skipped, 'year' => $year]);
 }

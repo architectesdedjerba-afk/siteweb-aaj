@@ -37,9 +37,9 @@ export const ComiteGrid = ({
           {m.city && (
             <p className="text-[10px] uppercase tracking-widest text-aaj-gray font-bold mt-1">{m.city}</p>
           )}
-          {partialYearsLabel(m, comite.mandate) && (
+          {partialYearsLabel(m, comite.mandate, comite.mandates) && (
             <p className="text-[10px] uppercase tracking-widest text-aaj-gray font-bold mt-1">
-              Mandat : {partialYearsLabel(m, comite.mandate)}
+              Mandat : {partialYearsLabel(m, comite.mandate, comite.mandates)}
             </p>
           )}
           {m.phonePublic && m.phone && (
@@ -77,9 +77,9 @@ export const ComiteHistory = ({ comite }: { comite: PageComiteContent }) => {
                 <li key={j}>
                   <span className="text-[10px] uppercase tracking-[3px] text-aaj-royal font-black block">{m.role}</span>
                   <span className="text-sm font-black uppercase tracking-tight text-aaj-dark">{m.name}</span>
-                  {partialYearsLabel(m, h.mandate) && (
+                  {partialYearsLabel(m, h.mandate, comite.mandates) && (
                     <span className="block text-[10px] uppercase tracking-widest text-aaj-gray font-bold">
-                      {partialYearsLabel(m, h.mandate)}
+                      {partialYearsLabel(m, h.mandate, comite.mandates)}
                     </span>
                   )}
                 </li>

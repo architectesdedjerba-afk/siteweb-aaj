@@ -146,6 +146,18 @@ function build_specs(): array
             return false;
         },
         'canDelete' => fn(array $u, array $r) => is_admin($u) || user_has_permission($u, 'members_manage'),
+        // Numéro de reçu attribué par le serveur à chaque année payée.
+        'beforeUpdate' => fn(array $u, array $r, array $patch): array => receipts_assign_numbers($r, $patch),
+        // Journal « qui a fait quoi » (Gérer adhésions → Journal).
+        'afterUpdate' => function (array $u, array $old, array $new): void {
+            member_audit_on_update($u, $old, $new);
+        },
+        'beforeDelete' => function (array $u, array $r): void {
+            member_audit_log($u, (string)$r['uid'], 'deleted', [
+                'memberName' => (string)($r['display_name'] ?? '') ?: (string)($r['email'] ?? ''),
+                'email' => $r['email'] ?? null,
+            ]);
+        },
     ];
 
     // ---------------- roles ----------------
@@ -705,6 +717,7 @@ function build_specs(): array
             'externalLink' => $r['external_link'],
             'attachmentFileId' => $r['attachment_file_id'],
             'attachmentFileName' => $r['attachment_file_name'],
+            'attachments' => calls_decode_attachments($r),
             'status' => $r['status'],
             'createdBy' => $r['created_by'],
             'createdByName' => $r['created_by_name'],
@@ -724,6 +737,12 @@ function build_specs(): array
                 if (!array_key_exists($k, $p)) continue;
                 $v = $p[$k];
                 $row[$col] = ($v === '' || $v === null) && !in_array($k, ['title', 'description', 'status'], true) ? null : $v;
+            }
+            if (array_key_exists('attachments', $p)) {
+                $list = calls_normalize_attachments($p['attachments']);
+                $row['attachments'] = $list ? json_encode($list, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) : null;
+                $row['attachment_file_id'] = $list[0]['fileId'] ?? null;
+                $row['attachment_file_name'] = $list[0]['fileName'] ?? null;
             }
             if (array_key_exists('deadline', $p)) {
                 $d = (string)($p['deadline'] ?? '');

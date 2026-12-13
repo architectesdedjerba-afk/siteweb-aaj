@@ -19,6 +19,7 @@ import { pageTransition } from "./lib/motion";
 import { isMobileApp } from "./lib/appMode";
 import { ArrowUp, Loader2 } from "lucide-react";
 import { Suspense, lazy, useState, useEffect } from "react";
+import { usePageMeta } from './lib/pageMeta';
 
 /**
  * Pages chargées paresseusement — chacune se retrouve dans son propre chunk
@@ -55,6 +56,9 @@ const MobileAppPage = lazy(() =>
 const CardLoginPage = lazy(() =>
   import("./pages/CardLogin").then((m) => ({ default: m.CardLoginPage }))
 );
+const VerifyMemberPage = lazy(() =>
+  import("./pages/VerifyMember").then((m) => ({ default: m.VerifyMemberPage }))
+);
 const NotFoundPage = lazy(() => import("./pages/NotFound").then((m) => ({ default: m.NotFoundPage })));
 
 /**
@@ -83,6 +87,7 @@ function RouteLoader() {
  */
 function AnimatedRoutes() {
   const location = useLocation();
+  usePageMeta(location.pathname);
   return (
     <AnimatePresence mode="wait" initial={false}>
       <motion.div
@@ -110,6 +115,7 @@ function AnimatedRoutes() {
             <Route path="/connexion-carte" element={<CardLoginPage />} />
             <Route path="/mentions-legales" element={<LegalNoticePage />} />
             <Route path="/application" element={<MobileAppPage />} />
+            <Route path="/verifier/:uid/:sig" element={<VerifyMemberPage />} />
             <Route path="*" element={<NotFoundPage />} />
           </Routes>
         </Suspense>

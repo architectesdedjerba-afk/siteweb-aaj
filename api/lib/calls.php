@@ -57,6 +57,37 @@ function calls_manager_uids(): array
     return array_values(array_unique($uids));
 }
 
+/**
+ * Pièces jointes d'un appel : colonne JSON `attachments`, ou à défaut
+ * l'unique pièce des anciennes versions.
+ * @return array<int, array{fileId: string, fileName: string}>
+ */
+function calls_decode_attachments(array $r): array
+{
+    $list = json_decode((string)($r['attachments'] ?? ''), true);
+    if (is_array($list)) return calls_normalize_attachments($list);
+    if (!empty($r['attachment_file_id'])) {
+        return [['fileId' => (string)$r['attachment_file_id'], 'fileName' => (string)($r['attachment_file_name'] ?? '')]];
+    }
+    return [];
+}
+
+/** Nettoie une liste [{fileId, fileName}] reçue du client (30 pièces max). */
+function calls_normalize_attachments($list): array
+{
+    $out = [];
+    $seen = [];
+    foreach (is_array($list) ? $list : [] as $a) {
+        if (!is_array($a)) continue;
+        $id = trim((string)($a['fileId'] ?? ''));
+        if ($id === '' || !preg_match('/^[A-Za-z0-9_\-]{1,64}$/', $id) || isset($seen[$id])) continue;
+        $seen[$id] = true;
+        $out[] = ['fileId' => $id, 'fileName' => mb_substr(trim((string)($a['fileName'] ?? '')), 0, 255)];
+        if (count($out) >= 30) break;
+    }
+    return $out;
+}
+
 function calls_site_url(string $path): string
 {
     global $CONFIG;

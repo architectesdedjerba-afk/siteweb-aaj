@@ -7,7 +7,18 @@
 // appels publiés par l'association et dépôt de candidatures.
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Building2, CalendarClock, ChevronRight, MapPin, Megaphone, Plus, Search } from 'lucide-react';
+import {
+  Building2,
+  CalendarClock,
+  CheckCircle2,
+  ChevronRight,
+  ClipboardList,
+  MapPin,
+  Megaphone,
+  Paperclip,
+  Plus,
+  Search,
+} from 'lucide-react';
 import type { User } from '../../lib/firebase';
 import { CallDetailModal } from './CallDetailModal';
 import {
@@ -21,6 +32,15 @@ import {
 } from './callsShared';
 
 type Filter = 'open' | 'mine' | 'closed';
+
+/** Lignes d'une liste saisie en texte (« - CV », « • Portfolio »…). */
+const listItems = (text?: string | null): string[] =>
+  String(text || '')
+    .split(/\r?\n|;/)
+    .map((l) => l.replace(/^\s*(?:[-•*–·]|\d+[.)])\s*/, '').trim())
+    .filter(Boolean);
+
+const oneLine = (text?: string | null) => String(text || '').replace(/\s+/g, ' ').trim();
 
 interface CallsViewProps {
   calls: any[];
@@ -186,9 +206,44 @@ export const CallsView = ({ calls, applications, can, user, userProfile, onChang
                   <DeadlineBadge call={c} />
                 </div>
                 <h3 className="text-base font-black uppercase tracking-tight text-aaj-dark mb-2 line-clamp-2">{c.title}</h3>
-                <p className="text-[12px] text-aaj-gray font-medium leading-relaxed mb-4 line-clamp-3 flex-1">
-                  {c.description}
+                <p className="text-[12px] text-aaj-gray font-medium leading-relaxed mb-4 line-clamp-4">
+                  {oneLine(c.description)}
                 </p>
+                {c.eligibility && (
+                  <div className="mb-3">
+                    <p className="flex items-center gap-1.5 text-[9px] font-black uppercase tracking-widest text-aaj-dark mb-1">
+                      <CheckCircle2 size={11} className="text-aaj-royal" /> Éligibilité
+                    </p>
+                    <p className="text-[11px] text-aaj-gray font-medium leading-snug line-clamp-2">
+                      {listItems(c.eligibility).join(' · ')}
+                    </p>
+                  </div>
+                )}
+                {listItems(c.requiredDocuments).length > 0 && (
+                  <div className="mb-3">
+                    <p className="flex items-center gap-1.5 text-[9px] font-black uppercase tracking-widest text-aaj-dark mb-1.5">
+                      <ClipboardList size={11} className="text-aaj-royal" /> Pièces à fournir
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {listItems(c.requiredDocuments)
+                        .slice(0, 4)
+                        .map((d, i) => (
+                          <span
+                            key={i}
+                            className="max-w-full truncate px-2 py-0.5 rounded bg-slate-50 border border-aaj-border text-[10px] font-bold text-aaj-gray"
+                          >
+                            {d}
+                          </span>
+                        ))}
+                      {listItems(c.requiredDocuments).length > 4 && (
+                        <span className="px-1 py-0.5 text-[10px] font-black text-aaj-gray">
+                          +{listItems(c.requiredDocuments).length - 4}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                )}
+                <div className="flex-1" />
                 <div className="space-y-1.5 text-[10px] font-bold text-aaj-gray uppercase tracking-tight">
                   {c.organizer && (
                     <div className="flex items-center gap-2">
@@ -206,6 +261,15 @@ export const CallsView = ({ calls, applications, can, user, userProfile, onChang
                     <CalendarClock size={11} className="text-aaj-royal" />
                     <span>{c.deadline ? `Avant le ${formatDeadline(c.deadline)}` : 'Sans date limite'}</span>
                   </div>
+                  {(() => {
+                    const n = Array.isArray(c.attachments) ? c.attachments.length : c.attachmentFileId ? 1 : 0;
+                    return n > 0 ? (
+                      <div className="flex items-center gap-2">
+                        <Paperclip size={11} className="text-aaj-royal" />
+                        <span>{n} document{n > 1 ? 's' : ''} à consulter</span>
+                      </div>
+                    ) : null;
+                  })()}
                 </div>
                 <div className="mt-4 pt-4 border-t border-aaj-border flex items-center justify-between gap-2">
                   {appMeta ? (

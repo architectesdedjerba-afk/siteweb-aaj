@@ -278,6 +278,7 @@ CREATE TABLE IF NOT EXISTS calls (
   external_link      VARCHAR(500) NULL,
   attachment_file_id   VARCHAR(64)  NULL,
   attachment_file_name VARCHAR(255) NULL,
+  attachments        MEDIUMTEXT   NULL,
   status             VARCHAR(16)  NOT NULL DEFAULT 'open',
   reminder_7_sent_at DATETIME     NULL,
   reminder_1_sent_at DATETIME     NULL,

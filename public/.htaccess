@@ -68,6 +68,9 @@
   Header always set X-Content-Type-Options "nosniff"
   Header always set X-Frame-Options "SAMEORIGIN"
   Header always set Referrer-Policy "strict-origin-when-cross-origin"
+  # HSTS : le navigateur n'utilise plus que HTTPS pendant 1 an (domaine principal
+  # seulement — pas includeSubDomains, par prudence pour mail./cpanel.).
+  Header always set Strict-Transport-Security "max-age=31536000"
   Header always set Permissions-Policy "geolocation=(), microphone=(), camera=(self)"
 </IfModule>
 

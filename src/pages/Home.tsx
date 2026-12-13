@@ -7,7 +7,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { motion } from "motion/react";
 import { ArrowRight, Users, Award, Landmark, Calendar } from "lucide-react";
-import heroImage from "../img/logo.png";
+import heroImage from "../img/logo.webp";
 import {
   DEFAULT_PAGE_HOME,
   DEFAULT_PAGE_COMITE,

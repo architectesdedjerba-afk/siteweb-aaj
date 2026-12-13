@@ -147,7 +147,11 @@ export const NotificationProvider = ({ children }: { children: ReactNode }) => {
     if (!isAuthed) return;
     setLoading(true);
     refresh();
-    const id = window.setInterval(refresh, POLL_INTERVAL_MS);
+    // Pas d'interrogation quand l'onglet est caché : `onVisible` ci-dessous
+    // rafraîchit dès le retour sur la page.
+    const id = window.setInterval(() => {
+      if (document.visibilityState === 'visible') refresh();
+    }, POLL_INTERVAL_MS);
     return () => window.clearInterval(id);
   }, [isAuthed, refresh]);
 

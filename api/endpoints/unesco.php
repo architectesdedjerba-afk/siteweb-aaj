@@ -238,7 +238,8 @@ function unesco_permit_file_view(array $row): array
 
 function unesco_geojson(): void
 {
-    unesco_require_view();
+    $user = unesco_require_view();
+    map_guard_check_request($user);
 
     $pdo = db();
     $sources = $pdo->query(
@@ -303,12 +304,13 @@ function unesco_geojson(): void
         ];
     }
 
-    json_response([
+    // Réponse chiffrée, jamais mise en cache (cf. lib/map_guard.php).
+    map_guard_send($user, (string)json_encode([
         'type' => 'FeatureCollection',
         'features' => $features,
         'bbox' => $bbox,
         'sources' => $sourceSummaries,
-    ]);
+    ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
 }
 
 // ----------------------------------------------------------------------
