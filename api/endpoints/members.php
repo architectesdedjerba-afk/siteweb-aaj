@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__ . '/../lib/rate_limit.php';
+
 /**
  * /api/members — compléments à « Gérer adhésions » (members_manage requis) :
  *
