@@ -15,6 +15,8 @@ import {
   CreditCard,
   Loader2,
   LogOut,
+  Plus,
+  Printer,
   RefreshCw,
   Search,
   ShieldOff,
@@ -27,6 +29,7 @@ import {
   type CardLoginAdminItem,
   type CardMember,
 } from '../../lib/cardLogin';
+import { CardPrintGenerator, toBatchEntry, type BatchEntry } from './CardPrintGenerator';
 
 const STATUS_LABEL: Record<string, string> = {
   review: 'À valider',
@@ -198,6 +201,14 @@ function MemberCards() {
   const [q, setQ] = useState('');
   const [items, setItems] = useState<CardMember[]>([]);
   const [loading, setLoading] = useState(false);
+  const [batch, setBatch] = useState<BatchEntry[]>([]);
+  const inBatch = (uid: string) => batch.some((b) => b.uid === uid);
+  const toggleBatch = (m: CardMember) =>
+    setBatch((list) => (list.some((b) => b.uid === m.uid)
+      ? list.filter((b) => b.uid !== m.uid)
+      : [...list, toBatchEntry(m)]));
+  const addAll = () =>
+    setBatch((list) => [...list, ...items.filter((m) => !list.some((b) => b.uid === m.uid)).map(toBatchEntry)]);
 
   const search = useCallback(async (query: string) => {
     if (query.trim().length < 2) {
@@ -242,14 +253,23 @@ function MemberCards() {
 
   return (
     <div className="space-y-3">
-      <div className="relative">
-        <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-aaj-gray pointer-events-none" />
-        <input
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-          placeholder="Nom, email ou matricule…"
-          className="pl-8 pr-3 py-2 border border-aaj-border text-sm rounded w-full lg:w-96"
-        />
+      <CardPrintGenerator batch={batch} setBatch={setBatch} onSaved={() => search(q)} />
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="relative flex-1 lg:flex-none">
+          <Search size={14} className="absolute left-3 top-1/2 -translate-y-1/2 text-aaj-gray pointer-events-none" />
+          <input
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder="Nom, email ou matricule…"
+            className="pl-8 pr-3 py-2 border border-aaj-border text-sm rounded w-full lg:w-96"
+          />
+        </div>
+        {items.length > 1 && (
+          <button type="button" onClick={addAll}
+            className="inline-flex items-center gap-1.5 px-3 py-2 border border-aaj-border rounded text-[10px] font-black uppercase tracking-[2px] hover:bg-slate-50">
+            <Plus size={14} /> Tout ajouter à l&apos;impression ({items.length})
+          </button>
+        )}
       </div>
       {loading && <Loader2 className="animate-spin text-aaj-gray" size={18} />}
       {items.map((m) => (
@@ -264,6 +284,12 @@ function MemberCards() {
             )}
           </div>
           <div className="flex flex-wrap gap-2">
+            <button type="button" onClick={() => toggleBatch(m)}
+              className={`inline-flex items-center gap-1.5 px-3 py-2 border rounded text-[10px] font-black uppercase tracking-[2px] ${
+                inBatch(m.uid) ? 'bg-aaj-dark text-white border-aaj-dark' : 'border-aaj-border hover:bg-slate-50'
+              }`}>
+              <Printer size={14} /> {inBatch(m.uid) ? 'Dans le lot' : 'Imprimer'}
+            </button>
             {m.cardRevokedAt ? (
               <button type="button" onClick={() => act(m, 'restore')}
                 className="inline-flex items-center gap-1.5 px-3 py-2 border border-aaj-border rounded text-[10px] font-black uppercase tracking-[2px] hover:bg-slate-50">
