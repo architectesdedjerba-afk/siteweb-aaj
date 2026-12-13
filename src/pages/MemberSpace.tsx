@@ -2191,7 +2191,7 @@ export const MemberSpacePage = () => {
     );
 
     return (
-      <div className="pt-16 min-h-screen bg-white">
+      <div className="pt-16 bg-white">
         {mustChangePassword && (
           <div className="fixed inset-0 z-[200] flex items-center justify-center p-4">
             <div className="absolute inset-0 bg-aaj-dark/95 backdrop-blur-sm" />
