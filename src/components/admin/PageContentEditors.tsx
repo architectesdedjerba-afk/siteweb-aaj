@@ -33,7 +33,9 @@ import {
   type PageComiteContent,
   type ComiteMember,
   type ComitePast,
+  type ComiteMandate,
   mandateYears,
+  mandateLabelFromYears,
 } from '../../lib/pageContent';
 
 // ----------------------------------------------------------------------
@@ -915,14 +917,58 @@ const NameCombobox = ({
 // Par défaut = années du mandat ; toute autre année peut être cochée.
 const YEAR_MIN = 1990;
 
+const sameYears = (a: string[], b: string[]) => {
+  const x = [...new Set(a)].sort();
+  const y = [...new Set(b)].sort();
+  return x.length === y.length && x.every((v, i) => v === y[i]);
+};
+
+// Liste « Mandat » : choisir un mandat défini dans la section Mandats.
+const MandateSelect = ({
+  mandates,
+  value,
+  onPick,
+  testId,
+}: {
+  mandates: ComiteMandate[];
+  value: string;
+  onPick: (m: ComiteMandate) => void;
+  testId?: string;
+}) => {
+  const usable = mandates.filter((m) => m.years.length);
+  if (usable.length === 0) return null;
+  return (
+    <select
+      value={value}
+      onChange={(e) => {
+        const m = usable.find((x) => x.label === e.target.value);
+        if (m) onPick(m);
+      }}
+      className="bg-white border border-aaj-border rounded px-3 py-2 text-[11px] font-black text-aaj-dark hover:border-aaj-royal"
+      data-testid={testId}
+    >
+      <option value="">Choisir un mandat…</option>
+      {usable.map((m) => (
+        <option key={m.label} value={m.label}>
+          {m.label}
+        </option>
+      ))}
+    </select>
+  );
+};
+
 const MandateYearChecks = ({
   mandate,
   years,
   onChange,
+  mandates = [],
+  label = 'Années du mandat :',
 }: {
   mandate: string;
   years?: string[];
   onChange: (years: string[] | undefined) => void;
+  mandates?: ComiteMandate[];
+  label?: string;
 }) => {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
@@ -939,8 +985,9 @@ const MandateYearChecks = ({
     return () => document.removeEventListener('mousedown', close);
   }, [open]);
 
-  const def = mandateYears(mandate);
+  const def = mandateYears(mandate, mandates);
   const selected = years ? [...new Set(years)].sort() : def;
+  const pickedMandate = mandates.find((m) => m.years.length && sameYears(m.years, selected));
   const maxYear = new Date().getFullYear() + 5;
   const allYears: string[] = [];
   for (let y = maxYear; y >= YEAR_MIN; y--) allYears.push(String(y));
@@ -960,7 +1007,13 @@ const MandateYearChecks = ({
   return (
     <div ref={boxRef} className="relative" data-testid="mandate-years">
       <div className="flex flex-wrap items-center gap-3">
-        <span className="text-[10px] font-black uppercase tracking-widest text-aaj-gray">Années du mandat :</span>
+        <span className="text-[10px] font-black uppercase tracking-widest text-aaj-gray">{label}</span>
+        <MandateSelect
+          mandates={mandates}
+          value={pickedMandate?.label ?? ''}
+          onPick={(m) => commit(m.years)}
+          testId="member-mandate-select"
+        />
         <button
           type="button"
           onClick={() => setOpen((o) => !o)}
@@ -1047,6 +1100,9 @@ export const ComiteEditor = ({ members = [] }: { members?: any[] }) => {
     const cleaned: PageComiteContent = {
       ...content,
       members: content.members.filter((m) => m.name.trim() || m.role.trim()),
+      mandates: content.mandates
+        .filter((m) => m.years.length)
+        .map((m) => ({ label: m.label.trim() || mandateLabelFromYears(m.years), years: [...m.years].sort() })),
       history: content.history
         .map((h) => ({ ...h, members: h.members.filter((m) => m.name.trim() || m.role.trim()) }))
         .filter((h) => h.mandate.trim() || h.members.length > 0),
@@ -1138,7 +1194,77 @@ export const ComiteEditor = ({ members = [] }: { members?: any[] }) => {
           <h3 className={sectionTitleCls}>Présentation</h3>
           <Field label="Surtitre" value={content.eyebrow} onChange={(v) => setContent({ ...content, eyebrow: v })} />
           <Field label="Titre" value={content.title} onChange={(v) => setContent({ ...content, title: v })} />
-          <Field label="Mandat (ex. 2024 – 2027)" value={content.mandate} onChange={(v) => setContent({ ...content, mandate: v })} />
+          <div>
+            <Field label="Mandat (ex. 2024 – 2027)" value={content.mandate} onChange={(v) => setContent({ ...content, mandate: v })} />
+            <div className="mt-2">
+              <MandateSelect
+                mandates={content.mandates}
+                value={content.mandates.some((m) => m.label === content.mandate) ? content.mandate : ''}
+                onPick={(m) => setContent({ ...content, mandate: m.label })}
+                testId="comite-mandate-select"
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className={sectionCls} data-testid="comite-mandates">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h3 className={sectionTitleCls}>Mandats</h3>
+            <button
+              type="button"
+              onClick={() => setContent({ ...content, mandates: [...content.mandates, { label: '', years: [] }] })}
+              className="inline-flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-aaj-royal hover:text-aaj-dark"
+            >
+              <Plus size={14} /> Ajouter un mandat
+            </button>
+          </div>
+          <p className="text-[11px] text-aaj-gray font-medium leading-relaxed">
+            Saisissez une fois les années de chaque mandat. Il suffit ensuite de
+            choisir le mandat dans la liste « Choisir un mandat… » d&apos;un membre
+            (ou du comité) : ses années se remplissent automatiquement.
+          </p>
+          {content.mandates.length === 0 && (
+            <p className="text-[11px] uppercase tracking-widest text-aaj-gray font-bold">Aucun mandat.</p>
+          )}
+          {content.mandates.map((md, i) => {
+            const setMd = (patch: Partial<ComiteMandate>) => {
+              const ms = [...content.mandates];
+              ms[i] = { ...md, ...patch };
+              setContent({ ...content, mandates: ms });
+            };
+            return (
+              <div key={i} className="border border-aaj-border rounded p-4 space-y-3 bg-slate-50/50" data-testid="mandate-row">
+                <div className="flex items-end gap-3">
+                  <div className="flex-1">
+                    <Field
+                      label="Libellé"
+                      value={md.label}
+                      onChange={(v) => setMd({ label: v })}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    aria-label="Supprimer ce mandat"
+                    className="mb-3 text-aaj-gray hover:text-red-500"
+                    onClick={() => setContent({ ...content, mandates: content.mandates.filter((_, j) => j !== i) })}
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+                <MandateYearChecks
+                  mandate=""
+                  label="Années :"
+                  years={md.years}
+                  onChange={(ys) => {
+                    const years = ys ?? [];
+                    // Libellé automatique tant qu'il n'a pas été personnalisé.
+                    const auto = !md.label.trim() || md.label === mandateLabelFromYears(md.years);
+                    setMd({ years, ...(auto ? { label: mandateLabelFromYears(years) } : {}) });
+                  }}
+                />
+              </div>
+            );
+          })}
         </div>
 
         <div className={sectionCls}>
@@ -1218,6 +1344,7 @@ export const ComiteEditor = ({ members = [] }: { members?: any[] }) => {
               </div>
               <MandateYearChecks
                 mandate={content.mandate}
+                mandates={content.mandates}
                 years={m.years}
                 onChange={(years) => setMember(i, { years })}
               />
@@ -1286,6 +1413,11 @@ export const ComiteEditor = ({ members = [] }: { members?: any[] }) => {
               </summary>
               <div className="p-4 pt-0 space-y-3">
                 <Field label="Mandat (ex. 2021 – 2024)" value={h.mandate} onChange={(v) => setPast(i, { mandate: v })} />
+                <MandateSelect
+                  mandates={content.mandates}
+                  value={content.mandates.some((m) => m.label === h.mandate) ? h.mandate : ''}
+                  onPick={(m) => setPast(i, { mandate: m.label })}
+                />
                 {h.members.map((pm, j) => (
                   <div key={j} className="space-y-2 border-b border-aaj-border/60 pb-3">
                   <div className="grid grid-cols-1 md:grid-cols-[1fr_1fr_auto] gap-3 items-end">
@@ -1308,6 +1440,7 @@ export const ComiteEditor = ({ members = [] }: { members?: any[] }) => {
                   {(
                     <MandateYearChecks
                       mandate={h.mandate}
+                      mandates={content.mandates}
                       years={pm.years}
                       onChange={(years) => { const ms = [...h.members]; ms[j] = { ...pm, years }; setPast(i, { members: ms }); }}
                     />

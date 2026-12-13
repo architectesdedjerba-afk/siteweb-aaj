@@ -19,6 +19,7 @@ import { pageTransition } from "./lib/motion";
 import { isMobileApp } from "./lib/appMode";
 import { ArrowUp, Loader2 } from "lucide-react";
 import { Suspense, lazy, useState, useEffect } from "react";
+import { usePageMeta } from './lib/pageMeta';
 
 /**
  * Pages chargées paresseusement — chacune se retrouve dans son propre chunk
@@ -83,6 +84,7 @@ function RouteLoader() {
  */
 function AnimatedRoutes() {
   const location = useLocation();
+  usePageMeta(location.pathname);
   return (
     <AnimatePresence mode="wait" initial={false}>
       <motion.div

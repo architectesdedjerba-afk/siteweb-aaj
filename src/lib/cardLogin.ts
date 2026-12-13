@@ -17,7 +17,11 @@ export type CardLoginStatus =
   | 'consumed'
   | 'rejected'
   | 'cancelled'
-  | 'expired';
+  | 'expired'
+  /** Carte vérifiée, mais un autre téléphone occupe déjà le compte (application). */
+  | 'device_conflict'
+  /** Le membre a demandé à l'administration de déconnecter l'ancien téléphone. */
+  | 'release_requested';
 
 export interface CardLoginStep {
   id: string;
@@ -126,6 +130,12 @@ export const cardLogin = {
     }>(`/auth/card/status?id=${encodeURIComponent(id)}`, { headers: pcHeaders(pcSecret) }),
   cancel: (id: string, pcSecret: string) =>
     http<{ ok: true }>('/auth/card/cancel', json({ id }, { 'X-Card-Login': pcSecret })),
+  /** Téléphone perdu ou changé : demander à l'admin de déconnecter l'ancien. */
+  releaseRequest: (id: string, pcSecret: string) =>
+    http<{ status: CardLoginStatus; message: string }>(
+      '/auth/card/release-request',
+      json({ id }, { 'X-Card-Login': pcSecret })
+    ),
 
   // ---- phone ----
   claim: (id: string, token: string) =>

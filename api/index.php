@@ -24,6 +24,8 @@ declare(strict_types=1);
  *   GET    /api/files/{id}                        stream/download
  *   DELETE /api/files/{id}                        delete
  *
+ *   POST   /api/calls-ai/extract                  pré-remplissage IA d'un appel
+ *
  *   GET    /api/health
  */
 
@@ -64,6 +66,7 @@ try {
     // Rappels de cotisation (fenêtre 24–31 décembre uniquement, idempotent).
     try {
         run_cotisation_reminders();
+        run_cotisation_grace_reminders();
     } catch (Throwable $e) {
         error_log('[cotisation_reminders] ' . $e->getMessage());
     }
@@ -107,6 +110,16 @@ try {
     if ($root === 'pau') {
         require __DIR__ . '/endpoints/pau.php';
         handle_pau($method, array_slice($segments, 1));
+    }
+
+    if ($root === 'members') {
+        require __DIR__ . '/endpoints/members.php';
+        handle_members($method, array_slice($segments, 1));
+    }
+
+    if ($root === 'calls-ai') {
+        require __DIR__ . '/endpoints/calls_ai.php';
+        handle_calls_ai($method, array_slice($segments, 1));
     }
 
     if ($root === 'notifications') {

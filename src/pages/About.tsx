@@ -7,8 +7,8 @@ import { useEffect, useState } from "react";
 import { motion } from "motion/react";
 import { Users, Award, Landmark, Calendar } from "lucide-react";
 import { ComiteGrid, ComiteHistory } from "../components/ComiteSections";
-import bureauImg from "../img/bureau2527.jpg";
-import localImg from "../img/AAJ Local.jpg";
+import bureauImg from "../img/bureau2527.webp";
+import localImg from "../img/aaj-local.webp";
 import {
   DEFAULT_PAGE_ABOUT,
   DEFAULT_PAGE_COMITE,

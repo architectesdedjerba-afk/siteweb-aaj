@@ -43,6 +43,25 @@ export async function http<T>(path: string, init: RequestInit = {}): Promise<T> 
   return data as T;
 }
 
+/** Paiement de cotisation déclaré par un adhérent (en attente de validation). */
+export interface PaymentDeclaration {
+  id: number;
+  uid: string;
+  year: number;
+  amount: number | null;
+  method: string | null;
+  reference: string | null;
+  paidAt: string | null;
+  proofFileId: string | null;
+  proofUrl: string | null;
+  note: string | null;
+  status: 'pending' | 'approved' | 'rejected' | 'replaced';
+  createdAt: string;
+  reviewedName: string | null;
+  reviewedAt: string | null;
+  reviewNote: string | null;
+}
+
 export const api = {
   // ---- auth ----
   login: (email: string, password: string) =>
@@ -83,6 +102,8 @@ export const api = {
     address?: string;
     cotisations?: Record<string, any>;
     trialStartedAt?: string;
+    /** false : crée le compte sans envoyer l'e-mail de bienvenue. */
+    sendWelcomeEmail?: boolean;
   }) =>
     http<{ ok: true; user: any; emailSent: boolean; tempPassword?: string }>('/auth/accounts', {
       method: 'POST',
@@ -111,6 +132,56 @@ export const api = {
     }>('/auth/test-mail', {
       method: 'POST',
       body: JSON.stringify({ to }),
+    }),
+
+  // ---- Gérer adhésions : journal, relances, reçus ----
+  memberAudit: (uid?: string, limit = 200) =>
+    http<{
+      items: Array<{
+        id: number;
+        uid: string;
+        actorUid: string | null;
+        actorName: string | null;
+        action: string;
+        details: any;
+        createdAt: string;
+      }>;
+    }>(`/members/audit?limit=${limit}${uid ? `&uid=${encodeURIComponent(uid)}` : ''}`),
+  memberReminders: (year: number) =>
+    http<{ items: Array<{ uid: string; lastSentAt: string; count: number; auto: boolean }> }>(
+      `/members/reminders?year=${year}`
+    ),
+  // Déclarations de paiement (adhérent → trésorier)
+  declarePayment: (payload: {
+    year: number;
+    method: string;
+    amount?: number;
+    reference?: string;
+    paidAt?: string;
+    proofFileId?: string;
+    note?: string;
+  }) =>
+    http<{ item: PaymentDeclaration }>('/members/declarations', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  myPaymentDeclarations: () => http<{ items: PaymentDeclaration[] }>('/members/declarations/mine'),
+  paymentDeclarations: (status: 'pending' | 'all' = 'pending') =>
+    http<{ items: PaymentDeclaration[] }>(`/members/declarations?status=${status}`),
+  approvePaymentDeclaration: (id: number, payload: { receivedBy?: string; amount?: number } = {}) =>
+    http<{ ok: true; emailSent: boolean; user: any }>(`/members/declarations/${id}/approve`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  rejectPaymentDeclaration: (id: number, reason: string) =>
+    http<{ ok: true }>(`/members/declarations/${id}/reject`, {
+      method: 'POST',
+      body: JSON.stringify({ reason }),
+    }),
+  sendCotisationReceipt: (uid: string, year: number) =>
+    http<{ ok: true; emailSent: boolean; receiptNo: string | null }>('/members/receipt', {
+      method: 'POST',
+      body: JSON.stringify({ uid, year }),
     }),
 
   /** Relance manuelle de cotisation (e-mail + notification in-app). */
@@ -191,6 +262,26 @@ export const api = {
   },
   deleteFile: (id: string) =>
     http<{ ok: true }>(`/files/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+
+  // ---- appels à candidatures : pré-remplissage par l'IA ----
+  callsAiExtract: (fileIds: string[], categories: string[]) =>
+    http<{
+      ok: true;
+      model: string;
+      skipped: string[];
+      fields: Record<
+        | 'title'
+        | 'category'
+        | 'organizer'
+        | 'location'
+        | 'description'
+        | 'eligibility'
+        | 'requiredDocuments'
+        | 'deadline'
+        | 'externalLink',
+        string
+      >;
+    }>('/calls-ai/extract', { method: 'POST', body: JSON.stringify({ fileIds, categories }) }),
 
   // ---- UNESCO ----
   unesco: {

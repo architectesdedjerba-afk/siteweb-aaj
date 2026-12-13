@@ -110,7 +110,7 @@ function run_cotisation_reminders(int $batch = COTISATION_REMINDER_BATCH, ?DateT
  * $overdue = true : relance manuelle d'une cotisation déjà échue (année en
  * cours ou passée), envoyée depuis « Gérer adhésions ».
  */
-function send_cotisation_reminder(array $u, int $year, bool $overdue = false): bool
+function send_cotisation_reminder(array $u, int $year, bool $overdue = false, bool $graceDeadline = false): bool
 {
     global $CONFIG;
     $email = (string)($u['email'] ?? '');
@@ -125,6 +125,10 @@ function send_cotisation_reminder(array $u, int $year, bool $overdue = false): b
     $intro = $overdue
         ? "<p>Sauf erreur de notre part, votre cotisation à l'Association des Architectes de Jerba "
             . "pour l'année <strong>$year</strong> n'est pas encore réglée.</p>"
+            . ($graceDeadline
+                ? "<p><strong>Sans règlement avant le 31 mars $year, votre accès à l'espace adhérents "
+                    . "sera suspendu le 1er avril.</strong></p>"
+                : '')
         : "<p>Votre cotisation à l'Association des Architectes de Jerba pour l'année <strong>$year</strong> "
             . "arrive à échéance le <strong>1er janvier $year</strong>.</p>";
     $html = '<p>Bonjour ' . $h($name) . ',</p>'
@@ -171,4 +175,76 @@ function cotisation_payment_contacts_html(): string
         $out .= '<p><strong>Virement bancaire' . $bank . ' :</strong> RIB ' . $h((string)$c['rib']) . '</p>';
     }
     return $out;
+}
+
+/* ------------------------------------------------------------------------
+ * Rappel de fin de délai de grâce (1er – 15 mars, heure de Tunis) : chaque
+ * adhérent actif dont la cotisation de l'année en cours n'est pas payée
+ * reçoit UN rappel avant la suspension de l'accès au 1er avril.
+ * Journalisé dans `cotisation_reminders_grace` (une fois par an et par adhérent).
+ * --------------------------------------------------------------------- */
+
+function cotisation_grace_reminder_year(?DateTimeImmutable $now = null): ?int
+{
+    $now = $now ?? new DateTimeImmutable('now', new DateTimeZone('Africa/Tunis'));
+    if ((int)$now->format('n') !== 3 || (int)$now->format('j') > 15) return null;
+    return (int)$now->format('Y');
+}
+
+function run_cotisation_grace_reminders(int $batch = COTISATION_REMINDER_BATCH, ?DateTimeImmutable $now = null): int
+{
+    $year = cotisation_grace_reminder_year($now);
+    if ($year === null) return 0;
+
+    $pdo = db();
+    $pdo->exec(
+        'CREATE TABLE IF NOT EXISTS cotisation_reminders_grace (
+            `year`     SMALLINT    NOT NULL,
+            `uid`      VARCHAR(64) NOT NULL,
+            `email_ok` TINYINT(1)  NOT NULL DEFAULT 0,
+            `sent_at`  DATETIME    NOT NULL,
+            PRIMARY KEY (`year`, `uid`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
+    );
+    $lock = $pdo->query("SELECT GET_LOCK('aaj_cotisation_grace_reminders', 0)")->fetchColumn();
+    if ((int)$lock !== 1) return 0;
+
+    $done = 0;
+    try {
+        $placeholders = implode(',', array_fill(0, count(COTISATION_REMINDER_NON_MEMBER_ROLES), '?'));
+        $stmt = $pdo->prepare(
+            "SELECT u.uid, u.email, u.display_name, u.first_name, u.cotisations
+               FROM users u
+          LEFT JOIN cotisation_reminders_grace r ON r.uid = u.uid AND r.year = ?
+              WHERE r.uid IS NULL
+                AND u.status = 'active'
+                AND u.role NOT IN ($placeholders)
+           ORDER BY u.created_at"
+        );
+        $stmt->execute(array_merge([$year], COTISATION_REMINDER_NON_MEMBER_ROLES));
+        $log = $pdo->prepare(
+            'INSERT IGNORE INTO cotisation_reminders_grace (`year`, `uid`, `email_ok`, `sent_at`) VALUES (?, ?, ?, ?)'
+        );
+        while ($done < $batch && ($u = $stmt->fetch())) {
+            $cot = !empty($u['cotisations']) ? json_decode((string)$u['cotisations'], true) : [];
+            $emailOk = 0;
+            if (empty($cot[(string)$year]['paid'])) {
+                $emailOk = send_cotisation_reminder($u, $year, true, true) ? 1 : 0;
+                create_notification((string)$u['uid'], [
+                    'type'     => 'cotisation_reminder',
+                    'title'    => "Cotisation $year : dernier rappel",
+                    'body'     => "Sans règlement avant le 31 mars, votre accès à l'espace adhérents sera suspendu le 1er avril.",
+                    'link'     => '/espace-adherents?tab=settings',
+                    'icon'     => 'bell',
+                    'priority' => 'high',
+                    'data'     => ['year' => $year],
+                ]);
+            }
+            $log->execute([$year, $u['uid'], $emailOk, gmdate('Y-m-d H:i:s')]);
+            $done++;
+        }
+    } finally {
+        $pdo->query("SELECT RELEASE_LOCK('aaj_cotisation_grace_reminders')");
+    }
+    return $done;
 }

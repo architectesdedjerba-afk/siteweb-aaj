@@ -419,6 +419,19 @@ function refreshCollection(path: string): void {
   refreshers.get(path)?.forEach((fn) => fn());
 }
 
+// Onglet du navigateur caché : on n'interroge plus le serveur. Les lectures
+// mises en attente repartent toutes dès que la page redevient visible.
+const pausedTicks = new Set<() => void>();
+const isPageHidden = () => typeof document !== 'undefined' && document.hidden;
+if (typeof document !== 'undefined') {
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    const ticks = [...pausedTicks];
+    pausedTicks.clear();
+    ticks.forEach((fn) => fn());
+  });
+}
+
 type ErrorCallback = (err: Error) => void;
 
 /* eslint-disable no-redeclare */
@@ -483,7 +496,10 @@ export function onSnapshot(
           rerun = false;
           tick();
         } else {
-          timer = setTimeout(tick, DEFAULT_POLL_MS);
+          timer = setTimeout(() => {
+            if (isPageHidden()) pausedTicks.add(tick);
+            else tick();
+          }, DEFAULT_POLL_MS);
         }
       }
     }
@@ -496,6 +512,7 @@ export function onSnapshot(
   return () => {
     cancelled = true;
     if (timer) clearTimeout(timer);
+    pausedTicks.delete(tick);
     refreshers.get(path)?.delete(tick);
   };
 }
