@@ -58,6 +58,7 @@ import {
   auth,
   db,
 } from '../lib/firebase';
+import { consumeLogoutReason } from '../lib/sessionGuard';
 import { motion, AnimatePresence } from 'motion/react';
 import type { Role } from '../types';
 import {
@@ -1163,6 +1164,14 @@ export const MemberSpacePage = () => {
     { town: 'Ajim', date: '22 AVR 2026', status: 'Prévu', count: 5 },
   ];
 
+  // Déconnexion forcée (30 min d'inactivité sur PC, ou téléphone libéré par
+  // un admin) : on explique pourquoi sur l'écran de connexion.
+  useEffect(() => {
+    if (user) return;
+    const reason = consumeLogoutReason();
+    if (reason) setError(reason);
+  }, [user]);
+
   // Form states
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -1317,6 +1326,10 @@ export const MemberSpacePage = () => {
       console.error('Login Error:', err);
       if (err.code === 'rate_limited') {
         setError('Trop de tentatives de connexion. Réessayez dans quelques minutes.');
+      } else if (err.code === 'device_already_connected') {
+        setError(
+          "Votre compte est déjà connecté sur un autre téléphone. Déconnectez-vous d'abord de ce téléphone pour vous connecter ici."
+        );
       } else if (err.code === 'card_login_required') {
         setError('La connexion se fait avec votre carte adhérent.');
         setCardMode(true);

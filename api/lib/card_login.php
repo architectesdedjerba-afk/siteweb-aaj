@@ -13,7 +13,7 @@ declare(strict_types=1);
  *      c'est une vraie carte physique ;
  *   4. décision : validée automatiquement, refusée, ou envoyée à un admin
  *      quand l'IA a un doute (ou est indisponible) ;
- *   5. le PC reçoit une session de 7 jours.
+ *   5. le PC reçoit une session (fermée après 30 min d'inactivité).
  *
  * Limite connue : une carte imprimée ne peut pas prouver sa présence de façon
  * cryptographique. L'analyse vidéo + gestes aléatoires rend la fraude
@@ -343,7 +343,8 @@ function card_login_housekeeping(): void
     $pdo = db();
     $pdo->prepare(
         "UPDATE card_login_requests SET status = 'expired'
-          WHERE status IN ('pending','scanned','analyzing','review','approved') AND expires_at < UTC_TIMESTAMP()"
+          WHERE status IN ('pending','scanned','analyzing','review','approved','device_conflict','release_requested')
+            AND expires_at < UTC_TIMESTAMP()"
     )->execute();
 
     // Delete old frames (privacy) — keep only `frames_retention_days`.
@@ -830,16 +831,11 @@ function card_login_member_hints(array $row): array
     return $hints;
 }
 
-/** Session for a card login: JWT + cookie valid `session_days`. */
+/**
+ * Session for a card login: same rules as a password login (PC: 30 min of
+ * inactivity; mobile app: long session, one phone at a time).
+ */
 function card_login_open_session(array $user): void
 {
-    $ttl = card_login_config()['session_days'] * 86400;
-    $token = jwt_sign([
-        'uid'  => $user['uid'],
-        'email' => $user['email'],
-        'ep'   => (int)($user['session_epoch'] ?? 0),
-        'amr'  => 'card',
-        'exp'  => time() + $ttl,
-    ]);
-    jwt_cookie_set($token, $ttl);
+    auth_open_session($user, ['amr' => 'card']);
 }

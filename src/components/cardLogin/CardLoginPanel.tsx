@@ -26,6 +26,7 @@ export function CardLoginPanel({ onCancel }: { onCancel?: () => void }) {
   const [message, setMessage] = useState('');
   const [reason, setReason] = useState<string | null>(null);
   const [secondsLeft, setSecondsLeft] = useState(0);
+  const [releaseBusy, setReleaseBusy] = useState(false);
   const startRef = useRef<CardLoginStart | null>(null);
   const statusRef = useRef<string>('starting');
   statusRef.current = status;
@@ -116,6 +117,59 @@ export function CardLoginPanel({ onCancel }: { onCancel?: () => void }) {
       <div className={box}>
         <Loader2 className="animate-spin text-aaj-royal" size={32} />
         <p className="text-aaj-gray text-sm">Préparation du QR code…</p>
+      </div>
+    );
+  }
+
+  if (status === 'device_conflict' || status === 'release_requested') {
+    const requested = status === 'release_requested';
+    const askRelease = async () => {
+      if (!start) return;
+      setReleaseBusy(true);
+      try {
+        const res = await cardLogin.releaseRequest(start.id, start.pcSecret);
+        setStatus(res.status);
+        setMessage(res.message);
+      } catch (err: any) {
+        setMessage(err?.message || 'Impossible d’envoyer la demande. Réessayez.');
+      } finally {
+        setReleaseBusy(false);
+      }
+    };
+    return (
+      <div className={box}>
+        <Smartphone className={requested ? 'text-aaj-royal' : 'text-amber-600'} size={40} />
+        <p className="text-aaj-dark font-bold max-w-sm">
+          {requested
+            ? 'Demande envoyée à l’administration.'
+            : 'Votre compte est déjà connecté sur un autre téléphone.'}
+        </p>
+        <p className="text-aaj-gray text-sm max-w-sm">
+          {requested
+            ? 'Restez sur cet écran : vous serez connecté dès que l’administration aura déconnecté votre ancien téléphone. Vous recevrez aussi un e-mail.'
+            : 'Déconnectez-vous d’abord de l’autre téléphone. S’il est perdu ou cassé, demandez à l’administration de le déconnecter : votre carte vient d’être vérifiée et sert de preuve d’identité.'}
+        </p>
+        {requested ? (
+          <Loader2 className="animate-spin text-aaj-gray-light" size={20} />
+        ) : (
+          <button
+            type="button"
+            onClick={askRelease}
+            disabled={releaseBusy}
+            className="bg-aaj-dark text-white px-6 py-3 rounded font-black uppercase tracking-[2px] text-[11px] hover:bg-aaj-royal transition-colors flex items-center gap-2 disabled:opacity-50"
+          >
+            {releaseBusy ? <Loader2 size={14} className="animate-spin" /> : <ShieldAlert size={14} />}
+            Demander la déconnexion de mon ancien téléphone
+          </button>
+        )}
+        {!requested && message && <p className="text-aaj-gray-light text-xs max-w-sm">{message}</p>}
+        <button
+          type="button"
+          onClick={begin}
+          className="text-aaj-gray hover:text-aaj-royal text-[10px] font-black uppercase tracking-[2.5px] flex items-center gap-2"
+        >
+          <RefreshCw size={12} /> Recommencer
+        </button>
       </div>
     );
   }
