@@ -196,6 +196,8 @@ const ChatFloatingWidget = lazy(() =>
   import('../components/chat/ChatFloatingWidget').then((m) => ({ default: m.ChatFloatingWidget }))
 );
 import { useChatBadge } from '../lib/useChat';
+import { MemberCotisationDetails } from '../components/admin/MembersAdminExtras';
+import { PaymentDeclarationBox } from '../components/profile/PaymentDeclaration';
 const UnescoMemberView = lazy(() =>
   import('../components/unesco/UnescoMemberView').then((m) => ({ default: m.UnescoMemberView }))
 );
@@ -2315,7 +2317,7 @@ export const MemberSpacePage = () => {
             <motion.div
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
-              className="relative bg-white w-full max-w-lg shadow-2xl rounded overflow-hidden"
+              className="relative bg-white w-full max-w-lg shadow-2xl rounded max-h-[94vh] overflow-y-auto"
             >
               <div className="p-8 border-b border-aaj-border bg-red-50/60">
                 <div className="flex items-start gap-4">
@@ -2350,6 +2352,8 @@ export const MemberSpacePage = () => {
               </div>
               <div className="p-8 space-y-5 text-sm text-aaj-dark">
                 <PaymentContacts comite={comite} />
+                {/* Paiement déjà fait : le déclarer pour que le trésorier le valide. */}
+                <PaymentDeclarationBox userProfile={userProfile} />
                 <button
                   type="button"
                   onClick={handleLogout}
@@ -3479,6 +3483,8 @@ export const MemberSpacePage = () => {
                         — paiement en avance pris en charge.
                       </p>
                     </div>
+
+                    {editingMember.uid && <MemberCotisationDetails member={editingMember} />}
                   </section>
                 </div>
 

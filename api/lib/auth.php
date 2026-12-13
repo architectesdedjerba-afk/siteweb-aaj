@@ -137,6 +137,9 @@ function trial_route_allowed(string $uid): bool
     $p = trim($m[1], '/');
     if (in_array($p, ['auth/me', 'auth/logout', 'auth/login', 'auth/password'], true)) return true;
     if ($method === 'GET' && $p === 'collections/users/' . $uid) return true;
+    // Déclarer son paiement (et joindre un justificatif) depuis l'écran de blocage.
+    if ($method === 'POST' && in_array($p, ['members/declarations', 'files'], true)) return true;
+    if ($method === 'GET' && $p === 'members/declarations/mine') return true;
     return false;
 }
 

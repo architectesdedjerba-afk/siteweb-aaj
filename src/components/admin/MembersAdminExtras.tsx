@@ -11,9 +11,27 @@
  */
 import { useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
-import { AlertTriangle, FileUp, Loader2, RefreshCw, Search, X } from 'lucide-react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Download,
+  ExternalLink,
+  FileUp,
+  Loader2,
+  RefreshCw,
+  Search,
+  X,
+  XCircle,
+} from 'lucide-react';
 import { api } from '../../lib/api';
-import { PAYMENT_METHODS } from '../../lib/cotisationReceipt';
+import type { PaymentDeclaration } from '../../lib/api';
+import { DEFAULT_TARIF_KEY, saveCotisationTarifs } from '../../lib/cotisationTarifs';
+import type { CotisationTarifs } from '../../lib/cotisationTarifs';
+import {
+  downloadCotisationReceipt,
+  downloadMembershipAttestation,
+  PAYMENT_METHODS,
+} from '../../lib/cotisationReceipt';
 
 const RECEIVED_BY_KEY = 'aaj.adminMembers.receivedBy';
 
@@ -83,25 +101,30 @@ export function PaymentModal({
   title,
   suggestedAmount,
   defaultReceivedBy,
+  initial,
   onCancel,
   onConfirm,
 }: {
   title: string;
   suggestedAmount?: number;
   defaultReceivedBy?: string;
+  /** Correction d'un paiement déjà saisi : valeurs actuelles. */
+  initial?: any;
   onCancel: () => void;
   onConfirm: (p: PaymentInput) => void;
 }) {
-  const [amount, setAmount] = useState(
-    suggestedAmount !== undefined ? String(suggestedAmount) : ''
-  );
-  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
-  const [method, setMethod] = useState('especes');
-  const [reference, setReference] = useState('');
+  const initAmount = initial?.amount ?? suggestedAmount;
+  const [amount, setAmount] = useState(initAmount !== undefined ? String(initAmount) : '');
+  const [date, setDate] = useState(() => {
+    const d = initial?.paidAt ? new Date(initial.paidAt) : new Date();
+    return (Number.isNaN(d.getTime()) ? new Date() : d).toISOString().slice(0, 10);
+  });
+  const [method, setMethod] = useState(initial?.method || 'especes');
+  const [reference, setReference] = useState(initial?.reference || '');
   const [receivedBy, setReceivedBy] = useState(
-    () => localStorage.getItem(RECEIVED_BY_KEY) || defaultReceivedBy || ''
+    () => initial?.receivedBy ?? (localStorage.getItem(RECEIVED_BY_KEY) || defaultReceivedBy || '')
   );
-  const [sendReceipt, setSendReceipt] = useState(true);
+  const [sendReceipt, setSendReceipt] = useState(!initial);
   const [error, setError] = useState('');
 
   const submit = () => {
@@ -213,7 +236,7 @@ export function PaymentModal({
             onClick={submit}
             className="px-4 py-2.5 rounded bg-green-600 text-white text-[10px] font-black uppercase tracking-widest hover:bg-green-700"
           >
-            Enregistrer le paiement
+            {initial ? 'Enregistrer la correction' : 'Enregistrer le paiement'}
           </button>
         </div>
       </div>
@@ -834,7 +857,7 @@ const describeAudit = (a: { action: string; details: any }): string => {
         d.method ? `${d.amount ? ', ' : ' ('}${PAYMENT_METHODS[d.method] || d.method}` : ''
       }${d.amount || d.method ? ')' : ''}${d.receiptNo ? ` — reçu ${d.receiptNo}` : ''}`;
     case 'cotisation_unpaid':
-      return `Cotisation ${d.year} repassée « non payée »`;
+      return `Cotisation ${d.year} repassée « non payée »${d.receiptNo ? ` — reçu ${d.receiptNo} annulé` : ''}`;
     case 'cotisation_updated':
       return `Cotisation ${d.year} modifiée (${Object.keys(d.changes || {}).join(', ')})`;
     case 'status':
@@ -843,6 +866,10 @@ const describeAudit = (a: { action: string; details: any }): string => {
       return `Rôle : ${d.from || '—'} → ${d.to}`;
     case 'profile':
       return `Fiche modifiée : ${(d.fields || []).join(', ')}`;
+    case 'declaration':
+      return `Paiement ${d.year} déclaré par l'adhérent (${PAYMENT_METHODS[d.method] || d.method || '—'}${d.amount ? `, ${d.amount} DT` : ''}${d.reference ? `, réf. ${d.reference}` : ''})`;
+    case 'declaration_rejected':
+      return `Déclaration de paiement ${d.year} refusée${d.reason ? ` : ${d.reason}` : ''}`;
     case 'deleted':
       return `Compte supprimé définitivement${d.email ? ` (${d.email})` : ''}`;
     default:
@@ -925,6 +952,485 @@ export function AuditJournal({ membersByUid }: { membersByUid: Map<string, any> 
           ))}
         </ul>
       )}
+    </div>
+  );
+}
+
+/* ================================================================= Tarifs */
+
+export function TarifsPanel({
+  tarifs,
+  categories,
+  canEdit,
+  onSaved,
+}: {
+  tarifs: CotisationTarifs;
+  categories: string[];
+  canEdit: boolean;
+  onSaved: (t: CotisationTarifs) => void;
+}) {
+  const keys = [DEFAULT_TARIF_KEY, ...categories];
+  const [draft, setDraft] = useState<Record<string, string>>(() =>
+    Object.fromEntries(keys.map((k) => [k, tarifs[k] ? String(tarifs[k]) : '']))
+  );
+  const [saving, setSaving] = useState(false);
+  const [msg, setMsg] = useState('');
+
+  const save = async () => {
+    const out: CotisationTarifs = {};
+    for (const [k, v] of Object.entries(draft)) {
+      if (v.trim() === '') continue;
+      const n = Number(v.replace(',', '.'));
+      if (!Number.isFinite(n) || n < 0) {
+        setMsg(`Montant invalide pour « ${k === DEFAULT_TARIF_KEY ? 'Par défaut' : k} ».`);
+        return;
+      }
+      if (n > 0) out[k] = n;
+    }
+    setSaving(true);
+    setMsg('');
+    try {
+      await saveCotisationTarifs(out);
+      onSaved(out);
+      setMsg('Tarifs enregistrés.');
+    } catch (e: any) {
+      setMsg(`Erreur : ${e?.message || 'enregistrement impossible'}.`);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="border border-aaj-border rounded p-4 space-y-4 max-w-2xl">
+      <p className="text-xs font-bold text-aaj-gray">
+        Montant annuel de la cotisation par catégorie. Il pré-remplit « Marquer payée »,
+        l&apos;import et le formulaire de déclaration des adhérents, et sert à calculer la somme
+        attendue. Le tarif « Par défaut » s&apos;applique aux catégories laissées vides.
+        {!canEdit &&
+          ' Seuls les administrateurs autorisés à modifier les paramètres peuvent changer ces tarifs.'}
+      </p>
+      <div className="divide-y divide-aaj-border border border-aaj-border rounded">
+        {keys.map((k) => (
+          <div key={k} className="flex items-center justify-between gap-3 px-3 py-2">
+            <span className="text-xs font-black uppercase tracking-widest">
+              {k === DEFAULT_TARIF_KEY ? 'Par défaut' : k}
+            </span>
+            <div className="flex items-center gap-2">
+              <input
+                value={draft[k] ?? ''}
+                onChange={(e) => setDraft((d) => ({ ...d, [k]: e.target.value }))}
+                disabled={!canEdit}
+                inputMode="decimal"
+                placeholder="—"
+                className="w-28 px-3 py-2 border border-aaj-border rounded text-sm font-bold text-right disabled:bg-slate-50"
+              />
+              <span className="text-xs font-bold text-aaj-gray">DT</span>
+            </div>
+          </div>
+        ))}
+      </div>
+      {canEdit && (
+        <div className="flex items-center justify-end gap-3">
+          {msg && <span className="text-xs font-bold text-aaj-gray">{msg}</span>}
+          <button
+            onClick={save}
+            disabled={saving}
+            className="px-4 py-2.5 rounded bg-aaj-dark text-white text-[10px] font-black uppercase tracking-widest hover:bg-aaj-royal disabled:opacity-50 flex items-center gap-2"
+          >
+            {saving && <Loader2 size={12} className="animate-spin" />} Enregistrer les tarifs
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* =========================================================== Déclarations */
+
+export function DeclarationsPanel({
+  membersByUid,
+  defaultReceivedBy,
+  onApproved,
+}: {
+  membersByUid: Map<string, any>;
+  defaultReceivedBy?: string;
+  onApproved: (uid: string, user: any) => void;
+}) {
+  const [items, setItems] = useState<PaymentDeclaration[]>([]);
+  const [busyId, setBusyId] = useState<number | null>(null);
+
+  const load = () =>
+    api
+      .paymentDeclarations('pending')
+      .then((r) => setItems(r.items))
+      .catch(() => setItems([]));
+  useEffect(() => {
+    void load();
+    const t = window.setInterval(load, 60_000);
+    return () => window.clearInterval(t);
+  }, []);
+
+  if (items.length === 0) return null;
+
+  const approve = async (d: PaymentDeclaration) => {
+    const m = membersByUid.get(d.uid);
+    if (
+      !window.confirm(
+        `Valider le paiement ${d.year} de ${m?.displayName || 'cet adhérent'} ?\n\n` +
+          `La cotisation sera marquée payée et le reçu envoyé par e-mail.`
+      )
+    )
+      return;
+    setBusyId(d.id);
+    try {
+      const r = await api.approvePaymentDeclaration(d.id, {
+        receivedBy: localStorage.getItem(RECEIVED_BY_KEY) || defaultReceivedBy || '',
+      });
+      onApproved(d.uid, r.user);
+      if (!r.emailSent) alert("Paiement validé, mais le reçu n'a pas pu être envoyé par e-mail.");
+      await load();
+    } catch (e: any) {
+      alert(`Erreur : ${e?.message || 'validation impossible'}.`);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const reject = async (d: PaymentDeclaration) => {
+    const reason = window.prompt(
+      "Motif du refus (envoyé à l'adhérent), par exemple « virement introuvable » :",
+      ''
+    );
+    if (reason === null) return;
+    setBusyId(d.id);
+    try {
+      await api.rejectPaymentDeclaration(d.id, reason.trim());
+      await load();
+    } catch (e: any) {
+      alert(`Erreur : ${e?.message || 'refus impossible'}.`);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  return (
+    <div className="border border-blue-200 rounded overflow-hidden bg-blue-50/40">
+      <div className="bg-blue-100/60 px-4 py-3 border-b border-blue-200">
+        <h3 className="text-[11px] font-black uppercase tracking-widest text-aaj-royal">
+          Paiements déclarés par les adhérents ({items.length})
+        </h3>
+      </div>
+      <ul className="divide-y divide-blue-100">
+        {items.map((d) => {
+          const m = membersByUid.get(d.uid);
+          return (
+            <li key={d.id} className="p-4 flex flex-col md:flex-row md:items-center gap-3">
+              <div className="flex-1 min-w-0 space-y-0.5">
+                <p className="text-sm font-black uppercase tracking-tight">
+                  {m?.displayName || d.uid}{' '}
+                  <span className="text-aaj-gray normal-case font-bold text-xs">
+                    · cotisation {d.year}
+                  </span>
+                </p>
+                <p className="text-xs font-bold text-aaj-dark">
+                  {PAYMENT_METHODS[d.method || ''] || d.method}
+                  {d.amount ? ` · ${d.amount} DT` : ''}
+                  {d.paidAt ? ` · payé le ${new Date(d.paidAt).toLocaleDateString('fr-FR')}` : ''}
+                  {d.reference ? ` · réf. ${d.reference}` : ''}
+                </p>
+                {d.note && <p className="text-xs text-aaj-gray italic">« {d.note} »</p>}
+                <p className="text-[10px] font-bold text-aaj-gray">
+                  Déclaré le{' '}
+                  {new Date(d.createdAt).toLocaleString('fr-FR', {
+                    dateStyle: 'short',
+                    timeStyle: 'short',
+                  })}
+                  {m?.email ? ` · ${m.email}` : ''}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {d.proofUrl && (
+                  <a
+                    href={d.proofUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="px-3 py-2 rounded border border-aaj-border bg-white text-[10px] font-black uppercase tracking-widest text-aaj-royal flex items-center gap-1.5"
+                  >
+                    <ExternalLink size={12} /> Justificatif
+                  </a>
+                )}
+                <button
+                  onClick={() => approve(d)}
+                  disabled={busyId === d.id}
+                  className="px-3 py-2 rounded bg-green-600 text-white text-[10px] font-black uppercase tracking-widest hover:bg-green-700 disabled:opacity-50 flex items-center gap-1.5"
+                >
+                  {busyId === d.id ? (
+                    <Loader2 size={12} className="animate-spin" />
+                  ) : (
+                    <CheckCircle2 size={12} />
+                  )}
+                  Valider
+                </button>
+                <button
+                  onClick={() => reject(d)}
+                  disabled={busyId === d.id}
+                  className="px-3 py-2 rounded border border-aaj-border bg-white text-[10px] font-black uppercase tracking-widest text-aaj-gray hover:text-red-600 disabled:opacity-50 flex items-center gap-1.5"
+                >
+                  <XCircle size={12} /> Refuser
+                </button>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+/* ======================================================== Export comptable */
+
+export function AccountingExport({ members }: { members: any[] }) {
+  const y = new Date().getFullYear();
+  const [from, setFrom] = useState(`${y}-01-01`);
+  const [to, setTo] = useState(new Date().toISOString().slice(0, 10));
+
+  const run = () => {
+    const start = new Date(`${from}T00:00:00`).getTime();
+    const end = new Date(`${to}T23:59:59`).getTime();
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start > end) {
+      alert('Période invalide.');
+      return;
+    }
+    type Line = { date: number; m: any; year: string; e: any };
+    const lines: Line[] = [];
+    for (const m of members)
+      for (const [yr, e] of Object.entries<any>(m.cotisations || {})) {
+        if (!e?.paid) continue;
+        const t = new Date(e.paidAt).getTime();
+        if (Number.isFinite(t) && t >= start && t <= end) lines.push({ date: t, m, year: yr, e });
+      }
+    if (lines.length === 0) {
+      alert('Aucun paiement enregistré sur cette période.');
+      return;
+    }
+    lines.sort((a, b) => a.date - b.date);
+    const num = (v: unknown) => {
+      const n = Number(v);
+      return Number.isFinite(n) && n > 0 ? n : 0;
+    };
+    const fmt = (n: number) => (n ? n.toFixed(3).replace('.', ',') : '');
+    const rows: unknown[][] = [
+      [
+        'Date',
+        'N° reçu',
+        'Adhérent',
+        'Matricule',
+        'Catégorie',
+        'Cotisation',
+        'Montant (DT)',
+        'Don (DT)',
+        'Mode',
+        'Référence',
+        'Reçu par',
+      ],
+      ...lines.map(({ date, m, year, e }) => [
+        new Date(date).toLocaleDateString('fr-FR'),
+        e.receiptNo || '',
+        m.displayName,
+        m.licenseNumber || '',
+        m.category || '',
+        year,
+        fmt(num(e.amount)),
+        fmt(num(e.don)),
+        PAYMENT_METHODS[e.method] || (e.method ? e.method : 'Non précisé'),
+        e.reference || '',
+        e.receivedBy || '',
+      ]),
+      [],
+      ['Totaux par mode de paiement'],
+    ];
+    const byMethod = new Map<string, { n: number; total: number }>();
+    let total = 0;
+    let dons = 0;
+    for (const { e } of lines) {
+      const k = PAYMENT_METHODS[e.method] || 'Non précisé';
+      const cur = byMethod.get(k) || { n: 0, total: 0 };
+      cur.n++;
+      cur.total += num(e.amount);
+      byMethod.set(k, cur);
+      total += num(e.amount);
+      dons += num(e.don);
+    }
+    for (const [k, v] of byMethod)
+      rows.push([k, `${v.n} paiement(s)`, '', '', '', '', fmt(v.total)]);
+    rows.push([
+      'Total cotisations',
+      `${lines.length} paiement(s)`,
+      '',
+      '',
+      '',
+      '',
+      fmt(total),
+      fmt(dons),
+    ]);
+    const cell = (v: unknown) => {
+      const s = v === undefined || v === null ? '' : String(v);
+      return /[";\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    };
+    const csv = '﻿' + rows.map((r) => r.map(cell).join(';')).join('\r\n');
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `paiements-aaj-${from}-au-${to}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <div className="border border-aaj-border rounded p-3 flex flex-wrap items-end gap-3">
+      <div>
+        <span className={labelCls}>Export comptable — du</span>
+        <input
+          type="date"
+          value={from}
+          onChange={(e) => setFrom(e.target.value)}
+          className="px-3 py-2 border border-aaj-border rounded text-xs font-bold"
+        />
+      </div>
+      <div>
+        <span className={labelCls}>au</span>
+        <input
+          type="date"
+          value={to}
+          onChange={(e) => setTo(e.target.value)}
+          className="px-3 py-2 border border-aaj-border rounded text-xs font-bold"
+        />
+      </div>
+      <button
+        onClick={run}
+        className="px-3 py-2 rounded border border-aaj-border bg-white text-[10px] font-black uppercase tracking-widest hover:border-aaj-royal hover:text-aaj-royal flex items-center gap-1.5"
+        title="Tous les paiements enregistrés sur la période (date de paiement), avec totaux par mode"
+      >
+        <Download size={12} /> Paiements de la période (Excel)
+      </button>
+      <span className="text-[10px] font-bold text-aaj-gray">
+        Date, n° de reçu, adhérent, montant, mode, référence, trésorier + totaux par mode.
+      </span>
+    </div>
+  );
+}
+
+/* ============================================ Fiche membre : cotisations */
+
+export function MemberCotisationDetails({ member }: { member: any }) {
+  const [audit, setAudit] = useState<Awaited<ReturnType<typeof api.memberAudit>>['items'] | null>(
+    null
+  );
+  useEffect(() => {
+    if (!member?.uid) return;
+    api
+      .memberAudit(member.uid, 50)
+      .then((r) => setAudit(r.items))
+      .catch(() => setAudit([]));
+  }, [member?.uid]);
+
+  const years = Object.entries<any>(member?.cotisations || {})
+    .filter(([, e]) => e?.paid || Number(e?.don) > 0)
+    .sort(([a], [b]) => b.localeCompare(a));
+
+  return (
+    <div className="space-y-4">
+      <div>
+        <p className="text-[10px] font-black uppercase tracking-widest text-aaj-gray mb-2">
+          Détail des paiements
+        </p>
+        {years.length === 0 ? (
+          <p className="text-xs font-bold text-aaj-gray">Aucun paiement enregistré.</p>
+        ) : (
+          <ul className="border border-aaj-border rounded divide-y divide-aaj-border">
+            {years.map(([y, e]) => (
+              <li
+                key={y}
+                className="px-3 py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+              >
+                <span>
+                  <span className="font-black">{y}</span>{' '}
+                  {e.paid ? (
+                    <span className="font-bold text-green-700">
+                      Payée{Number(e.amount) > 0 ? ` ${e.amount} DT` : ''}
+                    </span>
+                  ) : (
+                    <span className="font-bold text-amber-700">Non payée</span>
+                  )}
+                  <span className="text-aaj-gray">
+                    {e.paidAt ? ` · ${new Date(e.paidAt).toLocaleDateString('fr-FR')}` : ''}
+                    {e.method ? ` · ${PAYMENT_METHODS[e.method] || e.method}` : ''}
+                    {e.reference ? ` · réf. ${e.reference}` : ''}
+                    {e.receivedBy ? ` · par ${e.receivedBy}` : ''}
+                    {e.receiptNo ? ` · reçu ${e.receiptNo}` : ''}
+                    {Number(e.don) > 0 ? ` · don ${e.don} DT` : ''}
+                  </span>
+                </span>
+                {e.paid && (
+                  <span className="flex gap-3">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        downloadCotisationReceipt(member, y).catch((err) => alert(err?.message))
+                      }
+                      className="text-[10px] font-black uppercase tracking-widest text-aaj-royal hover:underline"
+                    >
+                      Reçu
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        downloadMembershipAttestation(member, y).catch((err) => alert(err?.message))
+                      }
+                      className="text-[10px] font-black uppercase tracking-widest text-aaj-royal hover:underline"
+                    >
+                      Attestation
+                    </button>
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <div>
+        <p className="text-[10px] font-black uppercase tracking-widest text-aaj-gray mb-2">
+          Historique de ce membre
+        </p>
+        {!audit ? (
+          <Loader2 size={14} className="animate-spin text-aaj-royal" />
+        ) : audit.length === 0 ? (
+          <p className="text-xs font-bold text-aaj-gray">Aucune modification enregistrée.</p>
+        ) : (
+          <ul className="border border-aaj-border rounded divide-y divide-aaj-border max-h-56 overflow-y-auto">
+            {audit.map((a) => (
+              <li key={a.id} className="px-3 py-2 text-xs flex flex-wrap gap-x-3">
+                <span className="text-aaj-gray font-bold">
+                  {new Date(a.createdAt).toLocaleString('fr-FR', {
+                    dateStyle: 'short',
+                    timeStyle: 'short',
+                  })}
+                </span>
+                <span className="flex-1">{describeAudit(a)}</span>
+                <span className="text-aaj-gray">
+                  {a.actorUid === a.uid
+                    ? "par l'adhérent"
+                    : a.actorName
+                      ? `par ${a.actorName}`
+                      : ''}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
     </div>
   );
 }
