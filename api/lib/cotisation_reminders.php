@@ -25,8 +25,10 @@ const COTISATION_REMINDER_NON_MEMBER_ROLES = ['super-admin', 'agent-administrati
 /** Année à rappeler si l'on est dans la fenêtre du 24 au 31 décembre, sinon null. */
 function cotisation_reminder_target_year(?DateTimeImmutable $now = null): ?int
 {
+    $cfg = email_templates_config();
+    if (empty($cfg['decemberEnabled'])) return null;
     $now = $now ?? new DateTimeImmutable('now', new DateTimeZone('Africa/Tunis'));
-    if ((int)$now->format('n') !== 12 || (int)$now->format('j') < 24) return null;
+    if ((int)$now->format('n') !== 12 || (int)$now->format('j') < (int)$cfg['decemberStartDay']) return null;
     return (int)$now->format('Y') + 1;
 }
 
@@ -140,7 +142,97 @@ function send_cotisation_reminder(array $u, int $year, bool $overdue = false, bo
         . "<p>Si vous avez déjà réglé votre cotisation, merci d'ignorer ce message.</p>"
         . "<p>L'équipe AAJ</p>";
 
+    [$subject, $html] = email_template_apply(
+        $graceDeadline ? 'grace' : ($overdue ? 'overdue' : 'reminder'),
+        [
+            'prenom'   => $name,
+            'nom'      => trim((string)($u['display_name'] ?? '')) ?: $name,
+            'annee'    => (string)$year,
+            'lien'     => $link,
+            'contacts' => cotisation_payment_contacts_html(),
+        ],
+        $subject,
+        $html
+    );
     return send_mail($email, $name, $subject, $html);
+}
+
+/* ------------------------------------------------------------------------
+ * Modèles d'e-mails modifiables depuis « Gérer adhésions » (config/emailTemplates).
+ *
+ *   { reminder|overdue|grace|receipt: {subject, body},
+ *     decemberEnabled, decemberStartDay, graceEnabled, graceStartDay, graceEndDay }
+ *
+ * Le corps est du texte : une ligne vide sépare les paragraphes. Variables :
+ * {prenom} {nom} {annee} {montant} {recu} {lien} {contacts} {details}.
+ * Un modèle vide garde le texte par défaut.
+ * --------------------------------------------------------------------- */
+
+function email_templates_config(): array
+{
+    static $cache = null;
+    if ($cache !== null) return $cache;
+    $data = [];
+    try {
+        $stmt = db()->prepare("SELECT value FROM config WHERE id = 'emailTemplates' LIMIT 1");
+        $stmt->execute();
+        $raw = $stmt->fetchColumn();
+        if ($raw) $data = json_decode((string)$raw, true) ?: [];
+    } catch (Throwable $e) {
+        $data = [];
+    }
+    $int = fn($v, int $def, int $min, int $max) => is_numeric($v) ? max($min, min($max, (int)$v)) : $def;
+    $data['decemberEnabled']  = array_key_exists('decemberEnabled', $data) ? !empty($data['decemberEnabled']) : true;
+    $data['graceEnabled']     = array_key_exists('graceEnabled', $data) ? !empty($data['graceEnabled']) : true;
+    $data['decemberStartDay'] = $int($data['decemberStartDay'] ?? null, 24, 1, 31);
+    $data['graceStartDay']    = $int($data['graceStartDay'] ?? null, 1, 1, 31);
+    $data['graceEndDay']      = max($data['graceStartDay'], $int($data['graceEndDay'] ?? null, 15, 1, 31));
+    return $cache = $data;
+}
+
+/**
+ * Applique le modèle $key s'il est renseigné. $vars : valeurs texte, sauf
+ * `lien` (URL), `contacts` et `details` (HTML déjà construit).
+ * Retourne [objet, html].
+ */
+function email_template_apply(string $key, array $vars, string $defaultSubject, string $defaultHtml): array
+{
+    $tpl = email_templates_config()[$key] ?? null;
+    if (!is_array($tpl)) return [$defaultSubject, $defaultHtml];
+    $h = fn(string $s) => htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
+    $text = [];
+    foreach ($vars as $k => $v) {
+        if (in_array($k, ['contacts', 'details'], true)) continue;
+        $text['{' . $k . '}'] = (string)$v;
+    }
+    $subject = trim((string)($tpl['subject'] ?? ''));
+    $subject = $subject !== '' ? strtr($subject, $text) : $defaultSubject;
+
+    $body = trim(str_replace("\r", '', (string)($tpl['body'] ?? '')));
+    if ($body === '') return [$subject, $defaultHtml];
+
+    $raw = [
+        '{contacts}' => (string)($vars['contacts'] ?? ''),
+        '{details}'  => (string)($vars['details'] ?? ''),
+        '{lien}'     => !empty($vars['lien'])
+            ? '<a href="' . $h((string)$vars['lien']) . '">' . $h((string)$vars['lien']) . '</a>'
+            : '',
+    ];
+    $safe = [];
+    foreach ($text as $k => $v) if ($k !== '{lien}') $safe[$h($k)] = $h($v);
+    $html = '';
+    foreach (preg_split("/\n\s*\n/", $body) as $para) {
+        $para = trim($para);
+        if ($para === '') continue;
+        if (isset($raw[$para]) && in_array($para, ['{contacts}', '{details}'], true)) {
+            $html .= $raw[$para];
+            continue;
+        }
+        $html .= '<p>' . strtr(nl2br(strtr($h($para), $safe), false), $raw) . '</p>';
+    }
+    // Les détails du reçu restent toujours présents.
+    if (isset($vars['details']) && strpos($body, '{details}') === false) $html .= (string)$vars['details'];
+    return [$subject, $html];
 }
 
 /**
@@ -186,8 +278,11 @@ function cotisation_payment_contacts_html(): string
 
 function cotisation_grace_reminder_year(?DateTimeImmutable $now = null): ?int
 {
+    $cfg = email_templates_config();
+    if (empty($cfg['graceEnabled'])) return null;
     $now = $now ?? new DateTimeImmutable('now', new DateTimeZone('Africa/Tunis'));
-    if ((int)$now->format('n') !== 3 || (int)$now->format('j') > 15) return null;
+    $day = (int)$now->format('j');
+    if ((int)$now->format('n') !== 3 || $day < (int)$cfg['graceStartDay'] || $day > (int)$cfg['graceEndDay']) return null;
     return (int)$now->format('Y');
 }
 

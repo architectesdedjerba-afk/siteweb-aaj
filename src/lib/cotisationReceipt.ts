@@ -14,7 +14,10 @@ export const PAYMENT_METHODS: Record<string, string> = {
   autre: 'Autre',
 };
 
+import { api } from './api';
+
 export interface ReceiptMember {
+  uid?: string;
   displayName?: string;
   firstName?: string;
   lastName?: string;
@@ -37,7 +40,7 @@ const formatDate = (v: unknown): string => {
   return Number.isNaN(d.getTime()) ? '' : d.toLocaleDateString('fr-FR');
 };
 
-const loadLogo = (): Promise<string | null> =>
+export const loadLogo = (): Promise<string | null> =>
   new Promise((resolve) => {
     const img = new Image();
     img.onload = () => {
@@ -239,6 +242,22 @@ export async function downloadMembershipAttestation(
   pdf.setFont('helvetica', 'bold');
   pdf.text('Le Bureau de l’AAJ', W - M, y + 26, { align: 'right' });
 
+  // QR code de vérification (page publique /verifier/...).
+  try {
+    const { url } = await api.memberVerifyLink(member.uid);
+    const QRCode = (await import('qrcode')).default;
+    const png = await QRCode.toDataURL(url, { errorCorrectionLevel: 'M', margin: 0, width: 300 });
+    const size = 30;
+    pdf.addImage(png, 'PNG', M, y + 8, size, size);
+    pdf.setFont('helvetica', 'normal');
+    pdf.setFontSize(7.5);
+    pdf.setTextColor(100, 116, 139);
+    pdf.text(['Vérifier l’authenticité :', 'scannez ce code'], M + size + 3, y + 20);
+    pdf.setTextColor(0, 0, 0);
+  } catch (err) {
+    console.warn('QR de vérification indisponible :', err);
+  }
+
   pdf.setFont('helvetica', 'italic');
   pdf.setFontSize(8);
   pdf.setTextColor(100, 116, 139);
@@ -249,6 +268,6 @@ export async function downloadMembershipAttestation(
     { align: 'center' }
   );
 
-  const safe = name.normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^A-Za-z0-9]+/g, '-');
+  const safe = name.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '-');
   pdf.save(`attestation-adhesion-${year}-${safe || 'aaj'}.pdf`);
 }

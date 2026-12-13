@@ -248,5 +248,14 @@ function send_cotisation_receipt(array $u, int $year): bool
             ? '<p>Vous pouvez télécharger ce reçu en PDF depuis <a href="' . $h($link) . '">votre espace adhérent</a> (Mon profil → Cotisations &amp; dons).</p>'
             : '')
         . "<p>L'équipe AAJ</p>";
+    [$subject, $html] = email_template_apply('receipt', [
+        'prenom'  => trim((string)($u['first_name'] ?? '')) ?: $name,
+        'nom'     => $name,
+        'annee'   => (string)$year,
+        'montant' => (string)$rows['Montant'],
+        'recu'    => (string)($entry['receiptNo'] ?? ''),
+        'lien'    => $link,
+        'details' => '<table style="border-collapse:collapse;border:1px solid #e2e8f0">' . $table . '</table>',
+    ], $subject, $html);
     return send_mail($email, $name, $subject, $html);
 }

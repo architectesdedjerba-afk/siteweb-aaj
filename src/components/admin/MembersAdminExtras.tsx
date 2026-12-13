@@ -62,7 +62,7 @@ const inputCls =
   'w-full px-3 py-2.5 border border-aaj-border rounded text-sm font-bold bg-white focus:outline-none focus:ring-2 focus:ring-aaj-royal/30 focus:border-aaj-royal';
 const labelCls = 'block text-[10px] font-black uppercase tracking-widest text-aaj-gray mb-1';
 
-function Modal({
+export function Modal({
   title,
   onClose,
   children,
@@ -856,6 +856,8 @@ const describeAudit = (a: { action: string; details: any }): string => {
       return `Cotisation ${d.year} marquée payée${d.amount ? ` (${d.amount} DT` : ''}${
         d.method ? `${d.amount ? ', ' : ' ('}${PAYMENT_METHODS[d.method] || d.method}` : ''
       }${d.amount || d.method ? ')' : ''}${d.receiptNo ? ` — reçu ${d.receiptNo}` : ''}`;
+    case 'email_sent':
+      return `E-mail envoyé : « ${d.subject || ''} »`;
     case 'cotisation_unpaid':
       return `Cotisation ${d.year} repassée « non payée »${d.receiptNo ? ` — reçu ${d.receiptNo} annulé` : ''}`;
     case 'cotisation_updated':
