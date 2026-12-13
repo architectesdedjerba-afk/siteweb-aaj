@@ -36,6 +36,25 @@ function current_user(): ?array
         $cache = false;
         return null;
     }
+    // Application mobile : un seul téléphone connecté à la fois. Le jeton doit
+    // correspondre au téléphone enregistré dans users.app_session_id (libéré
+    // à la déconnexion, ou par un admin via « Déconnecter partout »).
+    $kind = (string)($payload['kind'] ?? '');
+    if ($kind === 'app' && array_key_exists('app_session_id', $user)
+        && !hash_equals((string)($user['app_session_id'] ?? ''), (string)($payload['asid'] ?? ''))) {
+        $GLOBALS['auth_reject_reason'] = 'device_released';
+        $cache = false;
+        return null;
+    }
+    // Jetons émis avant les règles PC 30 min / téléphone unique : sur PC on
+    // ne les garde que s'ils ont moins de 30 min ; dans l'application ils
+    // restent valides jusqu'au prochain /auth/refresh, qui les convertit.
+    if ($kind === '' && !is_app_request()
+        && (int)($payload['iat'] ?? 0) + session_web_idle_seconds() <= time()) {
+        $cache = false;
+        return null;
+    }
+    $GLOBALS['auth_token_payload'] = $payload;
     // Essai 24h — démarrage du compteur côté serveur, dès la première requête
     // authentifiée après le changement du mot de passe temporaire. Le client
     // ne peut donc ni l'éviter ni choisir l'heure.
@@ -66,6 +85,118 @@ function current_user(): ?array
 }
 
 const TRIAL_DURATION_SECONDS = 86400;
+
+// ----------------------------------------------------------------------
+// Sessions : PC (navigateur) = 30 min d'inactivité ; application mobile =
+// session longue, un seul téléphone à la fois.
+// ----------------------------------------------------------------------
+
+/** La requête vient-elle de l'application Android (user-agent « AAJApp ») ? */
+function is_app_request(): bool
+{
+    return stripos((string)($_SERVER['HTTP_USER_AGENT'] ?? ''), 'AAJApp') !== false;
+}
+
+/** Inactivité tolérée sur PC avant déconnexion (30 min par défaut). */
+function session_web_idle_seconds(): int
+{
+    global $CONFIG;
+    return max(300, (int)($CONFIG['jwt']['web_idle_seconds'] ?? 1800));
+}
+
+/** Durée d'une session de l'application, prolongée à chaque ouverture (1 an par défaut). */
+function session_app_ttl_seconds(): int
+{
+    global $CONFIG;
+    return max(86400, (int)($CONFIG['jwt']['app_ttl_seconds'] ?? 365 * 86400));
+}
+
+/**
+ * Ouvre (ou prolonge) la session du membre et pose le cookie.
+ *
+ * Depuis l'application, $newDevice réserve le compte pour ce téléphone :
+ * c'est le premier téléphone connecté qui garde la session. Tant qu'il ne
+ * s'est pas déconnecté (ou que sa session n'a pas expiré), un autre
+ * téléphone est refusé (erreur 409 device_already_connected).
+ */
+function auth_open_session(array $user, array $claims = [], bool $newDevice = true): string
+{
+    $base = [
+        'uid'   => $user['uid'],
+        'email' => $user['email'],
+        'ep'    => (int)($user['session_epoch'] ?? 0),
+    ];
+    if (is_app_request()) {
+        $ttl = session_app_ttl_seconds();
+        $now = gmdate('Y-m-d H:i:s');
+        $until = gmdate('Y-m-d H:i:s', time() + $ttl);
+        $asid = (string)($claims['asid'] ?? '');
+        try {
+            if ($newDevice || $asid === '') {
+                $asid = bin2hex(random_bytes(16));
+                $stmt = db()->prepare(
+                    'UPDATE users SET app_session_id = ?, app_session_expires_at = ?
+                      WHERE uid = ?
+                        AND (app_session_id IS NULL OR app_session_id = \'\'
+                             OR app_session_expires_at IS NULL OR app_session_expires_at <= ?)'
+                );
+                $stmt->execute([$asid, $until, $user['uid'], $now]);
+                if ($stmt->rowCount() === 0) {
+                    json_error(
+                        'device_already_connected',
+                        'Votre compte est déjà connecté sur un autre téléphone. '
+                        . 'Déconnectez-vous d\'abord de ce téléphone pour vous connecter ici.',
+                        409
+                    );
+                }
+            } else {
+                db()->prepare('UPDATE users SET app_session_expires_at = ? WHERE uid = ? AND app_session_id = ?')
+                    ->execute([$until, $user['uid'], $asid]);
+            }
+        } catch (PDOException $e) {
+            // Colonnes pas encore créées (migration 029) : la session marche,
+            // seule la règle « un seul téléphone » attend la migration.
+            error_log('[auth] app_session: ' . $e->getMessage());
+        }
+        $claims = array_merge($claims, ['kind' => 'app', 'asid' => $asid]);
+    } else {
+        $ttl = session_web_idle_seconds();
+        unset($claims['asid']);
+        $claims['kind'] = 'web';
+    }
+    $token = jwt_sign(array_merge($base, $claims, ['iat' => time(), 'exp' => time() + $ttl]));
+    jwt_cookie_set($token, $ttl);
+    return $token;
+}
+
+/**
+ * Un autre téléphone occupe-t-il déjà le compte (session d'application
+ * enregistrée et non expirée) ? Vrai seulement pour une requête venant de
+ * l'application.
+ */
+function auth_app_device_busy(array $user): bool
+{
+    if (!is_app_request()) return false;
+    if (empty($user['app_session_id'])) return false;
+    $until = (string)($user['app_session_expires_at'] ?? '');
+    return $until === '' || strtotime($until . ' UTC') > time();
+}
+
+/** Libère le téléphone du membre (déconnexion depuis l'application, ou par un admin). */
+function auth_release_app_device(string $uid, ?string $asid = null): void
+{
+    try {
+        if ($asid === null) {
+            db()->prepare('UPDATE users SET app_session_id = NULL, app_session_expires_at = NULL WHERE uid = ?')
+                ->execute([$uid]);
+        } else {
+            db()->prepare('UPDATE users SET app_session_id = NULL, app_session_expires_at = NULL WHERE uid = ? AND app_session_id = ?')
+                ->execute([$uid, $asid]);
+        }
+    } catch (PDOException $e) {
+        error_log('[auth] app_session release: ' . $e->getMessage());
+    }
+}
 
 /** Rôles qui ne paient pas de cotisation (et ne sont jamais bloqués). */
 const COTISATION_EXEMPT_ROLES = ['admin', 'super-admin', 'representative', 'agent-administration', 'partner'];
@@ -135,8 +266,11 @@ function trial_route_allowed(string $uid): bool
     $path = (string)(parse_url((string)($_SERVER['REQUEST_URI'] ?? '/'), PHP_URL_PATH) ?: '/');
     if (!preg_match('#/api/?(.*)$#', $path, $m)) return false;
     $p = trim($m[1], '/');
-    if (in_array($p, ['auth/me', 'auth/logout', 'auth/login', 'auth/password'], true)) return true;
+    if (in_array($p, ['auth/me', 'auth/logout', 'auth/login', 'auth/password', 'auth/refresh'], true)) return true;
     if ($method === 'GET' && $p === 'collections/users/' . $uid) return true;
+    // Déclarer son paiement (et joindre un justificatif) depuis l'écran de blocage.
+    if ($method === 'POST' && in_array($p, ['members/declarations', 'files'], true)) return true;
+    if ($method === 'GET' && $p === 'members/declarations/mine') return true;
     return false;
 }
 

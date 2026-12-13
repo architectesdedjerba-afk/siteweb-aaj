@@ -10,7 +10,7 @@
  * Comme UnescoMap, la gestion de Leaflet est impérative (pas de react-leaflet).
  */
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type CSSProperties } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import {
@@ -18,7 +18,7 @@ import {
   normalizePauZones,
   pauHomog4,
   pauImageFit,
-  pauImageUrl,
+  fetchPauImage,
   pauMapply,
   pauTransform,
   PAU_AFFICHAGE_DEFAUT,
@@ -29,6 +29,7 @@ import {
   type PauZoneProps,
   type PauZones,
 } from '../../../lib/pau';
+import { protectMapElement, setProtectedImageSrc } from '../../../lib/mapGuard';
 
 export type PauBasemap = 'satellite' | 'plan';
 
@@ -57,6 +58,7 @@ interface Props {
   onMapClick?: () => void;
   onLegend: (carteId: string, entries: PauLegendEntry[]) => void;
   className?: string;
+  style?: CSSProperties;
 }
 
 const DJERBA_CENTER: L.LatLngExpression = [33.81, 10.88];
@@ -97,6 +99,7 @@ export const PauMap = ({
   onMapClick,
   onLegend,
   className,
+  style,
 }: Props) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -139,8 +142,10 @@ export const PauMap = ({
     // Le conteneur peut changer de taille (onglets animés) : recalcul différé.
     const ro = new ResizeObserver(() => map.invalidateSize());
     ro.observe(containerRef.current);
+    const unprotect = protectMapElement(containerRef.current);
     return () => {
       ro.disconnect();
+      unprotect();
       map.remove();
       mapRef.current = null;
       statesRef.current.clear();
@@ -204,11 +209,13 @@ export const PauMap = ({
     const zonesP = fetchPauLayer(carte, 'zones');
     // Plan scanné : calage par points -> calque image déformé
     const imageP = (fetchPauLayer(carte, 'image') || Promise.resolve(null))
-      .then((cfg: PauImageCfg | null) => {
-        const url = pauImageUrl(carte);
+      .then(async (cfg: PauImageCfg | null) => {
         const fit = pauImageFit(cfg);
-        if (!cfg || !url || !fit || statesRef.current.get(carte.id) !== fresh) return;
-        fresh.image = new PauImageLayer(url, cfg.w, cfg.h, fit, reglage(carte.id).image);
+        const blobP = cfg && fit ? fetchPauImage(carte) : null;
+        if (!cfg || !fit || !blobP || statesRef.current.get(carte.id) !== fresh) return;
+        const blob = await blobP;
+        if (statesRef.current.get(carte.id) !== fresh) return;
+        fresh.image = new PauImageLayer(blob, cfg.w, cfg.h, fit, reglage(carte.id).image);
       })
       .catch((e) => console.warn('[PAU] plan scanné', carte.id, e));
     const zonesDone = (zonesP || Promise.resolve({ type: 'FeatureCollection', features: [] }))
@@ -411,7 +418,7 @@ export const PauMap = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focus]);
 
-  return <div ref={containerRef} className={className} />;
+  return <div ref={containerRef} className={className} style={style} />;
 };
 
 /**
@@ -423,7 +430,7 @@ export class PauImageLayer extends L.Layer {
   private img: HTMLImageElement | null = null;
   private clip: [number, number][] | null = null;
   constructor(
-    private url: string,
+    private blob: Blob,
     private w: number,
     private h: number,
     private fit: PauImageFit,
@@ -444,8 +451,8 @@ export class PauImageLayer extends L.Layer {
     img.style.cssText =
       'position:absolute;left:0;top:0;transform-origin:0 0;pointer-events:none;max-width:none;max-height:none;user-select:none;' +
       `width:${this.w}px;height:${this.h}px;opacity:${this.opacity};visibility:hidden`;
-    img.onload = () => (img.style.visibility = '');
-    img.src = this.url;
+    // URL blob révoquée dès l'affichage : l'image ne peut être ni rouverte ni enregistrée.
+    setProtectedImageSrc(img, this.blob, () => (img.style.visibility = ''));
     map.getPane('pauImage')!.appendChild(img);
     map.on('zoomend viewreset', this.reset, this);
     this.reset();

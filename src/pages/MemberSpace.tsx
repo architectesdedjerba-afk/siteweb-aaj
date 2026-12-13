@@ -58,6 +58,7 @@ import {
   auth,
   db,
 } from '../lib/firebase';
+import { consumeLogoutReason } from '../lib/sessionGuard';
 import { motion, AnimatePresence } from 'motion/react';
 import type { Role } from '../types';
 import {
@@ -91,23 +92,77 @@ import {
 import FilePreview, { type PreviewFile } from '../components/FilePreview';
 import { NewsPostCard } from '../components/NewsPostCard';
 import { PasswordInput } from '../components/PasswordInput';
-import { DocumentThumbnail } from '../components/DocumentThumbnail';
-import { LibraryView } from '../components/library/LibraryView';
-import { LibraryAdmin } from '../components/library/LibraryAdmin';
-import { JobsView } from '../components/jobs/JobsView';
-import { JobPublishForm } from '../components/jobs/JobPublishForm';
-import { JobsAdmin } from '../components/jobs/JobsAdmin';
-import { CallsView } from '../components/calls/CallsView';
-import { CallsAdmin } from '../components/calls/CallsAdmin';
 import { useCallsData } from '../components/calls/useCallsData';
 import { isCallAcceptingApplications } from '../components/calls/callsShared';
-import { MemberDirectory } from '../components/directory/MemberDirectory';
-import { PartnersView } from '../components/partners/PartnersView';
-import { PartnersAdmin } from '../components/partners/PartnersAdmin';
 import { TabLoader } from '../components/TabLoader';
-import { RolesAdmin } from '../components/roles/RolesAdmin';
-import { NewsAdmin } from '../components/news/NewsAdmin';
-import { ProfileTab } from '../components/profile/ProfileTab';
+// Onglets chargés à la demande : chaque onglet a son propre fichier JS,
+// téléchargé seulement quand on l'ouvre (zone des onglets dans un <Suspense>).
+const LibraryView = lazy(() =>
+  import('../components/library/LibraryView').then((m) => ({ default: m.LibraryView }))
+);
+const LibraryAdmin = lazy(() =>
+  import('../components/library/LibraryAdmin').then((m) => ({ default: m.LibraryAdmin }))
+);
+const JobsView = lazy(() =>
+  import('../components/jobs/JobsView').then((m) => ({ default: m.JobsView }))
+);
+const JobPublishForm = lazy(() =>
+  import('../components/jobs/JobPublishForm').then((m) => ({ default: m.JobPublishForm }))
+);
+const JobsAdmin = lazy(() =>
+  import('../components/jobs/JobsAdmin').then((m) => ({ default: m.JobsAdmin }))
+);
+const CallsView = lazy(() =>
+  import('../components/calls/CallsView').then((m) => ({ default: m.CallsView }))
+);
+const CallsAdmin = lazy(() =>
+  import('../components/calls/CallsAdmin').then((m) => ({ default: m.CallsAdmin }))
+);
+const MemberDirectory = lazy(() =>
+  import('../components/directory/MemberDirectory').then((m) => ({ default: m.MemberDirectory }))
+);
+const PartnersView = lazy(() =>
+  import('../components/partners/PartnersView').then((m) => ({ default: m.PartnersView }))
+);
+const PartnersAdmin = lazy(() =>
+  import('../components/partners/PartnersAdmin').then((m) => ({ default: m.PartnersAdmin }))
+);
+const RolesAdmin = lazy(() =>
+  import('../components/roles/RolesAdmin').then((m) => ({ default: m.RolesAdmin }))
+);
+const NewsAdmin = lazy(() =>
+  import('../components/news/NewsAdmin').then((m) => ({ default: m.NewsAdmin }))
+);
+const ProfileTab = lazy(() =>
+  import('../components/profile/ProfileTab').then((m) => ({ default: m.ProfileTab }))
+);
+const ConfigAdmin = lazy(() =>
+  import('../components/config/ConfigAdmin').then((m) => ({ default: m.ConfigAdmin }))
+);
+const MembersAdmin = lazy(() =>
+  import('../components/admin/MembersAdmin').then((m) => ({ default: m.MembersAdmin }))
+);
+const ProfileRequestsAdmin = lazy(() =>
+  import('../components/admin/ProfileRequestsAdmin').then((m) => ({ default: m.ProfileRequestsAdmin }))
+);
+const MemberMessages = lazy(() =>
+  import('../components/messages/MemberMessages').then((m) => ({ default: m.MemberMessages }))
+);
+const AdminInbox = lazy(() =>
+  import('../components/messages/AdminInbox').then((m) => ({ default: m.AdminInbox }))
+);
+const CommissionsView = lazy(() =>
+  import('../components/commissions/CommissionsView').then((m) => ({ default: m.CommissionsView }))
+);
+const CommissionPublishForm = lazy(() =>
+  import('../components/commissions/CommissionPublishForm').then((m) => ({ default: m.CommissionPublishForm }))
+);
+const PartnerAdsPortal = lazy(() =>
+  import('../components/ads/PartnerAdsPortal').then((m) => ({ default: m.PartnerAdsPortal }))
+);
+const AdsAdmin = lazy(() =>
+  import('../components/ads/AdsAdmin').then((m) => ({ default: m.AdsAdmin }))
+);
 import {
   DashboardOverview,
   type DashboardAction,
@@ -132,13 +187,6 @@ import {
   sumBadges,
   type NavBadges,
 } from '../components/memberspace/memberNav';
-import { ConfigAdmin } from '../components/config/ConfigAdmin';
-import { MembersAdmin } from '../components/admin/MembersAdmin';
-import { ProfileRequestsAdmin } from '../components/admin/ProfileRequestsAdmin';
-import { MemberMessages } from '../components/messages/MemberMessages';
-import { AdminInbox } from '../components/messages/AdminInbox';
-import { CommissionsView } from '../components/commissions/CommissionsView';
-import { CommissionPublishForm } from '../components/commissions/CommissionPublishForm';
 import { uploadFile, deleteFile } from '../lib/storage';
 import { SearchableSelect } from '../components/SearchableSelect';
 import { PhotoCropperModal } from '../components/PhotoCropperModal';
@@ -149,6 +197,8 @@ const ChatFloatingWidget = lazy(() =>
   import('../components/chat/ChatFloatingWidget').then((m) => ({ default: m.ChatFloatingWidget }))
 );
 import { useChatBadge } from '../lib/useChat';
+import { MemberCotisationDetails } from '../components/admin/MembersAdminExtras';
+import { PaymentDeclarationBox } from '../components/profile/PaymentDeclaration';
 const UnescoMemberView = lazy(() =>
   import('../components/unesco/UnescoMemberView').then((m) => ({ default: m.UnescoMemberView }))
 );
@@ -181,8 +231,6 @@ import { isMobileApp } from '../lib/appMode';
 import { useNotifications } from '../lib/NotificationContext';
 import { useToast } from '../lib/toast';
 import { AdCarousel, AdShowcase, AdSidebarSlot } from '../components/ads/AdSpace';
-import { PartnerAdsPortal } from '../components/ads/PartnerAdsPortal';
-import { AdsAdmin } from '../components/ads/AdsAdmin';
 import { useLiveAds } from '../lib/partnerAds';
 import {
   DEFAULT_PAGE_COMITE,
@@ -191,7 +239,6 @@ import {
   type PageComiteContent,
 } from '../lib/pageContent';
 import { isCotisationUpToDate, isCotisationInGrace } from '../lib/cotisation';
-import { MembersAdminList } from '../components/admin/MembersAdminList';
 
 // Les champs `…At` arrivent soit en chaîne ISO, soit en objet Timestamp
 // (cf. src/lib/firebase.ts) : `new Date(timestamp)` donnerait NaN.
@@ -1117,6 +1164,14 @@ export const MemberSpacePage = () => {
     { town: 'Ajim', date: '22 AVR 2026', status: 'Prévu', count: 5 },
   ];
 
+  // Déconnexion forcée (30 min d'inactivité sur PC, ou téléphone libéré par
+  // un admin) : on explique pourquoi sur l'écran de connexion.
+  useEffect(() => {
+    if (user) return;
+    const reason = consumeLogoutReason();
+    if (reason) setError(reason);
+  }, [user]);
+
   // Form states
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -1269,7 +1324,13 @@ export const MemberSpacePage = () => {
       await signInWithEmailAndPassword(auth, email, password);
     } catch (err: any) {
       console.error('Login Error:', err);
-      if (err.code === 'card_login_required') {
+      if (err.code === 'rate_limited') {
+        setError('Trop de tentatives de connexion. Réessayez dans quelques minutes.');
+      } else if (err.code === 'device_already_connected') {
+        setError(
+          "Votre compte est déjà connecté sur un autre téléphone. Déconnectez-vous d'abord de ce téléphone pour vous connecter ici."
+        );
+      } else if (err.code === 'card_login_required') {
         setError('La connexion se fait avec votre carte adhérent.');
         setCardMode(true);
       } else if (err.status === 401 || err.code === 'invalid_credentials') {
@@ -1302,7 +1363,9 @@ export const MemberSpacePage = () => {
       setResetSent(true);
     } catch (err: any) {
       console.error('Reset Error:', err);
-      if (err.code === 'auth/user-not-found') {
+      if (err.code === 'rate_limited') {
+        setError('Trop de demandes de réinitialisation. Réessayez dans un moment.');
+      } else if (err.code === 'auth/user-not-found') {
         setError('Aucun utilisateur trouvé avec cet email.');
       } else {
         setError("Erreur lors de l'envoi de l'email de réinitialisation.");
@@ -2267,7 +2330,7 @@ export const MemberSpacePage = () => {
             <motion.div
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
-              className="relative bg-white w-full max-w-lg shadow-2xl rounded overflow-hidden"
+              className="relative bg-white w-full max-w-lg shadow-2xl rounded max-h-[94vh] overflow-y-auto"
             >
               <div className="p-8 border-b border-aaj-border bg-red-50/60">
                 <div className="flex items-start gap-4">
@@ -2302,6 +2365,8 @@ export const MemberSpacePage = () => {
               </div>
               <div className="p-8 space-y-5 text-sm text-aaj-dark">
                 <PaymentContacts comite={comite} />
+                {/* Paiement déjà fait : le déclarer pour que le trésorier le valide. */}
+                <PaymentDeclarationBox userProfile={userProfile} />
                 <button
                   type="button"
                   onClick={handleLogout}
@@ -2356,6 +2421,7 @@ export const MemberSpacePage = () => {
             )}
 
             <main className="flex-1 min-w-0 space-y-12">
+              <Suspense fallback={<TabLoader />}>
               <AnimatePresence mode="wait">
                 {activeTab === 'dashboard' && can('dashboard_view') && (
                   <motion.div
@@ -2573,6 +2639,7 @@ export const MemberSpacePage = () => {
                       villesList={villesList}
                       can={can}
                       currentUid={user?.uid}
+                      currentUserName={userProfile?.displayName}
                       approvingApplicationId={approvingApplicationId}
                       onApproveApplication={handleApproveApplication}
                       onGrantTrialApplication={handleGrantTrialApplication}
@@ -2899,6 +2966,7 @@ export const MemberSpacePage = () => {
                   </motion.div>
                 )}
               </AnimatePresence>
+              </Suspense>
             </main>
           </div>
         </div>
@@ -3428,6 +3496,8 @@ export const MemberSpacePage = () => {
                         — paiement en avance pris en charge.
                       </p>
                     </div>
+
+                    {editingMember.uid && <MemberCotisationDetails member={editingMember} />}
                   </section>
                 </div>
 

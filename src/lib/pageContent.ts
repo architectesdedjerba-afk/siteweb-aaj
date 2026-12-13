@@ -396,6 +396,13 @@ export interface ComitePast {
   members: ComitePastMember[];
 }
 
+/** Mandat défini une fois (libellé + années), à choisir ensuite dans les listes. */
+export interface ComiteMandate {
+  /** Ex. « 2025 – 2027 ». */
+  label: string;
+  years: string[];
+}
+
 export interface PageComiteContent {
   eyebrow: string;
   title: string;
@@ -406,6 +413,8 @@ export interface PageComiteContent {
   rib: string;
   /** Anciens comités, du plus récent au plus ancien. */
   history: ComitePast[];
+  /** Mandats saisis une fois, proposés dans les listes « Mandat ». */
+  mandates: ComiteMandate[];
 }
 
 export const COMITE_ROLE_SUGGESTIONS = [
@@ -429,6 +438,7 @@ export const DEFAULT_PAGE_COMITE: PageComiteContent = {
   bankName: 'BNA',
   rib: '03 902 013 0101 106688 12',
   history: [],
+  mandates: [],
 };
 
 /**
@@ -436,7 +446,11 @@ export const DEFAULT_PAGE_COMITE: PageComiteContent = {
  * « 2025 – 2026 » → ["2025", "2026"], « 2024-2027 » → 2024…2027,
  * « 2025 » → ["2025"]. Vide si aucune année n'est reconnue.
  */
-export function mandateYears(mandate: string): string[] {
+export function mandateYears(mandate: string, mandates?: ComiteMandate[]): string[] {
+  const known = mandate.trim()
+    ? mandates?.find((m) => m.label.trim() === mandate.trim() && m.years.length)
+    : undefined;
+  if (known) return [...known.years].sort();
   const found = (mandate.match(/\b(19|20)\d{2}\b/g) ?? []).map(Number);
   if (found.length === 0) return [];
   const from = Math.min(...found);
@@ -447,32 +461,44 @@ export function mandateYears(mandate: string): string[] {
   return out;
 }
 
-/** Années siégées par un membre (toutes celles du mandat si non précisé). */
-export function memberYears(member: { years?: string[] }, mandate: string): string[] {
-  const all = mandateYears(mandate);
-  return member.years ? all.filter((y) => member.years!.includes(y)) : all;
+const sortYears = (ys: string[]) => [...new Set(ys)].sort();
+
+/**
+ * Années siégées par un membre : celles cochées dans sa fiche, ou à défaut
+ * toutes celles du mandat.
+ */
+export function memberYears(member: { years?: string[] }, mandate: string, mandates?: ComiteMandate[]): string[] {
+  return member.years ? sortYears(member.years) : mandateYears(mandate, mandates);
 }
 
 /**
- * Libellé à afficher sous le nom quand la personne n'a pas siégé tout le
- * mandat (ex. « 2025 ») ; vide sinon.
+ * Libellé à afficher sous le nom quand les années de la personne diffèrent
+ * de celles du mandat (ex. « 2025 ») ; vide sinon.
  */
-export function partialYearsLabel(member: { years?: string[] }, mandate: string): string {
-  const all = mandateYears(mandate);
-  if (!member.years || all.length === 0) return '';
-  const mine = all.filter((y) => member.years!.includes(y));
-  return mine.length === all.length ? '' : mine.join(', ') || '—';
+export function partialYearsLabel(member: { years?: string[] }, mandate: string, mandates?: ComiteMandate[]): string {
+  if (!member.years) return '';
+  const mine = sortYears(member.years);
+  const all = mandateYears(mandate, mandates);
+  if (mine.length === all.length && mine.every((y, i) => y === all[i])) return '';
+  return mine.join(', ') || '—';
 }
 
 /**
- * Le membre siège-t-il l'année en cours ? (vrai si le mandat n'indique pas
- * d'années ou ne couvre pas l'année en cours : on ne masque rien par erreur).
+ * Le membre siège-t-il l'année en cours ? Sans années cochées : vrai (on ne
+ * masque rien par erreur).
  */
-export function sitsThisYear(member: { years?: string[] }, mandate: string, now: Date = new Date()): boolean {
-  const all = mandateYears(mandate);
-  const y = String(now.getFullYear());
-  if (!member.years || !all.includes(y)) return true;
-  return member.years.includes(y);
+export function sitsThisYear(member: { years?: string[] }, _mandate: string, now: Date = new Date()): boolean {
+  if (!member.years) return true;
+  return member.years.includes(String(now.getFullYear()));
+}
+
+/** Libellé automatique d'un mandat : « 2025 – 2027 », « 2025 », ou « 2019, 2021 ». */
+export function mandateLabelFromYears(years: string[]): string {
+  const ys = [...new Set(years)].map(Number).filter(Boolean).sort((a, b) => a - b);
+  if (ys.length === 0) return '';
+  if (ys.length === 1) return String(ys[0]);
+  const contiguous = ys.every((y, i) => i === 0 || y === ys[i - 1] + 1);
+  return contiguous ? `${ys[0]} – ${ys[ys.length - 1]}` : ys.join(', ');
 }
 
 export const PAGE_COMITE_DOC = { col: 'config', id: 'pageComite' } as const;
@@ -491,6 +517,10 @@ export async function loadPageComite(): Promise<PageComiteContent> {
       phonePublic: !!m?.phonePublic,
       ...(m?.uid ? { uid: String(m.uid) } : {}),
       ...(Array.isArray(m?.years) ? { years: m.years.map(String) } : {}),
+    })),
+    mandates: (Array.isArray((c as any).mandates) ? (c as any).mandates : []).map((m: any) => ({
+      label: String(m?.label ?? ''),
+      years: (Array.isArray(m?.years) ? m.years : []).map(String).sort(),
     })),
     history: (Array.isArray(c.history) ? c.history : []).map((h: any) => ({
       mandate: String(h?.mandate ?? ''),
