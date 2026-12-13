@@ -343,7 +343,8 @@ function card_login_housekeeping(): void
     $pdo = db();
     $pdo->prepare(
         "UPDATE card_login_requests SET status = 'expired'
-          WHERE status IN ('pending','scanned','analyzing','review','approved') AND expires_at < UTC_TIMESTAMP()"
+          WHERE status IN ('pending','scanned','analyzing','review','approved','device_conflict','release_requested')
+            AND expires_at < UTC_TIMESTAMP()"
     )->execute();
 
     // Delete old frames (privacy) — keep only `frames_retention_days`.

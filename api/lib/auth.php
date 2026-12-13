@@ -169,6 +169,19 @@ function auth_open_session(array $user, array $claims = [], bool $newDevice = tr
     return $token;
 }
 
+/**
+ * Un autre téléphone occupe-t-il déjà le compte (session d'application
+ * enregistrée et non expirée) ? Vrai seulement pour une requête venant de
+ * l'application.
+ */
+function auth_app_device_busy(array $user): bool
+{
+    if (!is_app_request()) return false;
+    if (empty($user['app_session_id'])) return false;
+    $until = (string)($user['app_session_expires_at'] ?? '');
+    return $until === '' || strtotime($until . ' UTC') > time();
+}
+
 /** Libère le téléphone du membre (déconnexion depuis l'application, ou par un admin). */
 function auth_release_app_device(string $uid, ?string $asid = null): void
 {
