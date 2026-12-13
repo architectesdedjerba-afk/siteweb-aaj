@@ -14,6 +14,12 @@ declare(strict_types=1);
  *   GET  /api/members/declarations?status=   (gestion)  liste
  *   POST /api/members/declarations/{id}/approve  {receivedBy?}
  *   POST /api/members/declarations/{id}/reject   {reason?}
+ *
+ *   GET  /api/members/notes                 notes internes (gestion)
+ *   PUT  /api/members/notes/{uid}  {note, remindAt}
+ *   POST /api/members/email  {uids, subject, body}   e-mail groupé
+ *   GET  /api/members/verify-link?uid=      lien de vérification (QR) — soi-même ou gestion
+ *   (public) GET /api/verify/{uid}/{sig}    vérification d'adhésion
  */
 
 function handle_members(string $method, array $rest): void
@@ -24,6 +30,7 @@ function handle_members(string $method, array $rest): void
     // Routes de l'adhérent lui-même (déclaration de paiement).
     if ($action === 'declarations' && ($rest[1] ?? '') === 'mine' && $method === 'GET') { declarations_mine($u); return; }
     if ($action === 'declarations' && !isset($rest[1]) && $method === 'POST') { declarations_create($u); return; }
+    if ($action === 'verify-link' && $method === 'GET') { members_verify_link($u); return; }
 
     if (!is_admin($u) && !user_has_permission($u, 'members_manage')) {
         json_error('forbidden', 'Permission requise : members_manage', 403);
@@ -36,6 +43,9 @@ function handle_members(string $method, array $rest): void
     if ($method === 'GET'  && $action === 'audit')     { members_audit_list();       return; }
     if ($method === 'GET'  && $action === 'reminders') { members_reminders_list();   return; }
     if ($method === 'POST' && $action === 'receipt')   { members_send_receipt();     return; }
+    if ($method === 'GET'  && $action === 'notes' && !isset($rest[1])) { members_notes_list(); return; }
+    if ($method === 'PUT'  && $action === 'notes' && isset($rest[1]))  { members_note_save($u, (string)$rest[1]); return; }
+    if ($method === 'POST' && $action === 'email')     { members_group_email($u);    return; }
     json_error('not_found', 'Endpoint members inconnu.', 404);
 }
 
@@ -350,4 +360,172 @@ function declarations_reject(array $admin, int $id): void
             . "<p>L'équipe AAJ</p>");
     }
     json_response(['ok' => true]);
+}
+
+/* ================================================================== notes */
+
+function member_notes_ensure_table(): void
+{
+    if (table_exists('member_notes')) return;
+    db()->exec(
+        'CREATE TABLE IF NOT EXISTS member_notes (
+            `uid`          VARCHAR(64)  NOT NULL PRIMARY KEY,
+            `note`         TEXT         NOT NULL,
+            `remind_at`    DATE         NULL,
+            `updated_by`   VARCHAR(64)  NULL,
+            `updated_name` VARCHAR(200) NULL,
+            `updated_at`   DATETIME     NOT NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
+    );
+}
+
+function member_note_view(array $r): array
+{
+    return [
+        'uid'         => $r['uid'],
+        'note'        => $r['note'],
+        'remindAt'    => $r['remind_at'] ?: null,
+        'updatedName' => $r['updated_name'],
+        'updatedAt'   => gmdate('c', (int)strtotime($r['updated_at'] . ' UTC')),
+    ];
+}
+
+function members_notes_list(): void
+{
+    member_notes_ensure_table();
+    $items = [];
+    foreach (db()->query('SELECT * FROM member_notes ORDER BY updated_at DESC') as $r) $items[] = member_note_view($r);
+    json_response(['items' => $items]);
+}
+
+function members_note_save(array $admin, string $uid): void
+{
+    member_notes_ensure_table();
+    $p = read_json_body();
+    $note = trim(mb_substr((string)($p['note'] ?? ''), 0, 2000));
+    $remind = trim((string)($p['remindAt'] ?? ''));
+    if ($remind !== '' && !preg_match('/^\d{4}-\d{2}-\d{2}$/', $remind)) json_error('invalid_input', 'Date de rappel invalide.', 400);
+    $stmt = db()->prepare('SELECT uid FROM users WHERE uid = ? LIMIT 1');
+    $stmt->execute([$uid]);
+    if (!$stmt->fetch()) json_error('not_found', 'Adhérent introuvable.', 404);
+    if ($note === '' && $remind === '') {
+        db()->prepare('DELETE FROM member_notes WHERE uid = ?')->execute([$uid]);
+        json_response(['item' => null]);
+    }
+    $name = (string)($admin['display_name'] ?? '') ?: (string)($admin['email'] ?? '');
+    db()->prepare(
+        'INSERT INTO member_notes (uid, note, remind_at, updated_by, updated_name, updated_at)
+         VALUES (?, ?, ?, ?, ?, UTC_TIMESTAMP())
+         ON DUPLICATE KEY UPDATE note = VALUES(note), remind_at = VALUES(remind_at),
+             updated_by = VALUES(updated_by), updated_name = VALUES(updated_name), updated_at = VALUES(updated_at)'
+    )->execute([$uid, $note, $remind !== '' ? $remind : null, (string)$admin['uid'], $name]);
+    $stmt = db()->prepare('SELECT * FROM member_notes WHERE uid = ?');
+    $stmt->execute([$uid]);
+    json_response(['item' => member_note_view($stmt->fetch())]);
+}
+
+/* ============================================================ e-mail groupé */
+
+const MEMBERS_GROUP_EMAIL_MAX = 500;
+
+function members_group_email(array $admin): void
+{
+    $p = read_json_body();
+    $subject = trim(mb_substr((string)($p['subject'] ?? ''), 0, 200));
+    $body = trim(str_replace("\r", '', mb_substr((string)($p['body'] ?? ''), 0, 20000)));
+    $uids = array_values(array_unique(array_filter(array_map('strval', (array)($p['uids'] ?? [])))));
+    if ($subject === '' || $body === '') json_error('invalid_input', 'Objet et message requis.', 400);
+    if (!$uids) json_error('invalid_input', 'Aucun destinataire.', 400);
+    if (count($uids) > MEMBERS_GROUP_EMAIL_MAX) json_error('too_many', 'Au plus ' . MEMBERS_GROUP_EMAIL_MAX . ' destinataires par envoi.', 400);
+    rate_limit_check('members_email', (string)$admin['uid'], 10, 3600, 'Trop d\'envois groupés : réessayez dans une heure.');
+    rate_limit_record('members_email', (string)$admin['uid']);
+
+    global $CONFIG;
+    $siteUrl = rtrim((string)($CONFIG['site']['url'] ?? ''), '/');
+    $h = fn(string $s) => htmlspecialchars($s, ENT_QUOTES, 'UTF-8');
+    $in = implode(',', array_fill(0, count($uids), '?'));
+    $stmt = db()->prepare("SELECT uid, email, display_name, first_name FROM users WHERE uid IN ($in) AND status <> 'archived'");
+    $stmt->execute($uids);
+    $queued = 0;
+    $skipped = 0;
+    while ($u = $stmt->fetch()) {
+        $email = (string)($u['email'] ?? '');
+        $first = trim((string)($u['first_name'] ?? '')) ?: trim((string)($u['display_name'] ?? ''));
+        $vars = ['{prenom}' => $first, '{nom}' => trim((string)($u['display_name'] ?? '')) ?: $first];
+        $html = '';
+        foreach (preg_split("/\n\s*\n/", strtr($body, $vars)) as $para) {
+            if (trim($para) !== '') $html .= '<p>' . nl2br($h(trim($para)), false) . '</p>';
+        }
+        if ($siteUrl !== '') $html .= '<p style="color:#64748b;font-size:12px">Association des Architectes de Jerba — <a href="' . $h($siteUrl) . '">' . $h($siteUrl) . '</a></p>';
+        if (email_queue_add($email, $first, strtr($subject, $vars), $html, 'members_group_email')) {
+            $queued++;
+            member_audit_log($admin, (string)$u['uid'], 'email_sent', ['subject' => $subject, 'memberName' => (string)($u['display_name'] ?? '')]);
+        } else {
+            $skipped++;
+        }
+    }
+    email_queue_schedule_flush();
+    json_response(['ok' => true, 'queued' => $queued, 'skipped' => $skipped]);
+}
+
+/* ======================================================= vérification (QR) */
+
+function member_verify_sig(string $uid): string
+{
+    global $CONFIG;
+    return substr(hash_hmac('sha256', 'aaj-verify|' . $uid, (string)($CONFIG['jwt']['secret'] ?? '')), 0, 20);
+}
+
+function member_verify_url(string $uid): string
+{
+    global $CONFIG;
+    $site = rtrim((string)($CONFIG['site']['url'] ?? ''), '/');
+    return $site . '/verifier/' . rawurlencode($uid) . '/' . member_verify_sig($uid);
+}
+
+function members_verify_link(array $u): void
+{
+    $uid = trim((string)($_GET['uid'] ?? '')) ?: (string)$u['uid'];
+    if ($uid !== (string)$u['uid'] && !is_admin($u) && !user_has_permission($u, 'members_manage')) {
+        json_error('forbidden', 'Accès refusé.', 403);
+    }
+    json_response(['url' => member_verify_url($uid)]);
+}
+
+/** Public : GET /api/verify/{uid}/{sig} — données minimales, aucune coordonnée. */
+function handle_member_verify(string $method, array $rest): void
+{
+    if ($method !== 'GET') json_error('method_not_allowed', 'GET uniquement.', 405);
+    $uid = (string)($rest[0] ?? '');
+    $sig = (string)($rest[1] ?? '');
+    rate_limit_check('member_verify', rate_limit_client_ip(), 60, 600, 'Trop de vérifications : réessayez plus tard.');
+    rate_limit_record('member_verify', rate_limit_client_ip());
+    if ($uid === '' || !hash_equals(member_verify_sig($uid), $sig)) {
+        json_response(['valid' => false]);
+    }
+    $stmt = db()->prepare('SELECT * FROM users WHERE uid = ? LIMIT 1');
+    $stmt->execute([$uid]);
+    $row = $stmt->fetch();
+    if (!$row) json_response(['valid' => false]);
+    $tz = new DateTimeZone('Africa/Tunis');
+    $year = (int)(new DateTimeImmutable('now', $tz))->format('Y');
+    $cot = member_cotisations_of($row);
+    $paidYears = [];
+    foreach ($cot as $y => $e) if (is_array($e) && !empty($e['paid'])) $paidYears[] = (int)$y;
+    rsort($paidYears);
+    $status = (string)($row['status'] ?? '');
+    $upToDate = $status === 'active' && (!cotisation_required($row) || in_array($year, $paidYears, true));
+    $paidCurrent = in_array($year, $paidYears, true);
+    json_response([
+        'valid'         => true,
+        'name'          => trim((string)($row['display_name'] ?? '')),
+        'category'      => (string)($row['category'] ?? ''),
+        'licenseNumber' => (string)($row['license_number'] ?? ''),
+        'active'        => $status === 'active',
+        'year'          => $year,
+        'paidCurrent'   => $paidCurrent,
+        'upToDate'      => $upToDate,
+        'lastPaidYear'  => $paidYears[0] ?? null,
+        'checkedAt'     => gmdate('c'),
+    ]);
 }

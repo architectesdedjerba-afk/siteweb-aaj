@@ -62,6 +62,29 @@ export interface PaymentDeclaration {
   reviewNote: string | null;
 }
 
+/** Note interne sur un adhérent (visible de la gestion uniquement). */
+export interface MemberNote {
+  uid: string;
+  note: string;
+  remindAt: string | null;
+  updatedName: string | null;
+  updatedAt: string;
+}
+
+/** Réponse publique de /api/verify/{uid}/{sig}. */
+export interface MemberVerification {
+  valid: boolean;
+  name?: string;
+  category?: string;
+  licenseNumber?: string;
+  active?: boolean;
+  year?: number;
+  paidCurrent?: boolean;
+  upToDate?: boolean;
+  lastPaidYear?: number | null;
+  checkedAt?: string;
+}
+
 export const api = {
   // ---- auth ----
   login: (email: string, password: string) =>
@@ -178,6 +201,24 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ reason }),
     }),
+  // Notes internes (gestion)
+  memberNotes: () => http<{ items: MemberNote[] }>('/members/notes'),
+  saveMemberNote: (uid: string, payload: { note: string; remindAt?: string | null }) =>
+    http<{ item: MemberNote | null }>(`/members/notes/${encodeURIComponent(uid)}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  /** E-mail groupé ({prenom} et {nom} sont remplacés pour chaque destinataire). */
+  sendGroupEmail: (payload: { uids: string[]; subject: string; body: string }) =>
+    http<{ ok: true; queued: number; skipped: number }>('/members/email', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  /** Lien public de vérification d'adhésion (QR de l'attestation). */
+  memberVerifyLink: (uid?: string) =>
+    http<{ url: string }>(`/members/verify-link${uid ? `?uid=${encodeURIComponent(uid)}` : ''}`),
+  verifyMember: (uid: string, sig: string) =>
+    http<MemberVerification>(`/verify/${encodeURIComponent(uid)}/${encodeURIComponent(sig)}`),
   sendCotisationReceipt: (uid: string, year: number) =>
     http<{ ok: true; emailSent: boolean; receiptNo: string | null }>('/members/receipt', {
       method: 'POST',

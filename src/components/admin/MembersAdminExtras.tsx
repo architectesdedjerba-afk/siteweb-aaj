@@ -856,6 +856,8 @@ const describeAudit = (a: { action: string; details: any }): string => {
       return `Cotisation ${d.year} marquée payée${d.amount ? ` (${d.amount} DT` : ''}${
         d.method ? `${d.amount ? ', ' : ' ('}${PAYMENT_METHODS[d.method] || d.method}` : ''
       }${d.amount || d.method ? ')' : ''}${d.receiptNo ? ` — reçu ${d.receiptNo}` : ''}`;
+    case 'email_sent':
+      return `E-mail envoyé : « ${d.subject || ''} »`;
     case 'cotisation_unpaid':
       return `Cotisation ${d.year} repassée « non payée »${d.receiptNo ? ` — reçu ${d.receiptNo} annulé` : ''}`;
     case 'cotisation_updated':

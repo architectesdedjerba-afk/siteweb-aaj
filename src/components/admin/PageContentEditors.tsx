@@ -9,7 +9,24 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
-import { Plus, Trash2, Save, ArrowUp, ArrowDown, ChevronDown } from 'lucide-react';
+import {
+  Plus,
+  Trash2,
+  Save,
+  ArrowUp,
+  ArrowDown,
+  ChevronDown,
+  Users,
+  UserPlus,
+  History,
+  CalendarRange,
+  Landmark,
+  Type,
+  Archive,
+  RotateCcw,
+  Check,
+  TriangleAlert,
+} from 'lucide-react';
 import {
   DEFAULT_PAGE_HOME,
   DEFAULT_PAGE_ABOUT,
@@ -1078,6 +1095,191 @@ const MandateYearChecks = ({
   );
 };
 
+// --- Éléments visuels de l'éditeur du comité ---
+const cardCls = 'rounded-xl border border-aaj-border bg-white p-5 md:p-6 space-y-5 shadow-sm';
+const actionBtnCls =
+  'inline-flex items-center gap-2 rounded border border-aaj-border bg-white px-3 py-2 text-[10px] font-black uppercase tracking-widest text-aaj-royal hover:border-aaj-royal hover:bg-aaj-soft transition-colors';
+
+const CardHeader = ({
+  icon,
+  title,
+  hint,
+  action,
+}: {
+  icon: React.ReactNode;
+  title: string;
+  hint?: string;
+  action?: React.ReactNode;
+}) => (
+  <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="flex items-center gap-3 min-w-0">
+      <span className="shrink-0 w-9 h-9 rounded-lg bg-aaj-soft text-aaj-royal grid place-items-center">{icon}</span>
+      <div className="min-w-0">
+        <h3 className={sectionTitleCls}>{title}</h3>
+        {hint && <p className="text-[10px] font-bold text-aaj-gray truncate">{hint}</p>}
+      </div>
+    </div>
+    {action}
+  </div>
+);
+
+const StatTile = ({
+  icon,
+  label,
+  value,
+  tone,
+}: {
+  icon: React.ReactNode;
+  label: string;
+  value: string;
+  tone?: 'ok' | 'warn';
+}) => (
+  <div
+    className={`rounded-xl border bg-white px-4 py-3 flex items-center gap-3 shadow-sm ${
+      tone === 'warn' ? 'border-red-200 bg-red-50/60' : 'border-aaj-border'
+    }`}
+  >
+    <span
+      className={`shrink-0 w-9 h-9 rounded-lg grid place-items-center ${
+        tone === 'warn'
+          ? 'bg-red-100 text-red-600'
+          : tone === 'ok'
+            ? 'bg-emerald-50 text-emerald-600'
+            : 'bg-aaj-soft text-aaj-royal'
+      }`}
+    >
+      {icon}
+    </span>
+    <div className="min-w-0">
+      <p className="text-[9px] font-black uppercase tracking-widest text-aaj-gray">{label}</p>
+      <p className="text-sm font-black text-aaj-dark truncate">{value}</p>
+    </div>
+  </div>
+);
+
+const IconBtn = ({
+  label,
+  onClick,
+  disabled,
+  danger,
+  className = '',
+  children,
+}: {
+  label: string;
+  onClick: (e: React.MouseEvent) => void;
+  disabled?: boolean;
+  danger?: boolean;
+  className?: string;
+  children: React.ReactNode;
+}) => (
+  <button
+    type="button"
+    aria-label={label}
+    title={label}
+    disabled={disabled}
+    onClick={onClick}
+    className={`w-8 h-8 grid place-items-center rounded text-aaj-gray transition-colors disabled:opacity-30 disabled:pointer-events-none ${
+      danger ? 'hover:bg-red-50 hover:text-red-600' : 'hover:bg-slate-100 hover:text-aaj-dark'
+    } ${className}`}
+  >
+    {children}
+  </button>
+);
+
+const TogglePill = ({
+  checked,
+  onChange,
+  label,
+  tone,
+}: {
+  checked: boolean;
+  onChange: (v: boolean) => void;
+  label: string;
+  tone?: 'ok';
+}) => (
+  <label
+    className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-[10px] font-black uppercase tracking-widest cursor-pointer select-none transition-colors ${
+      checked
+        ? tone === 'ok'
+          ? 'bg-emerald-50 border-emerald-300 text-emerald-700'
+          : 'bg-aaj-soft border-aaj-royal/40 text-aaj-royal'
+        : 'bg-white border-aaj-border text-aaj-gray hover:border-aaj-royal/40'
+    }`}
+  >
+    <input type="checkbox" className="accent-aaj-royal" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+    {label}
+  </label>
+);
+
+const EmptyState = ({ text, action, onClick }: { text: string; action?: string; onClick?: () => void }) => (
+  <div className="rounded-lg border border-dashed border-aaj-border bg-slate-50/50 px-4 py-6 text-center space-y-2">
+    <p className="text-[11px] font-bold text-aaj-gray">{text}</p>
+    {action && onClick && (
+      <button type="button" onClick={onClick} className={actionBtnCls}>
+        <Plus size={14} /> {action}
+      </button>
+    )}
+  </div>
+);
+
+// Champ « Mandat » : liste des mandats définis, ou saisie libre.
+const FREE = '__libre__';
+const MandateField = ({
+  label,
+  value,
+  onChange,
+  mandates,
+  testId,
+}: {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+  mandates: ComiteMandate[];
+  testId?: string;
+}) => {
+  const usable = mandates.filter((m) => m.years.length);
+  const known = usable.some((m) => m.label === value);
+  const [free, setFree] = useState(false);
+  if (usable.length === 0) return <Field label={label} value={value} onChange={onChange} />;
+  const showInput = free || (!known && value.trim() !== '');
+  return (
+    <div className="space-y-2">
+      <label className={labelCls}>{label}</label>
+      <select
+        value={known && !free ? value : showInput ? FREE : ''}
+        onChange={(e) => {
+          if (e.target.value === FREE) {
+            setFree(true);
+            return;
+          }
+          setFree(false);
+          onChange(e.target.value);
+        }}
+        className={inputCls}
+        data-testid={testId}
+      >
+        <option value="">Choisir un mandat…</option>
+        {usable.map((m) => (
+          <option key={m.label} value={m.label}>
+            {m.label}
+          </option>
+        ))}
+        <option value={FREE}>Autre (saisie libre)…</option>
+      </select>
+      {showInput && (
+        <input
+          type="text"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          placeholder="ex. 2024 – 2027"
+          className={inputCls}
+        />
+      )}
+    </div>
+  );
+};
+
+
 export const ComiteEditor = ({ members = [] }: { members?: any[] }) => {
   const candidates = toCandidates(members);
   const [content, setContent] = useState<PageComiteContent | null>(null);
@@ -1179,298 +1381,370 @@ export const ComiteEditor = ({ members = [] }: { members?: any[] }) => {
     });
   };
 
+  const treasurers = content.members.filter((m) => m.treasurer && m.phone.trim()).length;
+  const addMember = () =>
+    setContent({ ...content, members: [...content.members, { ...EMPTY_MEMBER }] });
+  const addMandate = () =>
+    setContent({ ...content, mandates: [...content.mandates, { label: '', years: [] }] });
+
   return (
-    <motion.div key="admin-comite" {...motionWrap} className="space-y-8">
-      <Header eyebrow="Association" title="Comité Directeur" />
-      <p className="text-xs text-aaj-gray font-medium leading-relaxed max-w-3xl">
-        À mettre à jour après chaque élection. Ces informations sont reprises
-        automatiquement sur la page « À propos », sur les écrans « Cotisation
-        requise » / « Essai 24h » (trésoriers et RIB) et dans l&apos;email de
-        rappel de cotisation.
-      </p>
+    <motion.div key="admin-comite" {...motionWrap} className="space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <Header eyebrow="Association" title="Comité Directeur" />
+        <p className="text-xs text-aaj-gray font-medium leading-relaxed max-w-2xl">
+          À mettre à jour après chaque élection. Repris automatiquement sur la page
+          d&apos;accueil, la page « À propos », les écrans « Cotisation requise » /
+          « Essai 24h » (trésoriers et RIB) et l&apos;email de rappel de cotisation.
+        </p>
+      </div>
 
-      <form onSubmit={submit} className="space-y-6 max-w-3xl">
-        <div className={sectionCls}>
-          <h3 className={sectionTitleCls}>Présentation</h3>
-          <Field label="Surtitre" value={content.eyebrow} onChange={(v) => setContent({ ...content, eyebrow: v })} />
-          <Field label="Titre" value={content.title} onChange={(v) => setContent({ ...content, title: v })} />
-          <div>
-            <Field label="Mandat (ex. 2024 – 2027)" value={content.mandate} onChange={(v) => setContent({ ...content, mandate: v })} />
-            <div className="mt-2">
-              <MandateSelect
-                mandates={content.mandates}
-                value={content.mandates.some((m) => m.label === content.mandate) ? content.mandate : ''}
-                onPick={(m) => setContent({ ...content, mandate: m.label })}
-                testId="comite-mandate-select"
-              />
-            </div>
-          </div>
-        </div>
+      {/* Indicateurs */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3" data-testid="comite-stats">
+        <StatTile icon={<Users size={16} />} label="Membres" value={String(content.members.filter((m) => m.name.trim()).length)} />
+        <StatTile
+          icon={treasurers ? <Check size={16} /> : <TriangleAlert size={16} />}
+          label="Contacts cotisation"
+          value={String(treasurers)}
+          tone={treasurers ? 'ok' : 'warn'}
+        />
+        <StatTile icon={<CalendarRange size={16} />} label="Mandat actuel" value={content.mandate || '—'} />
+        <StatTile icon={<History size={16} />} label="Anciens comités" value={String(content.history.length)} />
+      </div>
 
-        <div className={sectionCls} data-testid="comite-mandates">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h3 className={sectionTitleCls}>Mandats</h3>
-            <button
-              type="button"
-              onClick={() => setContent({ ...content, mandates: [...content.mandates, { label: '', years: [] }] })}
-              className="inline-flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-aaj-royal hover:text-aaj-dark"
-            >
-              <Plus size={14} /> Ajouter un mandat
-            </button>
-          </div>
-          <p className="text-[11px] text-aaj-gray font-medium leading-relaxed">
-            Saisissez une fois les années de chaque mandat. Il suffit ensuite de
-            choisir le mandat dans la liste « Choisir un mandat… » d&apos;un membre
-            (ou du comité) : ses années se remplissent automatiquement.
-          </p>
-          {content.mandates.length === 0 && (
-            <p className="text-[11px] uppercase tracking-widest text-aaj-gray font-bold">Aucun mandat.</p>
-          )}
-          {content.mandates.map((md, i) => {
-            const setMd = (patch: Partial<ComiteMandate>) => {
-              const ms = [...content.mandates];
-              ms[i] = { ...md, ...patch };
-              setContent({ ...content, mandates: ms });
-            };
-            return (
-              <div key={i} className="border border-aaj-border rounded p-4 space-y-3 bg-slate-50/50" data-testid="mandate-row">
-                <div className="flex items-end gap-3">
-                  <div className="flex-1">
-                    <Field
-                      label="Libellé"
-                      value={md.label}
-                      onChange={(v) => setMd({ label: v })}
-                    />
-                  </div>
-                  <button
-                    type="button"
-                    aria-label="Supprimer ce mandat"
-                    className="mb-3 text-aaj-gray hover:text-red-500"
-                    onClick={() => setContent({ ...content, mandates: content.mandates.filter((_, j) => j !== i) })}
-                  >
-                    <Trash2 size={14} />
+      <form onSubmit={submit} className="space-y-6">
+        <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_380px] gap-6 items-start">
+          {/* ---------- Colonne principale ---------- */}
+          <div className="space-y-6 min-w-0">
+            <section className={cardCls}>
+              <CardHeader
+                icon={<Users size={16} />}
+                title="Membres du comité"
+                hint={content.mandate ? `Mandat ${content.mandate}` : undefined}
+                action={
+                  <button type="button" onClick={addMember} className={actionBtnCls}>
+                    <UserPlus size={14} /> Ajouter un membre
                   </button>
-                </div>
-                <MandateYearChecks
-                  mandate=""
-                  label="Années :"
-                  years={md.years}
-                  onChange={(ys) => {
-                    const years = ys ?? [];
-                    // Libellé automatique tant qu'il n'a pas été personnalisé.
-                    const auto = !md.label.trim() || md.label === mandateLabelFromYears(md.years);
-                    setMd({ years, ...(auto ? { label: mandateLabelFromYears(years) } : {}) });
-                  }}
-                />
-              </div>
-            );
-          })}
-        </div>
-
-        <div className={sectionCls}>
-          <div className="flex items-center justify-between">
-            <h3 className={sectionTitleCls}>Membres du comité</h3>
-            <button
-              type="button"
-              onClick={() => setContent({ ...content, members: [...content.members, { ...EMPTY_MEMBER }] })}
-              className="inline-flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-aaj-royal hover:text-aaj-dark"
-            >
-              <Plus size={14} /> Ajouter un membre
-            </button>
-          </div>
-          <datalist id="comite-roles">
-            {COMITE_ROLE_SUGGESTIONS.map((r) => (
-              <option key={r} value={r} />
-            ))}
-          </datalist>
-          {content.members.length === 0 && (
-            <p className="text-[11px] uppercase tracking-widest text-aaj-gray font-bold">Aucun membre.</p>
-          )}
-          {content.members.map((m, i) => (
-            <div key={i} className="border border-aaj-border rounded p-4 space-y-3 bg-slate-50/50" data-testid="comite-member">
-              <div className="flex items-center justify-between">
-                <span className="text-[10px] font-black uppercase tracking-widest text-aaj-royal">
-                  #{i + 1} {m.treasurer ? '· Trésorier (paiement)' : ''}
-                </span>
-                <div className="flex items-center gap-3 text-aaj-gray">
-                  <button type="button" onClick={() => move(i, -1)} aria-label="Monter" className="hover:text-aaj-dark disabled:opacity-30" disabled={i === 0}>
-                    <ArrowUp size={14} />
-                  </button>
-                  <button type="button" onClick={() => move(i, 1)} aria-label="Descendre" className="hover:text-aaj-dark disabled:opacity-30" disabled={i === content.members.length - 1}>
-                    <ArrowDown size={14} />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setContent({ ...content, members: content.members.filter((_, j) => j !== i) })}
-                    aria-label="Supprimer"
-                    className="hover:text-red-500"
-                  >
-                    <Trash2 size={14} />
-                  </button>
-                </div>
-              </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <div>
-                  <label className={labelCls}>Rôle</label>
-                  <input list="comite-roles" type="text" value={m.role} onChange={(e) => setMember(i, { role: e.target.value })} className={inputCls} placeholder="Président(e)…" />
-                </div>
-                <div>
-                  <NameCombobox
-                    value={m.name}
-                    candidates={candidates}
-                    onChange={(v) => setMember(i, { name: v, uid: undefined })}
-                    onPick={(c) =>
-                      setMember(i, { name: c.name, city: c.city || m.city, phone: c.phone || m.phone, uid: c.uid })
-                    }
-                  />
-                  {m.uid && (
-                    <p className="mt-1 text-[10px] font-bold uppercase tracking-widest text-aaj-gray">
-                      Fiche adhérent — ville et téléphone repris, modifiables
-                    </p>
-                  )}
-                </div>
-                <Field label="Ville" value={m.city} onChange={(v) => setMember(i, { city: v })} />
-                <Field label="Téléphone" value={m.phone} onChange={(v) => setMember(i, { phone: v })} />
-              </div>
-              <div className="flex flex-wrap gap-6 pt-1">
-                <label className="inline-flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-aaj-dark cursor-pointer">
-                  <input type="checkbox" checked={m.treasurer} onChange={(e) => setMember(i, { treasurer: e.target.checked })} />
-                  Contact pour les cotisations
-                </label>
-                <label className="inline-flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-aaj-dark cursor-pointer">
-                  <input type="checkbox" checked={m.phonePublic} onChange={(e) => setMember(i, { phonePublic: e.target.checked })} />
-                  Téléphone visible sur la page publique
-                </label>
-              </div>
-              <MandateYearChecks
-                mandate={content.mandate}
-                mandates={content.mandates}
-                years={m.years}
-                onChange={(years) => setMember(i, { years })}
-              />
-            </div>
-          ))}
-        </div>
-
-        <div className={sectionCls} data-testid="comite-history">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h3 className={sectionTitleCls}>Anciens comités (historique public)</h3>
-            <div className="flex flex-wrap gap-4">
-              <button
-                type="button"
-                onClick={archiveCurrent}
-                className="inline-flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-aaj-royal hover:text-aaj-dark"
-              >
-                <ArrowDown size={14} /> Archiver le comité actuel
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  setContent({
-                    ...content,
-                    history: [...content.history, { mandate: '', members: [{ role: '', name: '' }] }],
-                  })
                 }
-                className="inline-flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-aaj-royal hover:text-aaj-dark"
-              >
-                <Plus size={14} /> Ajouter un ancien comité
-              </button>
-            </div>
-          </div>
-          <p className="text-[11px] text-aaj-gray font-medium leading-relaxed">
-            Affichés sur la page « À propos » (section « Les anciens comités »), du plus
-            récent au plus ancien. Après une élection : « Archiver le comité actuel »,
-            puis saisissez le nouveau comité plus haut, et enregistrez. Aucun numéro de
-            téléphone n&apos;est conservé dans l&apos;historique.
-          </p>
-          {content.history.length === 0 && (
-            <p className="text-[11px] uppercase tracking-widest text-aaj-gray font-bold">Aucun ancien comité.</p>
-          )}
-          {content.history.map((h, i) => (
-            <details key={i} className="border border-aaj-border rounded bg-slate-50/50" data-testid="comite-past">
-              <summary className="flex items-center justify-between gap-3 p-4 cursor-pointer">
-                <span className="text-xs font-black uppercase tracking-widest text-aaj-dark">
-                  {h.mandate || 'Mandat sans titre'} · {h.members.filter((m) => m.name.trim()).length} membres
-                </span>
-                <span className="flex items-center gap-3 text-aaj-gray">
-                  <button type="button" aria-label="Monter" disabled={i === 0} className="hover:text-aaj-dark disabled:opacity-30"
-                    onClick={(e) => { e.preventDefault(); const hs = [...content.history]; [hs[i - 1], hs[i]] = [hs[i], hs[i - 1]]; setContent({ ...content, history: hs }); }}>
-                    <ArrowUp size={14} />
-                  </button>
-                  <button type="button" aria-label="Descendre" disabled={i === content.history.length - 1} className="hover:text-aaj-dark disabled:opacity-30"
-                    onClick={(e) => { e.preventDefault(); const hs = [...content.history]; [hs[i + 1], hs[i]] = [hs[i], hs[i + 1]]; setContent({ ...content, history: hs }); }}>
-                    <ArrowDown size={14} />
-                  </button>
-                  <button type="button" aria-label="Supprimer ce comité" className="hover:text-red-500"
-                    onClick={(e) => {
-                      e.preventDefault();
-                      if (window.confirm(`Supprimer « ${h.mandate || 'ce comité'} » de l'historique ?`))
-                        setContent({ ...content, history: content.history.filter((_, j) => j !== i) });
-                    }}>
-                    <Trash2 size={14} />
-                  </button>
-                </span>
-              </summary>
-              <div className="p-4 pt-0 space-y-3">
-                <Field label="Mandat (ex. 2021 – 2024)" value={h.mandate} onChange={(v) => setPast(i, { mandate: v })} />
-                <MandateSelect
-                  mandates={content.mandates}
-                  value={content.mandates.some((m) => m.label === h.mandate) ? h.mandate : ''}
-                  onPick={(m) => setPast(i, { mandate: m.label })}
-                />
-                {h.members.map((pm, j) => (
-                  <div key={j} className="space-y-2 border-b border-aaj-border/60 pb-3">
-                  <div className="grid grid-cols-1 md:grid-cols-[1fr_1fr_auto] gap-3 items-end">
-                    <div>
-                      <label className={labelCls}>Rôle</label>
-                      <input list="comite-roles" type="text" value={pm.role} className={inputCls}
-                        onChange={(e) => { const ms = [...h.members]; ms[j] = { ...pm, role: e.target.value }; setPast(i, { members: ms }); }} />
+              />
+              <datalist id="comite-roles">
+                {COMITE_ROLE_SUGGESTIONS.map((r) => (
+                  <option key={r} value={r} />
+                ))}
+              </datalist>
+              {content.members.length === 0 ? (
+                <EmptyState text="Aucun membre pour l'instant." action="Ajouter le premier membre" onClick={addMember} />
+              ) : (
+                <div className="grid grid-cols-1 2xl:grid-cols-2 gap-4">
+                  {content.members.map((m, i) => (
+                    <div
+                      key={i}
+                      className={`rounded-lg border bg-white shadow-sm transition-shadow hover:shadow-md ${
+                        m.treasurer ? 'border-emerald-300' : 'border-aaj-border'
+                      }`}
+                      data-testid="comite-member"
+                    >
+                      <div className="flex items-center gap-3 px-4 py-3 border-b border-aaj-border bg-slate-50/70 rounded-t-lg">
+                        <span className="shrink-0 w-8 h-8 rounded-full bg-aaj-dark text-white grid place-items-center text-[11px] font-black">
+                          {i + 1}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <p className="text-xs font-black text-aaj-dark truncate">{m.name || 'Nouveau membre'}</p>
+                          <p className="text-[10px] font-bold uppercase tracking-widest text-aaj-royal truncate">
+                            {m.role || 'Rôle à définir'}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1 text-aaj-gray">
+                          <IconBtn label="Monter" disabled={i === 0} onClick={() => move(i, -1)}>
+                            <ArrowUp size={14} />
+                          </IconBtn>
+                          <IconBtn label="Descendre" disabled={i === content.members.length - 1} onClick={() => move(i, 1)}>
+                            <ArrowDown size={14} />
+                          </IconBtn>
+                          <IconBtn
+                            label="Supprimer"
+                            danger
+                            onClick={() => {
+                              if (!m.name.trim() || window.confirm(`Retirer « ${m.name} » du comité ?`))
+                                setContent({ ...content, members: content.members.filter((_, j) => j !== i) });
+                            }}
+                          >
+                            <Trash2 size={14} />
+                          </IconBtn>
+                        </div>
+                      </div>
+                      <div className="p-4 space-y-4">
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                          <div>
+                            <label className={labelCls}>Rôle</label>
+                            <input list="comite-roles" type="text" value={m.role} onChange={(e) => setMember(i, { role: e.target.value })} className={inputCls} placeholder="Président(e)…" />
+                          </div>
+                          <div>
+                            <NameCombobox
+                              value={m.name}
+                              candidates={candidates}
+                              onChange={(v) => setMember(i, { name: v, uid: undefined })}
+                              onPick={(c) =>
+                                setMember(i, { name: c.name, city: c.city || m.city, phone: c.phone || m.phone, uid: c.uid })
+                              }
+                            />
+                            {m.uid && (
+                              <p className="mt-1 text-[10px] font-bold text-aaj-gray">
+                                Fiche adhérent : ville et téléphone repris, modifiables.
+                              </p>
+                            )}
+                          </div>
+                          <Field label="Ville" value={m.city} onChange={(v) => setMember(i, { city: v })} />
+                          <Field label="Téléphone" value={m.phone} onChange={(v) => setMember(i, { phone: v })} />
+                        </div>
+                        <div className="flex flex-wrap gap-2">
+                          <TogglePill
+                            checked={m.treasurer}
+                            onChange={(v) => setMember(i, { treasurer: v })}
+                            tone="ok"
+                            label="Contact pour les cotisations"
+                          />
+                          <TogglePill
+                            checked={m.phonePublic}
+                            onChange={(v) => setMember(i, { phonePublic: v })}
+                            label="Téléphone visible sur la page publique"
+                          />
+                        </div>
+                        <div className="pt-3 border-t border-aaj-border/70">
+                          <MandateYearChecks
+                            mandate={content.mandate}
+                            mandates={content.mandates}
+                            years={m.years}
+                            onChange={(years) => setMember(i, { years })}
+                          />
+                        </div>
+                      </div>
                     </div>
-                    <NameCombobox
-                      value={pm.name}
-                      candidates={candidates}
-                      onChange={(v) => { const ms = [...h.members]; ms[j] = { ...pm, name: v }; setPast(i, { members: ms }); }}
-                      onPick={(c) => { const ms = [...h.members]; ms[j] = { ...pm, name: c.name }; setPast(i, { members: ms }); }}
-                    />
-                    <button type="button" aria-label="Retirer" className="mb-3 text-aaj-gray hover:text-red-500"
-                      onClick={() => setPast(i, { members: h.members.filter((_, k) => k !== j) })}>
-                      <Trash2 size={14} />
+                  ))}
+                </div>
+              )}
+            </section>
+
+            <section className={cardCls} data-testid="comite-history">
+              <CardHeader
+                icon={<History size={16} />}
+                title="Anciens comités"
+                hint="Historique public, page « À propos »"
+                action={
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" onClick={archiveCurrent} className={actionBtnCls}>
+                      <Archive size={14} /> Archiver le comité actuel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setContent({
+                          ...content,
+                          history: [...content.history, { mandate: '', members: [{ role: '', name: '' }] }],
+                        })
+                      }
+                      className={actionBtnCls}
+                    >
+                      <Plus size={14} /> Ajouter un ancien comité
                     </button>
                   </div>
-                  {(
-                    <MandateYearChecks
-                      mandate={h.mandate}
-                      mandates={content.mandates}
-                      years={pm.years}
-                      onChange={(years) => { const ms = [...h.members]; ms[j] = { ...pm, years }; setPast(i, { members: ms }); }}
-                    />
-                  )}
-                  </div>
+                }
+              />
+              <p className="text-[11px] text-aaj-gray font-medium leading-relaxed">
+                Du plus récent au plus ancien. Après une élection : « Archiver le comité
+                actuel », saisissez le nouveau comité, puis enregistrez. Aucun numéro de
+                téléphone n&apos;est conservé dans l&apos;historique.
+              </p>
+              {content.history.length === 0 && <EmptyState text="Aucun ancien comité." />}
+              <div className="space-y-3">
+                {content.history.map((h, i) => (
+                  <details key={i} className="group rounded-lg border border-aaj-border bg-white shadow-sm" data-testid="comite-past">
+                    <summary className="flex items-center gap-3 px-4 py-3 cursor-pointer list-none [&::-webkit-details-marker]:hidden">
+                      <ChevronDown size={16} className="text-aaj-gray transition-transform -rotate-90 group-open:rotate-0" />
+                      <span className="flex-1 min-w-0">
+                        <span className="block text-xs font-black uppercase tracking-widest text-aaj-dark truncate">
+                          {h.mandate || 'Mandat sans titre'}
+                        </span>
+                        <span className="block text-[10px] font-bold text-aaj-gray">
+                          {h.members.filter((m) => m.name.trim()).length} membres
+                        </span>
+                      </span>
+                      <span className="flex items-center gap-1 text-aaj-gray">
+                        <IconBtn label="Monter" disabled={i === 0}
+                          onClick={(e) => { e.preventDefault(); const hs = [...content.history]; [hs[i - 1], hs[i]] = [hs[i], hs[i - 1]]; setContent({ ...content, history: hs }); }}>
+                          <ArrowUp size={14} />
+                        </IconBtn>
+                        <IconBtn label="Descendre" disabled={i === content.history.length - 1}
+                          onClick={(e) => { e.preventDefault(); const hs = [...content.history]; [hs[i + 1], hs[i]] = [hs[i], hs[i + 1]]; setContent({ ...content, history: hs }); }}>
+                          <ArrowDown size={14} />
+                        </IconBtn>
+                        <IconBtn label="Supprimer ce comité" danger
+                          onClick={(e) => {
+                            e.preventDefault();
+                            if (window.confirm(`Supprimer « ${h.mandate || 'ce comité'} » de l'historique ?`))
+                              setContent({ ...content, history: content.history.filter((_, j) => j !== i) });
+                          }}>
+                          <Trash2 size={14} />
+                        </IconBtn>
+                      </span>
+                    </summary>
+                    <div className="px-4 pb-4 pt-1 space-y-4 border-t border-aaj-border">
+                      <div className="max-w-md pt-3">
+                        <MandateField
+                          label="Mandat"
+                          value={h.mandate}
+                          mandates={content.mandates}
+                          onChange={(v) => setPast(i, { mandate: v })}
+                        />
+                      </div>
+                      <div className="grid grid-cols-1 2xl:grid-cols-2 gap-3">
+                        {h.members.map((pm, j) => (
+                          <div key={j} className="rounded border border-aaj-border bg-slate-50/60 p-3 space-y-3">
+                            <div className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-3 items-end">
+                              <div>
+                                <label className={labelCls}>Rôle</label>
+                                <input list="comite-roles" type="text" value={pm.role} className={inputCls}
+                                  onChange={(e) => { const ms = [...h.members]; ms[j] = { ...pm, role: e.target.value }; setPast(i, { members: ms }); }} />
+                              </div>
+                              <NameCombobox
+                                value={pm.name}
+                                candidates={candidates}
+                                onChange={(v) => { const ms = [...h.members]; ms[j] = { ...pm, name: v }; setPast(i, { members: ms }); }}
+                                onPick={(c) => { const ms = [...h.members]; ms[j] = { ...pm, name: c.name }; setPast(i, { members: ms }); }}
+                              />
+                              <IconBtn label="Retirer" danger className="mb-2"
+                                onClick={() => setPast(i, { members: h.members.filter((_, k) => k !== j) })}>
+                                <Trash2 size={14} />
+                              </IconBtn>
+                            </div>
+                            <MandateYearChecks
+                              mandate={h.mandate}
+                              mandates={content.mandates}
+                              label="Années :"
+                              years={pm.years}
+                              onChange={(years) => { const ms = [...h.members]; ms[j] = { ...pm, years }; setPast(i, { members: ms }); }}
+                            />
+                          </div>
+                        ))}
+                      </div>
+                      <button type="button" onClick={() => setPast(i, { members: [...h.members, { role: '', name: '' }] })} className={actionBtnCls}>
+                        <Plus size={14} /> Ajouter une personne
+                      </button>
+                    </div>
+                  </details>
                 ))}
-                <button type="button" onClick={() => setPast(i, { members: [...h.members, { role: '', name: '' }] })}
-                  className="inline-flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-aaj-royal hover:text-aaj-dark">
-                  <Plus size={14} /> Ajouter une personne
-                </button>
               </div>
-            </details>
-          ))}
+            </section>
+          </div>
+
+          {/* ---------- Colonne latérale ---------- */}
+          <aside className="space-y-6 min-w-0">
+            <section className={cardCls}>
+              <CardHeader icon={<Type size={16} />} title="Présentation" />
+              <Field label="Surtitre" value={content.eyebrow} onChange={(v) => setContent({ ...content, eyebrow: v })} />
+              <Field label="Titre" value={content.title} onChange={(v) => setContent({ ...content, title: v })} />
+              <MandateField
+                label="Mandat actuel"
+                value={content.mandate}
+                mandates={content.mandates}
+                onChange={(v) => setContent({ ...content, mandate: v })}
+                testId="comite-mandate-select"
+              />
+            </section>
+
+            <section className={cardCls} data-testid="comite-mandates">
+              <CardHeader
+                icon={<CalendarRange size={16} />}
+                title="Mandats"
+                action={
+                  <button type="button" onClick={addMandate} className={actionBtnCls}>
+                    <Plus size={14} /> Ajouter
+                  </button>
+                }
+              />
+              <p className="text-[11px] text-aaj-gray font-medium leading-relaxed">
+                Saisissez une fois les années de chaque mandat, puis choisissez-le dans
+                « Choisir un mandat… » : les années se remplissent automatiquement.
+              </p>
+              {content.mandates.length === 0 && (
+                <EmptyState text="Aucun mandat." action="Ajouter un mandat" onClick={addMandate} />
+              )}
+              <div className="space-y-3">
+                {content.mandates.map((md, i) => {
+                  const setMd = (patch: Partial<ComiteMandate>) => {
+                    const ms = [...content.mandates];
+                    ms[i] = { ...md, ...patch };
+                    setContent({ ...content, mandates: ms });
+                  };
+                  return (
+                    <div key={i} className="rounded border border-aaj-border bg-slate-50/60 p-3 space-y-3" data-testid="mandate-row">
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="text"
+                          aria-label="Libellé du mandat"
+                          placeholder="Libellé (auto)"
+                          value={md.label}
+                          onChange={(e) => setMd({ label: e.target.value })}
+                          className={`${inputCls} bg-white`}
+                        />
+                        <IconBtn label="Supprimer ce mandat" danger
+                          onClick={() => setContent({ ...content, mandates: content.mandates.filter((_, j) => j !== i) })}>
+                          <Trash2 size={14} />
+                        </IconBtn>
+                      </div>
+                      <MandateYearChecks
+                        mandate=""
+                        label="Années :"
+                        years={md.years}
+                        onChange={(ys) => {
+                          const years = ys ?? [];
+                          // Libellé automatique tant qu'il n'a pas été personnalisé.
+                          const auto = !md.label.trim() || md.label === mandateLabelFromYears(md.years);
+                          setMd({ years, ...(auto ? { label: mandateLabelFromYears(years) } : {}) });
+                        }}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+
+            <section className={cardCls}>
+              <CardHeader icon={<Landmark size={16} />} title="Paiement de la cotisation" />
+              <Field label="Banque" value={content.bankName} onChange={(v) => setContent({ ...content, bankName: v })} />
+              <Field label="RIB" value={content.rib} onChange={(v) => setContent({ ...content, rib: v })} />
+            </section>
+          </aside>
         </div>
 
-        <div className={sectionCls}>
-          <h3 className={sectionTitleCls}>Paiement de la cotisation</h3>
-          <Field label="Banque" value={content.bankName} onChange={(v) => setContent({ ...content, bankName: v })} />
-          <Field label="RIB" value={content.rib} onChange={(v) => setContent({ ...content, rib: v })} />
-        </div>
-
-        <div className="flex items-center justify-between pt-2">
-          <button
-            type="button"
-            onClick={() => setContent(DEFAULT_PAGE_COMITE)}
-            className="text-[10px] uppercase font-black tracking-widest text-aaj-gray hover:text-aaj-royal"
-          >
-            Réinitialiser aux valeurs par défaut
-          </button>
-          <SaveButton saving={saving} banner={banner} />
+        {/* Barre d'enregistrement toujours visible */}
+        <div className="sticky bottom-0 z-20 -mx-2 px-2">
+          <div className="flex flex-wrap items-center gap-4 rounded-lg border border-aaj-border bg-white/95 backdrop-blur px-4 py-3 pr-24 shadow-lg">
+            <button
+              type="submit"
+              disabled={saving}
+              className="inline-flex items-center gap-3 bg-aaj-dark text-white px-8 py-3 rounded font-black uppercase tracking-[2px] text-[11px] hover:bg-aaj-royal transition-all disabled:opacity-60"
+            >
+              <Save size={14} /> {saving ? 'Enregistrement…' : 'Enregistrer'}
+            </button>
+            {banner && (
+              <span
+                className={`text-[11px] font-bold ${banner.type === 'success' ? 'text-emerald-700' : 'text-red-600'}`}
+                role="status"
+              >
+                {banner.text}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                if (window.confirm('Remplacer tout le contenu par les valeurs par défaut ? (non enregistré tant que vous ne cliquez pas sur Enregistrer)'))
+                  setContent(DEFAULT_PAGE_COMITE);
+              }}
+              className="ml-auto inline-flex items-center gap-2 text-[10px] uppercase font-black tracking-widest text-aaj-gray hover:text-aaj-royal"
+            >
+              <RotateCcw size={12} /> Valeurs par défaut
+            </button>
+          </div>
         </div>
       </form>
     </motion.div>

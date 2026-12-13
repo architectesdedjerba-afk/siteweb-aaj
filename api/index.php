@@ -117,6 +117,11 @@ try {
         handle_members($method, array_slice($segments, 1));
     }
 
+    if ($root === 'verify') {
+        require __DIR__ . '/endpoints/members.php';
+        handle_member_verify($method, array_slice($segments, 1));
+    }
+
     if ($root === 'calls-ai') {
         require __DIR__ . '/endpoints/calls_ai.php';
         handle_calls_ai($method, array_slice($segments, 1));

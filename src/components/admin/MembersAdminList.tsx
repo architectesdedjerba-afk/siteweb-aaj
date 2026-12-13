@@ -20,7 +20,9 @@ import {
   Download,
   Loader2,
   Mail,
+  MessageCircle,
   Pencil,
+  StickyNote,
   Undo2,
   Upload,
   Search,
@@ -49,6 +51,16 @@ import {
   YearHistory,
 } from './MembersAdminExtras';
 import type { ImportRow, PaymentInput } from './MembersAdminExtras';
+import {
+  GroupEmailModal,
+  loadPaymentInfo,
+  NoteModal,
+  ReportsPanel,
+  TemplatesPanel,
+  whatsappUrl,
+} from './MembersAdminTools';
+import type { PaymentInfo } from './MembersAdminTools';
+import type { MemberNote } from '../../lib/api';
 import { MembersImportModal } from './MembersBulkImport';
 import type { Role } from '../../types';
 
@@ -176,9 +188,25 @@ export function MembersAdminList({
   const [year, setYear] = useState(String(currentYear));
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState<string | null>(null);
-  const [view, setView] = useState<'list' | 'history' | 'duplicates' | 'journal' | 'tarifs'>(
-    'list'
-  );
+  const [view, setView] = useState<
+    'list' | 'history' | 'reports' | 'duplicates' | 'journal' | 'tarifs' | 'templates'
+  >('list');
+  const [notes, setNotes] = useState<Map<string, MemberNote>>(new Map());
+  const [noteTarget, setNoteTarget] = useState<any | null>(null);
+  const [emailTargets, setEmailTargets] = useState<any[] | null>(null);
+  const [paymentInfo, setPaymentInfo] = useState<PaymentInfo>({});
+  useEffect(() => {
+    api
+      .memberNotes()
+      .then((r) => setNotes(new Map(r.items.map((n) => [n.uid, n]))))
+      .catch(() => setNotes(new Map()));
+    void loadPaymentInfo().then(setPaymentInfo);
+  }, []);
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const noteDue = (uid: string) => {
+    const n = notes.get(uid);
+    return !!n?.remindAt && n.remindAt <= todayIso;
+  };
   const [payTargets, setPayTargets] = useState<any[] | null>(null);
   const [editTarget, setEditTarget] = useState<any | null>(null);
   const [tarifs, setTarifs] = useState<CotisationTarifs>({});
@@ -783,6 +811,25 @@ export function MembersAdminList({
     );
   };
 
+  const NoteLine = ({ uid }: { uid: string }) => {
+    const n = notes.get(uid);
+    if (!n) return null;
+    const due = noteDue(uid);
+    return (
+      <p
+        className={`mt-0.5 text-[10px] font-bold normal-case tracking-normal line-clamp-2 ${
+          due ? 'text-red-600' : 'text-aaj-royal'
+        }`}
+        title={n.note}
+      >
+        <StickyNote size={10} className="inline -mt-0.5 mr-1" />
+        {due && `Rappel ${new Date(n.remindAt!).toLocaleDateString('fr-FR')} · `}
+        {!due && n.remindAt && `${new Date(n.remindAt).toLocaleDateString('fr-FR')} · `}
+        {n.note}
+      </p>
+    );
+  };
+
   const RowActions = ({ m }: { m: any }) => (
     <div className="flex flex-wrap items-center justify-end gap-x-1">
       <button onClick={() => onEdit(m)} className={`${linkBtn} text-aaj-royal`}>
@@ -803,6 +850,26 @@ export function MembersAdminList({
         </>
       ) : (
         <>
+          <button
+            onClick={() => setNoteTarget(m)}
+            className={`${linkBtn} ${notes.has(m.uid) ? 'text-aaj-royal' : 'text-aaj-gray'} inline-flex items-center gap-1`}
+            title={
+              notes.has(m.uid) ? 'Voir / modifier la note interne' : 'Ajouter une note interne'
+            }
+          >
+            <StickyNote size={11} /> Note
+          </button>
+          {canRemind(m) && whatsappUrl(m, year, suggestedFor(m), paymentInfo) && (
+            <a
+              href={whatsappUrl(m, year, suggestedFor(m), paymentInfo)!}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={`${linkBtn} text-green-700 inline-flex items-center gap-1`}
+              title="Relancer par WhatsApp (message pré-rempli)"
+            >
+              <MessageCircle size={11} /> WhatsApp
+            </a>
+          )}
           {canRemind(m) && (
             <button
               onClick={() => sendReminder([m])}
@@ -939,15 +1006,40 @@ export function MembersAdminList({
         />
       )}
 
+      {!showArchived &&
+        (() => {
+          const due = members.filter((m) => noteDue(m.uid));
+          if (!due.length) return null;
+          return (
+            <div className="border border-red-200 bg-red-50/60 rounded px-4 py-3 flex flex-wrap items-center gap-2">
+              <span className="text-[10px] font-black uppercase tracking-widest text-red-700 mr-2 inline-flex items-center gap-1">
+                <StickyNote size={12} /> Rappels de notes ({due.length})
+              </span>
+              {due.map((m) => (
+                <button
+                  key={m.uid}
+                  onClick={() => setNoteTarget(m)}
+                  className="px-2 py-1 rounded border border-red-200 bg-white text-[10px] font-black uppercase tracking-widest text-red-700 hover:border-red-400"
+                  title={notes.get(m.uid)?.note}
+                >
+                  {m.displayName}
+                </button>
+              ))}
+            </div>
+          );
+        })()}
+
       {/* Vues */}
       <div className="flex flex-wrap gap-1 border-b border-aaj-border">
         {(
           [
             ['list', 'Liste'],
             ['history', 'Historique annuel'],
+            ['reports', 'Rapports'],
             ['duplicates', `Doublons (${duplicateGroups.length})`],
             ['journal', 'Journal'],
             ['tarifs', 'Tarifs'],
+            ['templates', 'Modèles e-mails'],
           ] as const
         ).map(([k, label]) => (
           <button
@@ -979,6 +1071,18 @@ export function MembersAdminList({
           />
         </div>
       )}
+      {view === 'reports' && (
+        <ReportsPanel
+          members={allUsers.filter(
+            (m) => !NON_MEMBER_ROLES.includes(m.role) && m.status !== 'archived'
+          )}
+          tarifs={tarifs}
+          year={year}
+          canArchive
+          onArchived={(uids) => uids.forEach((uid) => onPatched(uid, { status: 'archived' }))}
+        />
+      )}
+      {view === 'templates' && <TemplatesPanel canEdit={canManageConfig} />}
       {view === 'tarifs' && (
         <TarifsPanel
           key={JSON.stringify(tarifs)}
@@ -1118,6 +1222,18 @@ export function MembersAdminList({
                     <Bell size={12} />
                   )}
                   Relancer ({unpaidVisible.length})
+                </button>
+              )}
+              {!showArchived && filtered.length > 0 && (
+                <button
+                  onClick={() =>
+                    setEmailTargets(visibleSelected.length > 0 ? visibleSelected : filtered)
+                  }
+                  className={`${toolBtn} border-aaj-border bg-white text-aaj-dark hover:border-aaj-royal hover:text-aaj-royal`}
+                  title="Écrire un e-mail à la sélection, sinon à la liste filtrée"
+                >
+                  <Mail size={12} /> E-mail (
+                  {visibleSelected.length > 0 ? visibleSelected.length : filtered.length})
                 </button>
               )}
               {!showArchived && (
@@ -1268,6 +1384,7 @@ export function MembersAdminList({
                     <p className="text-[10px] text-aaj-gray font-bold uppercase tracking-widest break-all">
                       {m.email}
                     </p>
+                    <NoteLine uid={m.uid} />
                     {(m.mobile || m.phone) && (
                       <p className="text-[11px] font-bold text-aaj-dark">{m.mobile || m.phone}</p>
                     )}
@@ -1396,6 +1513,7 @@ export function MembersAdminList({
                             <p className="text-[10px] text-aaj-gray font-bold uppercase tracking-widest">
                               {m.email}
                             </p>
+                            <NoteLine uid={m.uid} />
                             <div className="flex flex-wrap gap-1.5 mt-1 empty:hidden">
                               <StatusBadge m={m} />
                               <TrialBadge m={m} />
@@ -1487,6 +1605,32 @@ export function MembersAdminList({
             const m = editTarget;
             setEditTarget(null);
             void applyCorrection(m, p);
+          }}
+        />
+      )}
+      {noteTarget && (
+        <NoteModal
+          member={noteTarget}
+          note={notes.get(noteTarget.uid)}
+          onCancel={() => setNoteTarget(null)}
+          onSaved={(n) => {
+            setNotes((prev) => {
+              const next = new Map(prev);
+              if (n) next.set(noteTarget.uid, n);
+              else next.delete(noteTarget.uid);
+              return next;
+            });
+            setNoteTarget(null);
+          }}
+        />
+      )}
+      {emailTargets && (
+        <GroupEmailModal
+          recipients={emailTargets}
+          onCancel={() => setEmailTargets(null)}
+          onSent={(q) => {
+            setEmailTargets(null);
+            alert(`${q} e-mail(s) en cours d'envoi.`);
           }}
         />
       )}
