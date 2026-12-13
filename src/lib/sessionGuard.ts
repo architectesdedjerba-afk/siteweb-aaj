@@ -8,9 +8,11 @@
  *   (notifications, compteurs) ne comptent pas comme de l'activité. Tant que
  *   le membre est actif, la session est prolongée côté serveur via
  *   POST /auth/refresh (au plus une fois par minute, partagé entre onglets).
- * - Application mobile : la session reste ouverte, mais un seul téléphone à la
- *   fois. À chaque retour dans l'application (et régulièrement), on vérifie
- *   auprès du serveur que ce téléphone est toujours celui qui est connecté.
+ * - Application mobile : la session reste ouverte, un seul téléphone à la fois
+ *   (le premier connecté garde la session ; le serveur refuse les autres).
+ *   À chaque retour dans l'application (et régulièrement), on vérifie auprès
+ *   du serveur que ce téléphone est toujours enregistré (un admin peut le
+ *   libérer avec « Déconnecter partout »).
  */
 
 import { useEffect } from 'react';
@@ -61,8 +63,8 @@ export function consumeLogoutReason(): string | null {
 }
 
 function messageFor(reason: string): string {
-  if (reason === 'session_replaced') {
-    return 'Votre compte a été connecté sur un autre téléphone. Vous avez été déconnecté de celui-ci.';
+  if (reason === 'device_released') {
+    return 'Ce téléphone a été déconnecté de votre compte. Veuillez vous reconnecter.';
   }
   return 'Votre session a expiré après 30 minutes d’inactivité. Veuillez vous reconnecter.';
 }

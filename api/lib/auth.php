@@ -36,13 +36,13 @@ function current_user(): ?array
         $cache = false;
         return null;
     }
-    // Application mobile : un seul téléphone connecté à la fois. Chaque
-    // connexion depuis l'application remplace users.app_session_id ; le jeton
-    // de l'ancien téléphone ne correspond plus et il est déconnecté.
+    // Application mobile : un seul téléphone connecté à la fois. Le jeton doit
+    // correspondre au téléphone enregistré dans users.app_session_id (libéré
+    // à la déconnexion, ou par un admin via « Déconnecter partout »).
     $kind = (string)($payload['kind'] ?? '');
     if ($kind === 'app' && array_key_exists('app_session_id', $user)
         && !hash_equals((string)($user['app_session_id'] ?? ''), (string)($payload['asid'] ?? ''))) {
-        $GLOBALS['auth_reject_reason'] = 'session_replaced';
+        $GLOBALS['auth_reject_reason'] = 'device_released';
         $cache = false;
         return null;
     }
@@ -113,8 +113,11 @@ function session_app_ttl_seconds(): int
 
 /**
  * Ouvre (ou prolonge) la session du membre et pose le cookie.
- * $newDevice : depuis l'application, attribue un nouvel identifiant de
- * téléphone, ce qui déconnecte le téléphone précédent.
+ *
+ * Depuis l'application, $newDevice réserve le compte pour ce téléphone :
+ * c'est le premier téléphone connecté qui garde la session. Tant qu'il ne
+ * s'est pas déconnecté (ou que sa session n'a pas expiré), un autre
+ * téléphone est refusé (erreur 409 device_already_connected).
  */
 function auth_open_session(array $user, array $claims = [], bool $newDevice = true): string
 {
@@ -124,19 +127,37 @@ function auth_open_session(array $user, array $claims = [], bool $newDevice = tr
         'ep'    => (int)($user['session_epoch'] ?? 0),
     ];
     if (is_app_request()) {
-        $asid = (string)($claims['asid'] ?? '');
-        if ($newDevice || $asid === '') {
-            $asid = bin2hex(random_bytes(16));
-            try {
-                db()->prepare('UPDATE users SET app_session_id = ? WHERE uid = ?')
-                    ->execute([$asid, $user['uid']]);
-            } catch (Throwable $e) {
-                // Colonne pas encore créée (migration 029) : la session marche,
-                // seule la règle « un seul téléphone » attend la migration.
-                error_log('[auth] app_session_id: ' . $e->getMessage());
-            }
-        }
         $ttl = session_app_ttl_seconds();
+        $now = gmdate('Y-m-d H:i:s');
+        $until = gmdate('Y-m-d H:i:s', time() + $ttl);
+        $asid = (string)($claims['asid'] ?? '');
+        try {
+            if ($newDevice || $asid === '') {
+                $asid = bin2hex(random_bytes(16));
+                $stmt = db()->prepare(
+                    'UPDATE users SET app_session_id = ?, app_session_expires_at = ?
+                      WHERE uid = ?
+                        AND (app_session_id IS NULL OR app_session_id = \'\'
+                             OR app_session_expires_at IS NULL OR app_session_expires_at <= ?)'
+                );
+                $stmt->execute([$asid, $until, $user['uid'], $now]);
+                if ($stmt->rowCount() === 0) {
+                    json_error(
+                        'device_already_connected',
+                        'Votre compte est déjà connecté sur un autre téléphone. '
+                        . 'Déconnectez-vous d\'abord de ce téléphone pour vous connecter ici.',
+                        409
+                    );
+                }
+            } else {
+                db()->prepare('UPDATE users SET app_session_expires_at = ? WHERE uid = ? AND app_session_id = ?')
+                    ->execute([$until, $user['uid'], $asid]);
+            }
+        } catch (PDOException $e) {
+            // Colonnes pas encore créées (migration 029) : la session marche,
+            // seule la règle « un seul téléphone » attend la migration.
+            error_log('[auth] app_session: ' . $e->getMessage());
+        }
         $claims = array_merge($claims, ['kind' => 'app', 'asid' => $asid]);
     } else {
         $ttl = session_web_idle_seconds();
@@ -146,6 +167,22 @@ function auth_open_session(array $user, array $claims = [], bool $newDevice = tr
     $token = jwt_sign(array_merge($base, $claims, ['iat' => time(), 'exp' => time() + $ttl]));
     jwt_cookie_set($token, $ttl);
     return $token;
+}
+
+/** Libère le téléphone du membre (déconnexion depuis l'application, ou par un admin). */
+function auth_release_app_device(string $uid, ?string $asid = null): void
+{
+    try {
+        if ($asid === null) {
+            db()->prepare('UPDATE users SET app_session_id = NULL, app_session_expires_at = NULL WHERE uid = ?')
+                ->execute([$uid]);
+        } else {
+            db()->prepare('UPDATE users SET app_session_id = NULL, app_session_expires_at = NULL WHERE uid = ? AND app_session_id = ?')
+                ->execute([$uid, $asid]);
+        }
+    } catch (PDOException $e) {
+        error_log('[auth] app_session release: ' . $e->getMessage());
+    }
 }
 
 /** Rôles qui ne paient pas de cotisation (et ne sont jamais bloqués). */

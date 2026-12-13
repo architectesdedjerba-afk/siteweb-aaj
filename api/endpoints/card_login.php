@@ -746,12 +746,15 @@ function card_admin_card(array $actor): void
             // Card lost: refuse it and log the member out everywhere.
             $pdo->prepare('UPDATE users SET card_revoked_at = UTC_TIMESTAMP(), session_epoch = session_epoch + 1 WHERE uid = ?')
                 ->execute([$uid]);
+            auth_release_app_device($uid);
             break;
         case 'restore':
             $pdo->prepare('UPDATE users SET card_revoked_at = NULL WHERE uid = ?')->execute([$uid]);
             break;
         case 'logout':
             $pdo->prepare('UPDATE users SET session_epoch = session_epoch + 1 WHERE uid = ?')->execute([$uid]);
+            // Libère aussi le téléphone (perdu, changé) pour en connecter un autre.
+            auth_release_app_device($uid);
             break;
         case 'validity':
             $v = trim((string)($body['validity'] ?? ''));

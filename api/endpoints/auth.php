@@ -88,6 +88,13 @@ function auth_login(): void
 
 function auth_logout(): void
 {
+    // Déconnexion depuis l'application : libère le téléphone, pour qu'un
+    // autre téléphone puisse se connecter.
+    $user = current_user();
+    $payload = $GLOBALS['auth_token_payload'] ?? [];
+    if ($user && ($payload['kind'] ?? '') === 'app' && !empty($payload['asid'])) {
+        auth_release_app_device((string)$user['uid'], (string)$payload['asid']);
+    }
     jwt_cookie_clear();
     json_response(['ok' => true]);
 }
@@ -97,7 +104,7 @@ function auth_logout(): void
  * (souris, clavier, toucher) : les requêtes automatiques (notifications,
  * compteurs) n'appellent pas cette route et ne prolongent donc pas une
  * session PC inactive. Dans l'application, vérifie aussi que ce téléphone
- * est toujours celui qui est connecté.
+ * est toujours celui qui est enregistré pour le compte.
  */
 function auth_refresh(): void
 {
