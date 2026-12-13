@@ -62,7 +62,7 @@ const inputCls =
   'w-full px-3 py-2.5 border border-aaj-border rounded text-sm font-bold bg-white focus:outline-none focus:ring-2 focus:ring-aaj-royal/30 focus:border-aaj-royal';
 const labelCls = 'block text-[10px] font-black uppercase tracking-widest text-aaj-gray mb-1';
 
-function Modal({
+export function Modal({
   title,
   onClose,
   children,
