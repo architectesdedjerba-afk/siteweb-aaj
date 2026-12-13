@@ -172,7 +172,7 @@ export function MembersImportModal({
 
   const edit = (c: Candidate): RowEdit =>
     edits[c.key] || {
-      checked: false,
+      checked: c.preselected && !c.member,
       firstName: c.firstName,
       lastName: c.lastName,
       email: c.emails[0] || '',
@@ -396,9 +396,10 @@ export function MembersImportModal({
         <p className="text-xs text-aaj-gray font-bold leading-relaxed">
           Ajoutez un ou plusieurs fichiers Excel (.xlsx, tous les onglets sont lus) ou CSV. Colonnes
           reconnues : Nom et prénom (ou Nom + Prénom), E-mail, GSM, Date de naissance, Ville,
-          Adresse, Montant. Les personnes présentes dans plusieurs onglets sont regroupées, puis
-          comparées aux comptes du site par e-mail, puis par nom (orthographes proches comprises).
-          Rien n&apos;est créé avant votre confirmation.
+          Adresse, Montant, et « À importer » (seules les lignes cochées sont reprises, déjà cochées
+          ici). Les personnes présentes dans plusieurs onglets sont regroupées, puis comparées aux
+          comptes du site par e-mail, puis par nom (orthographes proches comprises). Rien n&apos;est
+          créé avant votre confirmation.
         </p>
 
         <label className="flex items-center justify-center gap-3 border-2 border-dashed border-aaj-border rounded p-5 cursor-pointer hover:border-aaj-royal">

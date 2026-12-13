@@ -199,7 +199,8 @@ export type ImportColumn =
   | 'birthDate'
   | 'city'
   | 'address'
-  | 'amount';
+  | 'amount'
+  | 'selected';
 
 export const COLUMN_LABELS: Record<ImportColumn, string> = {
   name: 'Nom et prénom',
@@ -211,12 +212,14 @@ export const COLUMN_LABELS: Record<ImportColumn, string> = {
   city: 'Ville',
   address: 'Adresse',
   amount: 'Montant',
+  selected: 'À importer (case cochée)',
 };
 
 export const guessImportColumn = (header: unknown): ImportColumn | null => {
   const h = normText(header);
   if (!h) return null;
   if (/mail/.test(h)) return 'email';
+  if (/^(a )?(importer|ajouter|valider)\b/.test(h)) return 'selected';
   if (/nom et prenom|nom prenom|prenom et nom|prenom nom|nom complet/.test(h)) return 'name';
   if (/prenom/.test(h)) return 'firstName';
   if (/naissance|ne le|date nais/.test(h)) return 'birthDate';
@@ -242,6 +245,8 @@ export interface SourceRow {
   city: string;
   address: string;
   amount?: number;
+  /** Ligne cochée dans une colonne « À importer » du fichier. */
+  preselected: boolean;
 }
 
 export interface SheetReadResult {
@@ -249,6 +254,11 @@ export interface SheetReadResult {
   columns: Partial<Record<ImportColumn, string>>;
   error?: string;
 }
+
+const isChecked = (v: unknown): boolean =>
+  v === true ||
+  (typeof v === 'number' && v > 0) ||
+  ['oui', 'o', 'x', 'ok', 'true', 'vrai', '1', 'yes'].includes(normText(v));
 
 /** Lit un onglet : repère la ligne d'en-têtes puis chaque ligne de membre. */
 export const readMemberSheet = (table: unknown[][], source: string): SheetReadResult => {
@@ -258,7 +268,10 @@ export const readMemberSheet = (table: unknown[][], source: string): SheetReadRe
     const m: Partial<Record<ImportColumn, number>> = {};
     (table[i] || []).forEach((cell, j) => {
       const k = guessImportColumn(cell);
-      if (k && m[k] === undefined) m[k] = j;
+      if (!k) return;
+      // Une colonne GSM / mobile l'emporte sur une colonne « Téléphone » (fixe).
+      const isMobile = k === 'phone' && /gsm|mobile|portable/.test(normText(cell));
+      if (m[k] === undefined || isMobile) m[k] = j;
     });
     const hasName = m.name !== undefined || m.lastName !== undefined;
     if (hasName && Object.keys(m).length >= 1) {
@@ -283,6 +296,9 @@ export const readMemberSheet = (table: unknown[][], source: string): SheetReadRe
   const rows: SourceRow[] = [];
   table.slice(headerIdx + 1).forEach((r, i) => {
     if (!r) return;
+    // Colonne « À importer » : seules les lignes cochées sont reprises.
+    const sel = cell(r, 'selected');
+    if (map.selected !== undefined && !isChecked(sel)) return;
     let fullName = String(cell(r, 'name') ?? '').trim();
     let firstName = String(cell(r, 'firstName') ?? '').trim();
     let lastName = String(cell(r, 'lastName') ?? '').trim();
@@ -313,6 +329,7 @@ export const readMemberSheet = (table: unknown[][], source: string): SheetReadRe
       city: String(cell(r, 'city') ?? '').trim(),
       address: String(cell(r, 'address') ?? '').trim(),
       amount: Number.isFinite(amountNum) && amountNum > 0 ? amountNum : undefined,
+      preselected: map.selected !== undefined,
     });
   });
   return { rows, columns };
@@ -333,6 +350,7 @@ export interface Candidate {
   city: string;
   address: string;
   amount?: number;
+  preselected: boolean;
   sources: string[];
   /** Compte du site correspondant, s'il y en a un. */
   member: any | null;
@@ -369,6 +387,7 @@ export const mergeSourceRows = (rows: SourceRow[]): Omit<Candidate, 'member' | '
         city: r.city,
         address: r.address,
         amount: r.amount,
+        preselected: r.preselected,
         sources: [label],
       });
       continue;
@@ -380,6 +399,7 @@ export const mergeSourceRows = (rows: SourceRow[]): Omit<Candidate, 'member' | '
     same.city = fill(same.city, r.city);
     same.address = fill(same.address, r.address);
     if (same.amount === undefined) same.amount = r.amount;
+    same.preselected = same.preselected || r.preselected;
     // Garde la graphie « NOM Prénom » quand elle existe.
     if (!/\p{Lu}{2,}/u.test(same.fullName) && /\p{Lu}{2,}/u.test(r.fullName)) {
       same.fullName = r.fullName;
