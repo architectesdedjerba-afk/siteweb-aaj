@@ -48,12 +48,14 @@ import {
   downloadBlob,
   ensureCssFonts,
   fontsOf,
+  imageBackground,
   layoutCard,
   loadCardTemplate,
   normalizeValidity,
   saveCardTemplate,
   type CardFont,
   type CardTemplate,
+  type ExtraText,
   type PrintCard,
   type TextEl,
   type TextKey,
@@ -97,8 +99,9 @@ export function CardPreview({
   const { w, h } = cardSize(t.orientation);
   // fontsReady : recalculer les mesures une fois les polices chargées.
   const L = useMemo(() => layoutCard(t, card, canvasMeasure), [t, card, fontsReady]); // eslint-disable-line react-hooks/exhaustive-deps
-  const img = side === 'front' ? t.frontUrl : t.backUrl;
+  const img = side === 'front' ? (imageBackground(t) ? t.frontUrl : null) : t.backUrl;
   const clipId = useMemo(() => `card-clip-${Math.random().toString(36).slice(2)}`, []);
+  const gradId = `${clipId}-g`;
   const scale = width / w;
   return (
     <svg
@@ -111,9 +114,15 @@ export function CardPreview({
     >
       <defs>
         <clipPath id={clipId}><rect width={w} height={h} rx={3.18} /></clipPath>
+        {t.bgColor2 && (
+          <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0" stopColor={t.bgColor} />
+            <stop offset="1" stopColor={t.bgColor2} />
+          </linearGradient>
+        )}
       </defs>
       <g clipPath={`url(#${clipId})`}>
-        <rect width={w} height={h} fill={t.bgColor} />
+        <rect width={w} height={h} fill={t.bgColor2 ? `url(#${gradId})` : t.bgColor} />
         {img && <image href={img} x={0} y={0} width={w} height={h} preserveAspectRatio="none" />}
         {side === 'front' && (
           <>
@@ -214,13 +223,13 @@ function TemplateEditor({
         sourceId: source.id, sourceUrl: source.url,
         backId: back ? back.id : cur.backId, backUrl: back ? back.url : cur.backUrl,
       }));
-      toast.success('Modèle analysé : la carte est adaptée. Vérifiez l\'aperçu puis enregistrez.');
+      toast.success('Paramètres de la carte relevés : la carte est redessinée. Vérifiez l\'aperçu puis enregistrez.');
     } catch (err: any) {
       toast.error(`${err?.message || 'Analyse impossible.'} Import simple sans adaptation automatique.`);
       setProgress('Import simple…');
       const { blob, orientation } = await plainImport(file);
       const front = await uploadPng(blob, 'carte-aaj-recto.png');
-      setTemplate((cur) => ({ ...cur, orientation, frontId: front.id, frontUrl: front.url, analysis: null }));
+      setTemplate((cur) => ({ ...cur, orientation, frontId: front.id, frontUrl: front.url, useImage: true, analysis: null }));
     }
   };
 
@@ -266,6 +275,40 @@ function TemplateEditor({
 
   const setEl = (key: TextKey, patch: Partial<TextEl>) =>
     setTemplate((c) => ({ ...c, [key]: { ...c[key], ...patch } }));
+  const setExtra = (i: number, patch: Partial<ExtraText>) =>
+    setTemplate((c) => ({ ...c, extras: c.extras.map((e, j) => (j === i ? { ...e, ...patch } : e)) }));
+  const addExtra = () =>
+    setTemplate((c) => {
+      const { w, h } = cardSize(c.orientation);
+      return { ...c, extras: [...c.extras, { ...c.name, x: w / 2, y: h - 6, size: 7, spacing: 0, weight: 'bold', align: 'center', color: null, font: null, show: true, text: 'CARTE ADHÉRENT', inBackground: true }] };
+    });
+
+  /** Cellules communes d'une ligne de texte (position, corps, police…). */
+  const textCells = (el: TextEl, set: (p: Partial<TextEl>) => void) => (
+    <>
+      <td className="pr-2"><input type="checkbox" checked={el.show} onChange={(e) => set({ show: e.target.checked })} /></td>
+      <td className="pr-2"><NumberCell value={el.x} onChange={(n) => set({ x: n })} /></td>
+      <td className="pr-2"><NumberCell value={el.y} onChange={(n) => set({ y: n })} /></td>
+      <td className="pr-2"><NumberCell value={el.size} step={0.5} onChange={(n) => set({ size: Math.max(2, n) })} /></td>
+      <td className="pr-2"><NumberCell value={el.spacing} step={0.05} onChange={(n) => set({ spacing: n })} /></td>
+      <td className="pr-2">
+        <select value={el.font ?? ''} onChange={(e) => set({ font: (e.target.value || null) as CardFont | null })} className={cellInput}>
+          <option value="">(générale)</option>{fontOptions}
+        </select>
+      </td>
+      <td className="pr-2">
+        <select value={el.weight} onChange={(e) => set({ weight: e.target.value as TextEl['weight'] })} className={cellInput}>
+          <option value="normal">Normal</option><option value="bold">Gras</option><option value="extrabold">Extra-gras</option>
+        </select>
+      </td>
+      <td className="pr-2">
+        <select value={el.align} onChange={(e) => set({ align: e.target.value as TextEl['align'] })} className={cellInput}>
+          <option value="left">Gauche</option><option value="center">Centre</option><option value="right">Droite</option>
+        </select>
+      </td>
+      <td><ColorCell value={el.color} fallback={t.textColor} onChange={(c) => set({ color: c })} /></td>
+    </>
+  );
   const setQr = (patch: Partial<CardTemplate['qr']>) => setTemplate((c) => ({ ...c, qr: { ...c.qr, ...patch } }));
 
   const sideRow = (side: 'front' | 'back', label: string) => {
@@ -290,13 +333,14 @@ function TemplateEditor({
         {has && (
           <button type="button" disabled={busy !== null}
             onClick={() => setTemplate((cur) => (side === 'front'
-              ? { ...cur, frontId: null, frontUrl: null }
+              ? { ...cur, frontId: null, frontUrl: null, useImage: false }
               : { ...cur, backId: null, backUrl: null }))}
             className={`${btn} border border-aaj-border hover:bg-red-50 text-red-700`}>
             <X size={14} /> Retirer
           </button>
         )}
-        {!has && <span className="text-xs text-aaj-gray">{side === 'front' ? 'gabarit par défaut (bleu marine)' : 'aucun verso'}</span>}
+        {!has && <span className="text-xs text-aaj-gray">{side === 'front' ? (t.sourceUrl ? 'paramètres relevés, sans image de fond' : 'gabarit par défaut (bleu marine)') : 'aucun verso'}</span>}
+        {has && side === 'front' && <span className="text-xs text-aaj-gray">{imageBackground(t) ? 'image utilisée comme fond' : 'paramètres relevés, carte redessinée'}</span>}
       </div>
     );
   };
@@ -308,10 +352,11 @@ function TemplateEditor({
       <p className="text-xs text-aaj-gray max-w-3xl leading-relaxed">
         <Sparkles size={12} className="inline mr-1 text-aaj-royal" />
         Importez la carte actuellement utilisée (PDF du graphiste, image ou même photo). Le générateur
-        l&apos;analyse automatiquement : il détoure et redresse la carte, détecte le format, la position,
-        la police, la taille, l&apos;espacement et la couleur de chaque élément, puis efface les données
-        d&apos;exemple pour réutiliser le fond. Un PDF de 2 pages donne aussi le verso. Les images restent
-        privées (administrateurs).
+        l&apos;analyse automatiquement : il détoure et redresse la carte, puis relève le format, le fond,
+        la position, la police, la taille, l&apos;espacement et la couleur de chaque élément ainsi que les
+        textes fixes. La carte est ensuite <b>entièrement redessinée</b> en vectoriel avec ces paramètres ;
+        l&apos;image importée ne sert de fond que si vous le demandez. Les images restent privées
+        (administrateurs).
       </p>
       <div className="space-y-2">
         {sideRow('front', 'Recto')}
@@ -355,11 +400,24 @@ function TemplateEditor({
           </span>
         </label>
         <label className="text-xs text-aaj-gray">
-          Fond / fond perdu
+          Fond{t.bgColor2 ? ' (dégradé haut → bas)' : ''}
           <span className="flex items-center gap-2 mt-1">
             <input type="color" value={t.bgColor} onChange={(e) => setTemplate((c) => ({ ...c, bgColor: e.target.value.toUpperCase() }))} className="w-9 h-9 border border-aaj-border rounded" />
-            <span className="font-mono">{t.bgColor}</span>
+            {t.bgColor2 && (
+              <input type="color" value={t.bgColor2} onChange={(e) => setTemplate((c) => ({ ...c, bgColor2: e.target.value.toUpperCase() }))} className="w-9 h-9 border border-aaj-border rounded" />
+            )}
+            <label className="flex items-center gap-1">
+              <input type="checkbox" checked={!!t.bgColor2}
+                onChange={(e) => setTemplate((c) => ({ ...c, bgColor2: e.target.checked ? c.bgColor : null }))} />
+              dégradé
+            </label>
           </span>
+        </label>
+        <label className={`flex items-center gap-2 text-xs pb-2 ${t.frontUrl ? 'text-aaj-gray' : 'text-slate-300'}`}
+          title="Sinon la carte importée sert seulement à relever les paramètres et tout est redessiné.">
+          <input type="checkbox" disabled={!t.frontUrl} checked={imageBackground(t)}
+            onChange={(e) => setTemplate((c) => ({ ...c, useImage: e.target.checked }))} />
+          Utiliser l&apos;image importée comme fond
         </label>
         <button type="button" onClick={() => setShowFine((s) => !s)} className={`${btn} border border-aaj-border hover:bg-slate-50`}>
           Réglages fins {showFine ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
@@ -388,30 +446,22 @@ function TemplateEditor({
                           className={`${cellInput} w-28`} title={TEXT_LABELS[k]} />
                       ) : TEXT_LABELS[k]}
                     </td>
-                    <td className="pr-2"><input type="checkbox" checked={el.show} onChange={(e) => setEl(k, { show: e.target.checked })} /></td>
-                    <td className="pr-2"><NumberCell value={el.x} onChange={(n) => setEl(k, { x: n })} /></td>
-                    <td className="pr-2"><NumberCell value={el.y} onChange={(n) => setEl(k, { y: n })} /></td>
-                    <td className="pr-2"><NumberCell value={el.size} step={0.5} onChange={(n) => setEl(k, { size: Math.max(2, n) })} /></td>
-                    <td className="pr-2"><NumberCell value={el.spacing} step={0.05} onChange={(n) => setEl(k, { spacing: n })} /></td>
-                    <td className="pr-2">
-                      <select value={el.font ?? ''} onChange={(e) => setEl(k, { font: (e.target.value || null) as CardFont | null })} className={cellInput}>
-                        <option value="">(générale)</option>{fontOptions}
-                      </select>
-                    </td>
-                    <td className="pr-2">
-                      <select value={el.weight} onChange={(e) => setEl(k, { weight: e.target.value as TextEl['weight'] })} className={cellInput}>
-                        <option value="normal">Normal</option><option value="bold">Gras</option><option value="extrabold">Extra-gras</option>
-                      </select>
-                    </td>
-                    <td className="pr-2">
-                      <select value={el.align} onChange={(e) => setEl(k, { align: e.target.value as TextEl['align'] })} className={cellInput}>
-                        <option value="left">Gauche</option><option value="center">Centre</option><option value="right">Droite</option>
-                      </select>
-                    </td>
-                    <td><ColorCell value={el.color} fallback={t.textColor} onChange={(c) => setEl(k, { color: c })} /></td>
+                    {textCells(el, (patch) => setEl(k, patch))}
                   </tr>
                 );
               })}
+              {t.extras.map((ex, i) => (
+                <tr key={`x${i}`} className="border-t border-aaj-border">
+                  <td className="pr-2 py-1 whitespace-nowrap">
+                    <span className="flex items-center gap-1">
+                      <input value={ex.text} onChange={(e) => setExtra(i, { text: e.target.value })} className={`${cellInput} w-28`} title="Texte fixe" />
+                      <button type="button" onClick={() => setTemplate((c) => ({ ...c, extras: c.extras.filter((_, j) => j !== i) }))}
+                        className="text-aaj-gray hover:text-red-700" title="Supprimer ce texte"><X size={12} /></button>
+                    </span>
+                  </td>
+                  {textCells(ex, (patch) => setExtra(i, patch))}
+                </tr>
+              ))}
               <tr className="border-t border-aaj-border">
                 <td className="pr-2 py-1 font-bold text-aaj-dark">QR code</td>
                 <td className="pr-2"><input type="checkbox" checked={t.qr.show} onChange={(e) => setQr({ show: e.target.checked })} /></td>
@@ -433,7 +483,11 @@ function TemplateEditor({
               </tr>
             </tbody>
           </table>
+          <button type="button" onClick={addExtra} className={`${btn} border border-aaj-border hover:bg-slate-50 mt-2`}>
+            + Texte fixe
+          </button>
           <p className="text-[11px] text-aaj-gray mt-2">
+            Textes fixes et intitulés : redessinés, sauf quand l&apos;image importée sert de fond (ils y figurent déjà).
             X : centre, bord gauche ou bord droit selon l&apos;alignement. Ligne de base : bas des capitales.
             Le QR code se règle par son centre (X), son haut et son côté. Un nom trop long est réduit puis passe sur deux lignes.
           </p>
@@ -447,7 +501,7 @@ function TemplateEditor({
           Enregistrer le modèle
         </button>
         <button type="button"
-          onClick={() => setTemplate((c) => ({ ...cloneTemplate(DEFAULT_TEMPLATE), frontId: c.frontId, frontUrl: c.frontUrl, backId: c.backId, backUrl: c.backUrl, sourceId: c.sourceId, sourceUrl: c.sourceUrl, analysis: c.analysis }))}
+          onClick={() => setTemplate((c) => ({ ...cloneTemplate(DEFAULT_TEMPLATE), frontId: c.frontId, frontUrl: c.frontUrl, backId: c.backId, backUrl: c.backUrl, sourceId: c.sourceId, sourceUrl: c.sourceUrl, analysis: c.analysis, useImage: false }))}
           className={`${btn} border border-aaj-border hover:bg-slate-50`}>
           <Undo2 size={14} /> Réglages par défaut
         </button>

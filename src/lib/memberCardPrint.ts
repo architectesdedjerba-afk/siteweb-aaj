@@ -78,6 +78,13 @@ export interface TextEl {
   weight: CardWeight;
   color: string | null;
   align: CardAlign;
+  /** Déjà imprimé sur l'image de fond importée : pas redessiné quand elle sert de fond. */
+  inBackground?: boolean;
+}
+
+/** Texte fixe relevé sur la carte importée (association, « CARTE ADHÉRENT »…). */
+export interface ExtraText extends TextEl {
+  text: string;
 }
 
 export interface QrEl {
@@ -105,8 +112,16 @@ export interface CardTemplate {
   /** Image importée d'origine (pour relancer l'analyse). */
   sourceId: string | null;
   sourceUrl: string | null;
-  /** Couleur du fond perdu (et du fond sans image). */
+  /**
+   * true : l'image importée (nettoyée) sert de fond. false (par défaut) : la
+   * carte importée ne sert qu'à relever les paramètres, le fond est redessiné
+   * (couleur ou dégradé détectés) et tout est vectoriel.
+   */
+  useImage: boolean;
+  /** Couleur du fond (et du fond perdu). */
   bgColor: string;
+  /** Si renseignée : dégradé vertical de bgColor (haut) à bgColor2 (bas). */
+  bgColor2: string | null;
   textColor: string;
   font: CardFont;
   name: TextEl;
@@ -117,6 +132,8 @@ export interface CardTemplate {
   qr: QrEl;
   matLabelText: string;
   valLabelText: string;
+  /** Textes fixes de la carte, redessinés quand l'image ne sert pas de fond. */
+  extras: ExtraText[];
   /** Résumé de la dernière analyse automatique. */
   analysis: { summary: string; isPhoto: boolean; model: string; at: string; notes: string[] } | null;
 }
@@ -152,7 +169,9 @@ export const DEFAULT_TEMPLATE: CardTemplate = {
   backUrl: null,
   sourceId: null,
   sourceUrl: null,
+  useImage: false,
   bgColor: '#0B1F3A',
+  bgColor2: null,
   textColor: '#C9CED6',
   font: 'helvetica',
   name: text(14, 11, 0, 'bold'),
@@ -163,6 +182,7 @@ export const DEFAULT_TEMPLATE: CardTemplate = {
   qr: { show: true, x: CR80_SHORT / 2, y: 58, size: 22, color: null, modules: 'dots', finders: 'round' },
   matLabelText: 'MATRICULE',
   valLabelText: 'VALIDITÉ',
+  extras: [],
   analysis: null,
 };
 
@@ -218,6 +238,7 @@ function sanitizeText(raw: any, def: TextEl): TextEl {
     weight: oneOf(raw.weight, ['normal', 'bold', 'extrabold'] as const, def.weight),
     color: color(raw.color, def.color),
     align: oneOf(raw.align, ['left', 'center', 'right'] as const, def.align),
+    ...(raw.inBackground ? { inBackground: true } : {}),
   };
 }
 
@@ -236,6 +257,7 @@ function fromV1(raw: Record<string, any>): CardTemplate {
     frontUrl: str(raw.frontUrl, null),
     backId: str(raw.backId, null),
     backUrl: str(raw.backUrl, null),
+    useImage: typeof raw.frontUrl === 'string',
     bgColor: color(raw.bgColor, d.bgColor) ?? d.bgColor,
     textColor: color(raw.textColor, d.textColor) ?? d.textColor,
     name: el(raw.nameY, 14, raw.nameSize, 11, d.name),
@@ -261,7 +283,9 @@ export function sanitizeTemplate(raw: Record<string, any> | null | undefined): C
     backUrl: str(raw.backUrl, null),
     sourceId: str(raw.sourceId, null),
     sourceUrl: str(raw.sourceUrl, null),
+    useImage: typeof raw.useImage === 'boolean' ? raw.useImage : typeof raw.frontUrl === 'string',
     bgColor: color(raw.bgColor, d.bgColor) ?? d.bgColor,
+    bgColor2: color(raw.bgColor2, null),
     textColor: color(raw.textColor, d.textColor) ?? d.textColor,
     font: oneOf(raw.font, FONTS, d.font),
     name: sanitizeText(raw.name, d.name),
@@ -280,6 +304,12 @@ export function sanitizeTemplate(raw: Record<string, any> | null | undefined): C
     },
     matLabelText: typeof raw.matLabelText === 'string' && raw.matLabelText.trim() ? raw.matLabelText : d.matLabelText,
     valLabelText: typeof raw.valLabelText === 'string' && raw.valLabelText.trim() ? raw.valLabelText : d.valLabelText,
+    extras: Array.isArray(raw.extras)
+      ? raw.extras
+          .filter((e: any) => e && typeof e.text === 'string' && e.text.trim())
+          .slice(0, 20)
+          .map((e: any) => ({ ...sanitizeText(e, { ...d.name, weight: 'normal' }), text: String(e.text), inBackground: true }))
+      : [],
     analysis: raw.analysis && typeof raw.analysis === 'object'
       ? {
           summary: String(raw.analysis.summary ?? ''),
@@ -380,8 +410,11 @@ export async function ensureCssFonts(fonts: Array<[CardFont, CardWeight]>): Prom
 }
 
 export function fontsOf(t: CardTemplate): Array<[CardFont, CardWeight]> {
-  return TEXT_KEYS.map((k) => [t[k].font ?? t.font, t[k].weight] as [CardFont, CardWeight]);
+  return [...TEXT_KEYS.map((k) => t[k]), ...t.extras].map((e) => [e.font ?? t.font, e.weight] as [CardFont, CardWeight]);
 }
+
+/** L'image importée sert-elle de fond ? */
+export const imageBackground = (t: CardTemplate) => t.useImage && !!t.frontUrl;
 
 // ---------------------------------------------------------------------------
 // QR code
@@ -425,7 +458,7 @@ export function qrShape(content: string, size: number, left: number, top: number
 export type Measure = (text: string, font: CardFont, weight: CardWeight, sizePt: number) => number;
 
 export interface TextRun {
-  key: TextKey;
+  key: TextKey | 'extra';
   text: string;
   /** Début de la ligne (mm), après calcul de l'alignement. */
   x: number;
@@ -456,9 +489,11 @@ function place(el: TextEl, width: number): number {
 export function layoutCard(t: CardTemplate, card: PrintCard, measure: Measure): CardLayout {
   const { w, h } = cardSize(t.orientation);
   const texts: TextRun[] = [];
-  const add = (key: TextKey, s: string) => {
-    const el = t[key];
+  const withImage = imageBackground(t);
+  const add = (key: TextKey | 'extra', s: string, extra?: ExtraText) => {
+    const el = extra ?? t[key as TextKey];
     if (!el.show || !s) return;
+    if (withImage && el.inBackground) return;
     const font = el.font ?? t.font;
     const col = el.color ?? t.textColor;
     if (key !== 'name') {
@@ -503,6 +538,7 @@ export function layoutCard(t: CardTemplate, card: PrintCard, measure: Measure): 
   add('mat', card.matricule.toUpperCase());
   add('valLabel', t.valLabelText);
   add('val', card.validity);
+  for (const e of t.extras) add('extra', e.text, e);
 
   const mat = card.matricule.toUpperCase();
   const qr = t.qr.show && mat
@@ -550,7 +586,7 @@ async function loadImage(url: string | null): Promise<LoadedImage | null> {
 }
 
 const loadAssets = async (t: CardTemplate): Promise<Assets> => ({
-  front: await loadImage(t.frontUrl),
+  front: imageBackground(t) ? await loadImage(t.frontUrl) : null,
   back: await loadImage(t.backUrl),
 });
 
@@ -586,8 +622,24 @@ const pdfMeasure = (pdf: Pdf): Measure => (s, font, weight, sizePt) => {
 
 function drawBackground(pdf: Pdf, t: CardTemplate, img: LoadedImage | null, ox: number, oy: number, bleed: number) {
   const { w, h } = cardSize(t.orientation);
-  pdf.setFillColor(...hexRgb(t.bgColor));
-  pdf.rect(ox - bleed, oy - bleed, w + 2 * bleed, h + 2 * bleed, 'F');
+  const x = ox - bleed;
+  const y = oy - bleed;
+  const W = w + 2 * bleed;
+  const H = h + 2 * bleed;
+  if (t.bgColor2) {
+    // Dégradé vertical en fines bandes (rendu identique sur toutes les RIP).
+    const a = hexRgb(t.bgColor);
+    const b = hexRgb(t.bgColor2);
+    const n = 160;
+    for (let i = 0; i < n; i++) {
+      const f = (i + 0.5) / n;
+      pdf.setFillColor(...(a.map((v, k) => Math.round(v + (b[k] - v) * f)) as [number, number, number]));
+      pdf.rect(x, y + (H * i) / n, W, H / n + 0.05, 'F');
+    }
+  } else {
+    pdf.setFillColor(...hexRgb(t.bgColor));
+    pdf.rect(x, y, W, H, 'F');
+  }
   if (img) pdf.addImage(img.data, img.format, ox, oy, w, h, undefined, 'FAST');
 }
 
