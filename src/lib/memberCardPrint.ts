@@ -12,80 +12,167 @@
  *   - « VALIDITÉ » puis les années (ex. 2026-2027) ;
  *   - en bas, un QR code en points dont les trois repères sont des cercles.
  *
- * Le modèle de la carte actuellement utilisée peut être importé (recto et
- * verso, image ou PDF) : il sert alors de fond, et les positions des données
- * variables sont réglables. Il est enregistré dans config/memberCardTemplate,
- * les images en fichiers privés (lisibles par les administrateurs seulement).
+ * Le modèle de la carte actuellement utilisée peut être importé : il est
+ * analysé (cf. memberCardAutoTemplate.ts) pour en déduire le format, la
+ * position, la police, la taille, l'interlettrage et la couleur de chaque
+ * élément, et sert de fond une fois les données d'exemple effacées. Le
+ * modèle est enregistré dans config/memberCardTemplate, les images en
+ * fichiers privés (lisibles par les administrateurs seulement).
  *
- * Les données variables sont dessinées en vectoriel (jsPDF).
+ * Une même mise en page (layoutCard) sert à l'aperçu et au PDF ; les données
+ * variables sont dessinées en vectoriel (jsPDF).
  */
 
 import QRCode from 'qrcode';
 import { api } from './api';
 
-export const CARD_W = 53.98;
-export const CARD_H = 85.6;
+/** Format CR80 (carte bancaire), en mm, côté court × côté long. */
+export const CR80_SHORT = 53.98;
+export const CR80_LONG = 85.6;
+/** Rétrocompatibilité : dimensions portrait. */
+export const CARD_W = CR80_SHORT;
+export const CARD_H = CR80_LONG;
 /** Fond perdu demandé par la plupart des imprimeurs. */
 export const BLEED = 2;
 /** 1 pt en mm. */
 export const PT = 25.4 / 72;
+/** Marge intérieure minimale pour le nom (mm). */
+export const SAFE_MARGIN = 2.5;
+
+export type CardOrientation = 'portrait' | 'landscape';
+export type CardFont = 'helvetica' | 'times' | 'courier' | 'montserrat' | 'oswald' | 'playfair';
+export type CardWeight = 'normal' | 'bold' | 'extrabold';
+export type CardAlign = 'left' | 'center' | 'right';
+
+export const FONT_LABELS: Record<CardFont, string> = {
+  helvetica: 'Helvetica / Arial',
+  montserrat: 'Montserrat',
+  oswald: 'Oswald (condensée)',
+  times: 'Times (serif)',
+  playfair: 'Playfair Display (serif)',
+  courier: 'Courier (chasse fixe)',
+};
+
+/** Hauteur des capitales, en fraction du corps. */
+export const CAP_HEIGHT: Record<CardFont, number> = {
+  helvetica: 0.718,
+  times: 0.662,
+  courier: 0.571,
+  montserrat: 0.7,
+  oswald: 0.81,
+  playfair: 0.708,
+};
+
+export interface TextEl {
+  show: boolean;
+  /** Point d'ancrage horizontal (mm) : centre, bord gauche ou bord droit selon align. */
+  x: number;
+  /** Ligne de base (mm depuis le haut). */
+  y: number;
+  /** Corps en pt. */
+  size: number;
+  /** Interlettrage en mm. */
+  spacing: number;
+  /** null = police / couleur générales du modèle. */
+  font: CardFont | null;
+  weight: CardWeight;
+  color: string | null;
+  align: CardAlign;
+}
+
+export interface QrEl {
+  show: boolean;
+  /** Centre horizontal (mm). */
+  x: number;
+  /** Haut (mm). */
+  y: number;
+  /** Côté (mm). */
+  size: number;
+  color: string | null;
+  modules: 'dots' | 'squares';
+  finders: 'round' | 'square';
+}
+
+export interface CardTemplate {
+  version: 2;
+  orientation: CardOrientation;
+  /** Fond du recto (fichier privé /api/files/{id}), données d'exemple effacées. */
+  frontId: string | null;
+  frontUrl: string | null;
+  /** Verso, identique pour toutes les cartes. */
+  backId: string | null;
+  backUrl: string | null;
+  /** Image importée d'origine (pour relancer l'analyse). */
+  sourceId: string | null;
+  sourceUrl: string | null;
+  /** Couleur du fond perdu (et du fond sans image). */
+  bgColor: string;
+  textColor: string;
+  font: CardFont;
+  name: TextEl;
+  matLabel: TextEl;
+  mat: TextEl;
+  valLabel: TextEl;
+  val: TextEl;
+  qr: QrEl;
+  matLabelText: string;
+  valLabelText: string;
+  /** Résumé de la dernière analyse automatique. */
+  analysis: { summary: string; isPhoto: boolean; model: string; at: string; notes: string[] } | null;
+}
+
+export type TextKey = 'name' | 'matLabel' | 'mat' | 'valLabel' | 'val';
+export const TEXT_KEYS: TextKey[] = ['name', 'matLabel', 'mat', 'valLabel', 'val'];
+export const TEXT_LABELS: Record<TextKey, string> = {
+  name: 'Nom',
+  matLabel: 'Intitulé « Matricule »',
+  mat: 'Matricule',
+  valLabel: 'Intitulé « Validité »',
+  val: 'Validité',
+};
+
+export function cardSize(o: CardOrientation): { w: number; h: number } {
+  return o === 'portrait' ? { w: CR80_SHORT, h: CR80_LONG } : { w: CR80_LONG, h: CR80_SHORT };
+}
+
+/** Ligne de base d'un texte en capitales centré verticalement sur `middle`. */
+const baselineFor = (middle: number, sizePt: number, font: CardFont = 'helvetica') =>
+  Math.round((middle + (CAP_HEIGHT[font] * sizePt * PT) / 2) * 100) / 100;
+
+const text = (y: number, size: number, spacing: number, weight: CardWeight, show = true): TextEl => ({
+  show, x: CR80_SHORT / 2, y: baselineFor(y, size), size, spacing, font: null, weight, color: null, align: 'center',
+});
+
+export const DEFAULT_TEMPLATE: CardTemplate = {
+  version: 2,
+  orientation: 'portrait',
+  frontId: null,
+  frontUrl: null,
+  backId: null,
+  backUrl: null,
+  sourceId: null,
+  sourceUrl: null,
+  bgColor: '#0B1F3A',
+  textColor: '#C9CED6',
+  font: 'helvetica',
+  name: text(14, 11, 0, 'bold'),
+  matLabel: text(30, 6.5, 0.6, 'normal'),
+  mat: text(37, 14, 0.3, 'bold'),
+  valLabel: text(46, 6.5, 0.6, 'normal'),
+  val: text(52.5, 12, 0.3, 'bold'),
+  qr: { show: true, x: CR80_SHORT / 2, y: 58, size: 22, color: null, modules: 'dots', finders: 'round' },
+  matLabelText: 'MATRICULE',
+  valLabelText: 'VALIDITÉ',
+  analysis: null,
+};
+
+export const cloneTemplate = (t: CardTemplate): CardTemplate => JSON.parse(JSON.stringify(t));
 
 export interface PrintCard {
   name: string;
   matricule: string;
   validity: string;
 }
-
-export interface CardTemplate {
-  /** Fond du recto importé (fichier privé /api/files/{id}). */
-  frontId: string | null;
-  frontUrl: string | null;
-  /** Verso importé, identique pour toutes les cartes. */
-  backId: string | null;
-  backUrl: string | null;
-  bgColor: string;
-  textColor: string;
-  showLabels: boolean;
-  /** Décalage horizontal du bloc de texte et du QR (mm, + vers la droite). */
-  offsetX: number;
-  // Positions verticales (mm depuis le haut, centre du texte) et tailles (pt).
-  nameY: number;
-  nameSize: number;
-  matLabelY: number;
-  matValueY: number;
-  matSize: number;
-  valLabelY: number;
-  valValueY: number;
-  valSize: number;
-  labelSize: number;
-  /** QR : côté et haut, en mm. */
-  qrSize: number;
-  qrTop: number;
-}
-
-export const DEFAULT_TEMPLATE: CardTemplate = {
-  frontId: null,
-  frontUrl: null,
-  backId: null,
-  backUrl: null,
-  bgColor: '#0B1F3A',
-  textColor: '#C9CED6',
-  showLabels: true,
-  offsetX: 0,
-  nameY: 14,
-  nameSize: 11,
-  matLabelY: 30,
-  matValueY: 37,
-  matSize: 14,
-  valLabelY: 46,
-  valValueY: 52.5,
-  valSize: 12,
-  labelSize: 6.5,
-  qrSize: 22,
-  qrTop: 58,
-};
-
-export const NAME_MARGIN_X = 5;
 
 /** Années d'adhésion par défaut : année en cours – suivante. */
 export function defaultValidity(d = new Date()): string {
@@ -107,36 +194,116 @@ export function normalizeValidity(v: string): string | null {
 export const printedName = (name: string) => name.trim().replace(/\s+/g, ' ').toLocaleUpperCase('fr-FR');
 
 // ---------------------------------------------------------------------------
-// Modèle enregistré
+// Modèle enregistré (avec reprise du format v1)
 // ---------------------------------------------------------------------------
 
 const TEMPLATE_DOC_ID = 'memberCardTemplate';
+const HEX_RE = /^#[0-9a-f]{6}$/i;
+const FONTS = Object.keys(FONT_LABELS) as CardFont[];
 
-const sanitizeTemplate = (raw: Record<string, unknown> | null | undefined): CardTemplate => {
-  const t: CardTemplate = { ...DEFAULT_TEMPLATE };
-  if (!raw) return t;
-  for (const k of Object.keys(DEFAULT_TEMPLATE) as Array<keyof CardTemplate>) {
-    const v = raw[k];
-    const def = DEFAULT_TEMPLATE[k];
-    if (typeof def === 'number' && typeof v === 'number' && Number.isFinite(v)) (t as any)[k] = v;
-    else if (typeof def === 'boolean' && typeof v === 'boolean') (t as any)[k] = v;
-    else if ((typeof def === 'string' || def === null) && (typeof v === 'string' || v === null)) (t as any)[k] = v;
-  }
-  return t;
-};
+const num = (v: unknown, def: number) => (typeof v === 'number' && Number.isFinite(v) ? v : def);
+const str = (v: unknown, def: string | null) => (typeof v === 'string' ? v : v === null ? null : def);
+const color = (v: unknown, def: string | null) => (typeof v === 'string' && HEX_RE.test(v) ? v.toUpperCase() : v === null ? null : def);
+const oneOf = <T extends string>(v: unknown, list: readonly T[], def: T): T => (list.includes(v as T) ? (v as T) : def);
+
+function sanitizeText(raw: any, def: TextEl): TextEl {
+  if (!raw || typeof raw !== 'object') return { ...def };
+  return {
+    show: typeof raw.show === 'boolean' ? raw.show : def.show,
+    x: num(raw.x, def.x),
+    y: num(raw.y, def.y),
+    size: Math.max(2, num(raw.size, def.size)),
+    spacing: num(raw.spacing, def.spacing),
+    font: raw.font === null ? null : oneOf(raw.font, FONTS, def.font ?? 'helvetica'),
+    weight: oneOf(raw.weight, ['normal', 'bold', 'extrabold'] as const, def.weight),
+    color: color(raw.color, def.color),
+    align: oneOf(raw.align, ['left', 'center', 'right'] as const, def.align),
+  };
+}
+
+/** Modèle v1 (positions simples, tout centré) → v2. */
+function fromV1(raw: Record<string, any>): CardTemplate {
+  const d = DEFAULT_TEMPLATE;
+  const cx = CR80_SHORT / 2 + num(raw.offsetX, 0);
+  const show = typeof raw.showLabels === 'boolean' ? raw.showLabels : true;
+  const el = (yMid: unknown, defMid: number, size: unknown, defSize: number, base: TextEl, s = true): TextEl => {
+    const sz = num(size, defSize);
+    return { ...base, show: s, x: cx, y: baselineFor(num(yMid, defMid), sz), size: sz };
+  };
+  return {
+    ...cloneTemplate(d),
+    frontId: str(raw.frontId, null),
+    frontUrl: str(raw.frontUrl, null),
+    backId: str(raw.backId, null),
+    backUrl: str(raw.backUrl, null),
+    bgColor: color(raw.bgColor, d.bgColor) ?? d.bgColor,
+    textColor: color(raw.textColor, d.textColor) ?? d.textColor,
+    name: el(raw.nameY, 14, raw.nameSize, 11, d.name),
+    matLabel: el(raw.matLabelY, 30, raw.labelSize, 6.5, d.matLabel, show),
+    mat: el(raw.matValueY, 37, raw.matSize, 14, d.mat),
+    valLabel: el(raw.valLabelY, 46, raw.labelSize, 6.5, d.valLabel, show),
+    val: el(raw.valValueY, 52.5, raw.valSize, 12, d.val),
+    qr: { ...d.qr, x: cx, y: num(raw.qrTop, 58), size: num(raw.qrSize, 22), show: num(raw.qrSize, 22) > 0 },
+  };
+}
+
+export function sanitizeTemplate(raw: Record<string, any> | null | undefined): CardTemplate {
+  const d = DEFAULT_TEMPLATE;
+  if (!raw) return cloneTemplate(d);
+  if (raw.version !== 2) return fromV1(raw);
+  const q = raw.qr && typeof raw.qr === 'object' ? raw.qr : {};
+  return {
+    version: 2,
+    orientation: oneOf(raw.orientation, ['portrait', 'landscape'] as const, 'portrait'),
+    frontId: str(raw.frontId, null),
+    frontUrl: str(raw.frontUrl, null),
+    backId: str(raw.backId, null),
+    backUrl: str(raw.backUrl, null),
+    sourceId: str(raw.sourceId, null),
+    sourceUrl: str(raw.sourceUrl, null),
+    bgColor: color(raw.bgColor, d.bgColor) ?? d.bgColor,
+    textColor: color(raw.textColor, d.textColor) ?? d.textColor,
+    font: oneOf(raw.font, FONTS, d.font),
+    name: sanitizeText(raw.name, d.name),
+    matLabel: sanitizeText(raw.matLabel, d.matLabel),
+    mat: sanitizeText(raw.mat, d.mat),
+    valLabel: sanitizeText(raw.valLabel, d.valLabel),
+    val: sanitizeText(raw.val, d.val),
+    qr: {
+      show: typeof q.show === 'boolean' ? q.show : d.qr.show,
+      x: num(q.x, d.qr.x),
+      y: num(q.y, d.qr.y),
+      size: Math.max(5, num(q.size, d.qr.size)),
+      color: color(q.color, null),
+      modules: oneOf(q.modules, ['dots', 'squares'] as const, d.qr.modules),
+      finders: oneOf(q.finders, ['round', 'square'] as const, d.qr.finders),
+    },
+    matLabelText: typeof raw.matLabelText === 'string' && raw.matLabelText.trim() ? raw.matLabelText : d.matLabelText,
+    valLabelText: typeof raw.valLabelText === 'string' && raw.valLabelText.trim() ? raw.valLabelText : d.valLabelText,
+    analysis: raw.analysis && typeof raw.analysis === 'object'
+      ? {
+          summary: String(raw.analysis.summary ?? ''),
+          isPhoto: !!raw.analysis.isPhoto,
+          model: String(raw.analysis.model ?? ''),
+          at: String(raw.analysis.at ?? ''),
+          notes: Array.isArray(raw.analysis.notes) ? raw.analysis.notes.map(String) : [],
+        }
+      : null,
+  };
+}
 
 export async function loadCardTemplate(): Promise<CardTemplate> {
   try {
     const res = await api.get('config', TEMPLATE_DOC_ID);
     return sanitizeTemplate(res.item);
   } catch (err: any) {
-    if (err?.status === 404) return { ...DEFAULT_TEMPLATE };
+    if (err?.status === 404) return cloneTemplate(DEFAULT_TEMPLATE);
     throw err;
   }
 }
 
 export async function saveCardTemplate(t: CardTemplate): Promise<CardTemplate> {
-  const payload = { ...t } as Record<string, unknown>;
+  const payload = JSON.parse(JSON.stringify(t)) as Record<string, unknown>;
   try {
     return sanitizeTemplate((await api.update('config', TEMPLATE_DOC_ID, payload)).item);
   } catch (err: any) {
@@ -148,137 +315,210 @@ export async function saveCardTemplate(t: CardTemplate): Promise<CardTemplate> {
 }
 
 // ---------------------------------------------------------------------------
-// Import de la carte actuelle (image ou PDF) → PNG portrait au format carte
+// Polices
 // ---------------------------------------------------------------------------
 
-/** Résolution d'import : ~600 dpi sur la largeur de la carte. */
-const IMPORT_WIDTH_PX = 1276;
+const FONT_FILES: Partial<Record<CardFont, Partial<Record<CardWeight, string>>>> = {
+  montserrat: { normal: 'Montserrat-400.ttf', bold: 'Montserrat-700.ttf', extrabold: 'Montserrat-800.ttf' },
+  oswald: { normal: 'Oswald-400.ttf', bold: 'Oswald-700.ttf' },
+  playfair: { normal: 'PlayfairDisplay-400.ttf', bold: 'PlayfairDisplay-700.ttf' },
+};
 
-const canvasToBlob = (c: HTMLCanvasElement): Promise<Blob> =>
-  new Promise((resolve, reject) =>
-    c.toBlob((b) => (b ? resolve(b) : reject(new Error('Conversion impossible.'))), 'image/png')
-  );
+const CSS_FAMILY: Record<CardFont, string> = {
+  helvetica: 'Helvetica, Arial, sans-serif',
+  times: '"Times New Roman", Times, serif',
+  courier: '"Courier New", Courier, monospace',
+  montserrat: '"AAJCard Montserrat", Montserrat, sans-serif',
+  oswald: '"AAJCard Oswald", sans-serif',
+  playfair: '"AAJCard Playfair", serif',
+};
+const CSS_FACE: Partial<Record<CardFont, string>> = {
+  montserrat: 'AAJCard Montserrat',
+  oswald: 'AAJCard Oswald',
+  playfair: 'AAJCard Playfair',
+};
+const WEIGHT_NUM: Record<CardWeight, number> = { normal: 400, bold: 700, extrabold: 800 };
 
-/** Met une source à la taille de la carte (portrait), en pivotant si elle est en paysage. */
-function toCardCanvas(src: CanvasImageSource, w: number, h: number): HTMLCanvasElement {
-  const landscape = w > h;
-  const outW = IMPORT_WIDTH_PX;
-  const outH = Math.round((IMPORT_WIDTH_PX * CARD_H) / CARD_W);
-  const c = document.createElement('canvas');
-  c.width = outW;
-  c.height = outH;
-  const ctx = c.getContext('2d')!;
-  ctx.imageSmoothingQuality = 'high';
-  if (landscape) {
-    ctx.translate(outW, 0);
-    ctx.rotate(Math.PI / 2);
-    ctx.drawImage(src, 0, 0, w, h, 0, 0, outH, outW);
-  } else {
-    ctx.drawImage(src, 0, 0, w, h, 0, 0, outW, outH);
-  }
-  return c;
+/** Fichier TTF utilisé pour une police et une graisse (la plus proche disponible). */
+function fontFile(font: CardFont, weight: CardWeight): string | null {
+  const files = FONT_FILES[font];
+  if (!files) return null;
+  return files[weight] ?? (weight === 'extrabold' ? files.bold : null) ?? files.normal ?? null;
 }
 
-/** Pivote un PNG déjà importé de 180° (carte à l'envers). */
-export async function rotateImage180(url: string): Promise<Blob> {
-  const bmp = await createImageBitmap(await (await fetch(url, { credentials: 'same-origin' })).blob());
-  const c = document.createElement('canvas');
-  c.width = bmp.width;
-  c.height = bmp.height;
-  const ctx = c.getContext('2d')!;
-  ctx.translate(c.width, c.height);
-  ctx.rotate(Math.PI);
-  ctx.drawImage(bmp, 0, 0);
-  return canvasToBlob(c);
+export const cssFontFamily = (f: CardFont) => CSS_FAMILY[f];
+export const cssFontWeight = (font: CardFont, w: CardWeight) => {
+  if (FONT_FILES[font] && !FONT_FILES[font]![w]) return w === 'extrabold' ? 700 : 400;
+  return WEIGHT_NUM[w];
+};
+
+const fontDataCache = new Map<string, Promise<ArrayBuffer>>();
+const fetchFont = (file: string) => {
+  let p = fontDataCache.get(file);
+  if (!p) {
+    p = fetch(`/fonts/card/${file}`).then((r) => {
+      if (!r.ok) throw new Error(`Police ${file} introuvable.`);
+      return r.arrayBuffer();
+    });
+    fontDataCache.set(file, p);
+  }
+  return p;
+};
+
+const loadedCss = new Set<string>();
+/** Charge dans la page les polices utilisées par le modèle (aperçu, mesures). */
+export async function ensureCssFonts(fonts: Array<[CardFont, CardWeight]>): Promise<void> {
+  await Promise.all(fonts.map(async ([font, weight]) => {
+    const file = fontFile(font, weight);
+    const face = CSS_FACE[font];
+    if (!file || !face || loadedCss.has(file) || typeof FontFace === 'undefined') return;
+    loadedCss.add(file);
+    const ff = new FontFace(face, await fetchFont(file), { weight: String(cssFontWeight(font, weight)) });
+    await ff.load();
+    document.fonts.add(ff);
+  }));
 }
 
-/**
- * Convertit le fichier importé en PNG(s) au format carte. Un PDF donne une
- * image par page (2 au plus : recto puis verso).
- */
-export async function importCardFile(file: File): Promise<Blob[]> {
-  if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name)) {
-    const pdfjs = await import('pdfjs-dist');
-    pdfjs.GlobalWorkerOptions.workerSrc = (await import('pdfjs-dist/build/pdf.worker.min.mjs?url')).default;
-    const doc = await pdfjs.getDocument({ data: await file.arrayBuffer() }).promise;
-    const out: Blob[] = [];
-    for (let p = 1; p <= Math.min(2, doc.numPages); p++) {
-      const page = await doc.getPage(p);
-      const base = page.getViewport({ scale: 1 });
-      const scale = (IMPORT_WIDTH_PX * 1.2) / Math.min(base.width, base.height);
-      const vp = page.getViewport({ scale });
-      const c = document.createElement('canvas');
-      c.width = Math.ceil(vp.width);
-      c.height = Math.ceil(vp.height);
-      await page.render({ canvas: c, canvasContext: c.getContext('2d')!, viewport: vp }).promise;
-      out.push(await canvasToBlob(toCardCanvas(c, c.width, c.height)));
-    }
-    return out;
-  }
-  if (!file.type.startsWith('image/')) throw new Error('Formats acceptés : PNG, JPG, WEBP ou PDF.');
-  const bmp = await createImageBitmap(file);
-  return [await canvasToBlob(toCardCanvas(bmp, bmp.width, bmp.height))];
-}
-
-/** Couleur moyenne des bords d'une image (pour le fond perdu). */
-export async function edgeColor(blob: Blob): Promise<string> {
-  const bmp = await createImageBitmap(blob);
-  const c = document.createElement('canvas');
-  c.width = 64;
-  c.height = 100;
-  const ctx = c.getContext('2d')!;
-  ctx.drawImage(bmp, 0, 0, c.width, c.height);
-  const d = ctx.getImageData(0, 0, c.width, c.height).data;
-  let r = 0, g = 0, b = 0, n = 0;
-  for (let y = 0; y < c.height; y++) {
-    for (let x = 0; x < c.width; x++) {
-      if (x > 1 && x < c.width - 2 && y > 1 && y < c.height - 2) continue;
-      const i = (y * c.width + x) * 4;
-      r += d[i]; g += d[i + 1]; b += d[i + 2]; n++;
-    }
-  }
-  const h = (v: number) => Math.round(v / n).toString(16).padStart(2, '0');
-  return `#${h(r)}${h(g)}${h(b)}`.toUpperCase();
+export function fontsOf(t: CardTemplate): Array<[CardFont, CardWeight]> {
+  return TEXT_KEYS.map((k) => [t[k].font ?? t.font, t[k].weight] as [CardFont, CardWeight]);
 }
 
 // ---------------------------------------------------------------------------
-// QR code à points
+// QR code
 // ---------------------------------------------------------------------------
 
 export interface QrShape {
   /** Taille d'un module en mm. */
   cell: number;
-  dots: Array<{ x: number; y: number; r: number }>;
-  finders: Array<{ x: number; y: number; ring: number; ringWidth: number; dot: number }>;
+  /** Centres des modules sombres (hors repères). */
+  modules: Array<{ x: number; y: number }>;
+  /** Centres des trois repères. */
+  finders: Array<{ x: number; y: number }>;
 }
 
-/** QR « à points » avec repères circulaires, dans un carré de `size` mm. */
-export function qrShape(text: string, size: number, left: number, top: number): QrShape {
-  const qr = QRCode.create(text, { errorCorrectionLevel: 'M' });
+/** QR dans un carré de `size` mm dont le coin haut-gauche est (left, top). */
+export function qrShape(content: string, size: number, left: number, top: number): QrShape {
+  const qr = QRCode.create(content, { errorCorrectionLevel: 'M' });
   const n = qr.modules.size;
   const cell = size / n;
   const inFinder = (r: number, c: number) =>
     (r < 7 && c < 7) || (r < 7 && c >= n - 7) || (r >= n - 7 && c < 7);
-  const dots: QrShape['dots'] = [];
+  const modules: QrShape['modules'] = [];
   for (let r = 0; r < n; r++) {
     for (let c = 0; c < n; c++) {
       if (inFinder(r, c) || !qr.modules.get(r, c)) continue;
-      dots.push({ x: left + (c + 0.5) * cell, y: top + (r + 0.5) * cell, r: cell * 0.42 });
+      modules.push({ x: left + (c + 0.5) * cell, y: top + (r + 0.5) * cell });
     }
   }
-  const finders = [
-    [0, 0],
-    [0, n - 7],
-    [n - 7, 0],
-  ].map(([r, c]) => ({
+  const finders = [[0, 0], [0, n - 7], [n - 7, 0]].map(([r, c]) => ({
     x: left + (c + 3.5) * cell,
     y: top + (r + 3.5) * cell,
-    ring: cell * 3, // rayon au milieu du trait (anneau de 1 module d'épaisseur)
-    ringWidth: cell,
-    dot: cell * 1.5,
   }));
-  return { cell, dots, finders };
+  return { cell, modules, finders };
 }
+
+// ---------------------------------------------------------------------------
+// Mise en page commune (aperçu + PDF)
+// ---------------------------------------------------------------------------
+
+/** Largeur (mm) d'un texte sans interlettrage. */
+export type Measure = (text: string, font: CardFont, weight: CardWeight, sizePt: number) => number;
+
+export interface TextRun {
+  key: TextKey;
+  text: string;
+  /** Début de la ligne (mm), après calcul de l'alignement. */
+  x: number;
+  y: number;
+  font: CardFont;
+  weight: CardWeight;
+  size: number;
+  spacing: number;
+  color: string;
+}
+
+export interface CardLayout {
+  w: number;
+  h: number;
+  texts: TextRun[];
+  qr: (QrShape & { color: string; modules_: QrEl['modules']; finders_: QrEl['finders'] }) | null;
+}
+
+const runWidth = (m: Measure, s: string, font: CardFont, weight: CardWeight, size: number, spacing: number) =>
+  m(s, font, weight, size) + spacing * Math.max(0, s.length - 1);
+
+function place(el: TextEl, width: number): number {
+  if (el.align === 'left') return el.x;
+  if (el.align === 'right') return el.x - width;
+  return el.x - width / 2;
+}
+
+export function layoutCard(t: CardTemplate, card: PrintCard, measure: Measure): CardLayout {
+  const { w, h } = cardSize(t.orientation);
+  const texts: TextRun[] = [];
+  const add = (key: TextKey, s: string) => {
+    const el = t[key];
+    if (!el.show || !s) return;
+    const font = el.font ?? t.font;
+    const col = el.color ?? t.textColor;
+    if (key !== 'name') {
+      const width = runWidth(measure, s, font, el.weight, el.size, el.spacing);
+      texts.push({ key, text: s, x: place(el, width), y: el.y, font, weight: el.weight, size: el.size, spacing: el.spacing, color: col });
+      return;
+    }
+    // Nom : réduire, puis passer sur deux lignes, pour rester dans la carte.
+    const avail = el.align === 'left' ? w - SAFE_MARGIN - el.x
+      : el.align === 'right' ? el.x - SAFE_MARGIN
+      : 2 * Math.min(el.x - SAFE_MARGIN, w - SAFE_MARGIN - el.x);
+    const fits = (line: string, size: number) => runWidth(measure, line, font, el.weight, size, el.spacing * size / el.size) <= avail;
+    let size = el.size;
+    while (size > el.size * 0.7 && !fits(s, size)) size -= 0.25;
+    let lines = [s];
+    if (!fits(s, size)) {
+      const words = s.split(' ');
+      if (words.length > 1) {
+        let best = 1;
+        let bestDiff = Infinity;
+        for (let i = 1; i < words.length; i++) {
+          const diff = Math.abs(words.slice(0, i).join(' ').length - words.slice(i).join(' ').length);
+          if (diff < bestDiff) { bestDiff = diff; best = i; }
+        }
+        lines = [words.slice(0, best).join(' '), words.slice(best).join(' ')];
+        size = el.size * 0.9;
+        while (size > 5 && !lines.every((l) => fits(l, size))) size -= 0.25;
+      } else {
+        while (size > 5 && !fits(s, size)) size -= 0.25;
+      }
+    }
+    const spacing = el.spacing * size / el.size;
+    const lineH = size * PT * 1.15;
+    lines.forEach((line, i) => {
+      const width = runWidth(measure, line, font, el.weight, size, spacing);
+      const y = lines.length === 1 ? el.y : el.y + (i - 0.5) * lineH;
+      texts.push({ key, text: line, x: place(el, width), y, font, weight: el.weight, size, spacing, color: col });
+    });
+  };
+  add('name', printedName(card.name));
+  add('matLabel', t.matLabelText);
+  add('mat', card.matricule.toUpperCase());
+  add('valLabel', t.valLabelText);
+  add('val', card.validity);
+
+  const mat = card.matricule.toUpperCase();
+  const qr = t.qr.show && mat
+    ? { ...qrShape(mat, t.qr.size, t.qr.x - t.qr.size / 2, t.qr.y), color: t.qr.color ?? t.textColor, modules_: t.qr.modules, finders_: t.qr.finders }
+    : null;
+  return { w, h, texts, qr };
+}
+
+/** Mesure via le canvas du navigateur (aperçu). Charger les polices avant (ensureCssFonts). */
+let measureCtx: CanvasRenderingContext2D | null = null;
+export const canvasMeasure: Measure = (s, font, weight, sizePt) => {
+  if (!measureCtx) measureCtx = document.createElement('canvas').getContext('2d');
+  if (!measureCtx) return s.length * sizePt * PT * 0.6;
+  measureCtx.font = `${cssFontWeight(font, weight)} 100px ${CSS_FAMILY[font]}`;
+  return (measureCtx.measureText(s).width / 100) * sizePt * PT;
+};
 
 // ---------------------------------------------------------------------------
 // PDF
@@ -286,10 +526,10 @@ export function qrShape(text: string, size: number, left: number, top: number): 
 
 type Pdf = import('jspdf').jsPDF;
 
-interface LoadedImage { data: string; }
+interface LoadedImage { data: string; format: 'PNG' | 'JPEG'; }
 interface Assets { front: LoadedImage | null; back: LoadedImage | null; }
 
-const hex = (h: string): [number, number, number] => {
+export const hexRgb = (h: string): [number, number, number] => {
   const m = /^#?([0-9a-f]{6})$/i.exec(h.trim());
   const s = m ? m[1] : '000000';
   return [parseInt(s.slice(0, 2), 16), parseInt(s.slice(2, 4), 16), parseInt(s.slice(4, 6), 16)];
@@ -306,7 +546,7 @@ async function loadImage(url: string | null): Promise<LoadedImage | null> {
     r.onerror = () => reject(r.error);
     r.readAsDataURL(blob);
   });
-  return { data };
+  return { data, format: blob.type === 'image/jpeg' ? 'JPEG' : 'PNG' };
 }
 
 const loadAssets = async (t: CardTemplate): Promise<Assets> => ({
@@ -314,124 +554,109 @@ const loadAssets = async (t: CardTemplate): Promise<Assets> => ({
   back: await loadImage(t.backUrl),
 });
 
-/** Ajuste la taille (et au besoin passe sur 2 lignes) pour tenir dans la largeur. */
-function fitName(pdf: Pdf, name: string, maxW: number, maxSize: number): { lines: string[]; size: number } {
-  pdf.setFont('helvetica', 'bold');
-  for (let size = maxSize; size >= maxSize * 0.68; size -= 0.5) {
-    pdf.setFontSize(size);
-    if (pdf.getTextWidth(name) <= maxW) return { lines: [name], size };
-  }
-  const words = name.split(' ');
-  if (words.length > 1) {
-    // Coupure la plus équilibrée.
-    let best = 1;
-    let bestDiff = Infinity;
-    for (let i = 1; i < words.length; i++) {
-      const diff = Math.abs(words.slice(0, i).join(' ').length - words.slice(i).join(' ').length);
-      if (diff < bestDiff) { bestDiff = diff; best = i; }
-    }
-    const lines = [words.slice(0, best).join(' '), words.slice(best).join(' ')];
-    for (let size = maxSize * 0.9; size >= 6; size -= 0.5) {
-      pdf.setFontSize(size);
-      if (lines.every((l) => pdf.getTextWidth(l) <= maxW)) return { lines, size };
-    }
-    return { lines, size: 6 };
-  }
-  return { lines: [name], size: Math.max(6, maxSize * 0.65) };
+const arrayBufferToBase64 = (buf: ArrayBuffer) => {
+  const bytes = new Uint8Array(buf);
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+};
+
+/** Nom de police jsPDF pour (police, graisse). */
+function pdfFont(font: CardFont, weight: CardWeight): [string, string] {
+  const file = fontFile(font, weight);
+  if (file) return [file.replace(/\.ttf$/, ''), 'normal'];
+  return [font, weight === 'normal' ? 'normal' : 'bold'];
 }
 
-/** Texte centré avec interlettrage (jsPDF ne compte pas charSpace en align: center). */
-function centered(pdf: Pdf, text: string, cx: number, y: number, charSpace = 0) {
-  const w = pdf.getTextWidth(text) + charSpace * (text.length - 1);
-  pdf.text(text, cx - w / 2, y, { baseline: 'middle', charSpace });
+async function registerFonts(pdf: Pdf, fonts: Array<[CardFont, CardWeight]>) {
+  const files = new Set(fonts.map(([f, w]) => fontFile(f, w)).filter((x): x is string => !!x));
+  for (const file of files) {
+    const b64 = arrayBufferToBase64(await fetchFont(file));
+    pdf.addFileToVFS(file, b64);
+    pdf.addFont(file, file.replace(/\.ttf$/, ''), 'normal');
+  }
 }
+
+const pdfMeasure = (pdf: Pdf): Measure => (s, font, weight, sizePt) => {
+  const [family, style] = pdfFont(font, weight);
+  pdf.setFont(family, style);
+  pdf.setFontSize(sizePt);
+  return pdf.getTextWidth(s);
+};
 
 function drawBackground(pdf: Pdf, t: CardTemplate, img: LoadedImage | null, ox: number, oy: number, bleed: number) {
-  pdf.setFillColor(...hex(t.bgColor));
-  pdf.rect(ox - bleed, oy - bleed, CARD_W + 2 * bleed, CARD_H + 2 * bleed, 'F');
-  if (img) pdf.addImage(img.data, 'PNG', ox, oy, CARD_W, CARD_H, undefined, 'FAST');
+  const { w, h } = cardSize(t.orientation);
+  pdf.setFillColor(...hexRgb(t.bgColor));
+  pdf.rect(ox - bleed, oy - bleed, w + 2 * bleed, h + 2 * bleed, 'F');
+  if (img) pdf.addImage(img.data, img.format, ox, oy, w, h, undefined, 'FAST');
+}
+
+function drawQr(pdf: Pdf, q: NonNullable<CardLayout['qr']>, ox: number, oy: number) {
+  const c = hexRgb(q.color);
+  pdf.setFillColor(...c);
+  pdf.setDrawColor(...c);
+  const cell = q.cell;
+  for (const m of q.modules) {
+    if (q.modules_ === 'dots') pdf.circle(ox + m.x, oy + m.y, cell * 0.42, 'F');
+    else pdf.rect(ox + m.x - cell / 2, oy + m.y - cell / 2, cell * 1.02, cell * 1.02, 'F');
+  }
+  for (const f of q.finders) {
+    pdf.setLineWidth(cell);
+    if (q.finders_ === 'round') {
+      pdf.circle(ox + f.x, oy + f.y, cell * 3, 'S');
+      pdf.circle(ox + f.x, oy + f.y, cell * 1.5, 'F');
+    } else {
+      pdf.rect(ox + f.x - cell * 3, oy + f.y - cell * 3, cell * 6, cell * 6, 'S');
+      pdf.rect(ox + f.x - cell * 1.5, oy + f.y - cell * 1.5, cell * 3, cell * 3, 'F');
+    }
+  }
 }
 
 function drawFront(pdf: Pdf, t: CardTemplate, a: Assets, card: PrintCard, ox: number, oy: number, bleed: number) {
-  const cx = ox + CARD_W / 2 + t.offsetX;
   drawBackground(pdf, t, a.front, ox, oy, bleed);
-
-  const color = hex(t.textColor);
-  pdf.setTextColor(...color);
-  pdf.setFillColor(...color);
-  pdf.setDrawColor(...color);
-
-  // Nom
-  const name = printedName(card.name);
-  const { lines, size } = fitName(pdf, name, CARD_W - 2 * NAME_MARGIN_X, t.nameSize);
-  pdf.setFont('helvetica', 'bold');
-  pdf.setFontSize(size);
-  const lineH = size * PT * 1.2;
-  const firstY = lines.length === 1 ? oy + t.nameY : oy + t.nameY - lineH / 2;
-  lines.forEach((l, i) => pdf.text(l, cx, firstY + i * lineH, { align: 'center', baseline: 'middle' }));
-
-  // Matricule
-  if (t.showLabels) {
-    pdf.setFont('helvetica', 'normal');
-    pdf.setFontSize(t.labelSize);
-    centered(pdf, 'MATRICULE', cx, oy + t.matLabelY, 0.6);
+  const L = layoutCard(t, card, pdfMeasure(pdf));
+  for (const r of L.texts) {
+    const [family, style] = pdfFont(r.font, r.weight);
+    pdf.setFont(family, style);
+    pdf.setFontSize(r.size);
+    pdf.setTextColor(...hexRgb(r.color));
+    pdf.text(r.text, ox + r.x, oy + r.y, { baseline: 'alphabetic', charSpace: r.spacing });
   }
-  pdf.setFont('helvetica', 'bold');
-  pdf.setFontSize(t.matSize);
-  centered(pdf, card.matricule.toUpperCase(), cx, oy + t.matValueY, 0.3);
-
-  // Validité
-  if (t.showLabels) {
-    pdf.setFont('helvetica', 'normal');
-    pdf.setFontSize(t.labelSize);
-    centered(pdf, 'VALIDITÉ', cx, oy + t.valLabelY, 0.6);
-  }
-  pdf.setFont('helvetica', 'bold');
-  pdf.setFontSize(t.valSize);
-  centered(pdf, card.validity, cx, oy + t.valValueY, 0.3);
-
-  // QR code
-  if (t.qrSize > 0) {
-    const qr = qrShape(card.matricule.toUpperCase(), t.qrSize, cx - t.qrSize / 2, oy + t.qrTop);
-    for (const d of qr.dots) pdf.circle(d.x, d.y, d.r, 'F');
-    for (const f of qr.finders) {
-      pdf.setLineWidth(f.ringWidth);
-      pdf.circle(f.x, f.y, f.ring, 'S');
-      pdf.circle(f.x, f.y, f.dot, 'F');
-    }
-  }
+  if (L.qr) drawQr(pdf, L.qr, ox, oy);
 }
 
 /** Traits de coupe autour d'une carte (hors fond perdu). */
-function cropMarks(pdf: Pdf, ox: number, oy: number, bleed: number) {
+function cropMarks(pdf: Pdf, ox: number, oy: number, w: number, h: number) {
   const len = 3;
-  const gap = bleed + 0.5;
+  const gap = 0.5;
   pdf.setDrawColor(0, 0, 0);
   pdf.setLineWidth(0.15);
-  for (const x of [ox, ox + CARD_W]) {
+  for (const x of [ox, ox + w]) {
     pdf.line(x, oy - gap - len, x, oy - gap);
-    pdf.line(x, oy + CARD_H + gap, x, oy + CARD_H + gap + len);
+    pdf.line(x, oy + h + gap, x, oy + h + gap + len);
   }
-  for (const y of [oy, oy + CARD_H]) {
+  for (const y of [oy, oy + h]) {
     pdf.line(ox - gap - len, y, ox - gap, y);
-    pdf.line(ox + CARD_W + gap, y, ox + CARD_W + gap + len, y);
+    pdf.line(ox + w + gap, y, ox + w + gap + len, y);
   }
 }
 
 /**
  * Fichier pour l'imprimeur : au format carte + 2 mm de fond perdu de chaque
- * côté (57,98 × 89,6 mm). Une page par carte, ou recto puis verso si un verso
- * a été importé.
+ * côté. Une page par carte, ou recto puis verso si un verso a été importé.
  */
 export async function buildPrinterPdf(cards: PrintCard[], t: CardTemplate = DEFAULT_TEMPLATE): Promise<Blob> {
   const { jsPDF } = await import('jspdf');
   const a = await loadAssets(t);
-  const w = CARD_W + 2 * BLEED;
-  const h = CARD_H + 2 * BLEED;
-  const pdf = new jsPDF({ unit: 'mm', format: [w, h], orientation: 'portrait' });
+  const { w: cw, h: ch } = cardSize(t.orientation);
+  const w = cw + 2 * BLEED;
+  const h = ch + 2 * BLEED;
+  const orient = t.orientation === 'portrait' ? 'portrait' : 'landscape';
+  const pdf = new jsPDF({ unit: 'mm', format: [w, h], orientation: orient });
+  await registerFonts(pdf, fontsOf(t));
   pdf.setProperties({ title: 'Cartes de membre AAJ — fichier imprimeur', creator: 'AAJ' });
   let first = true;
-  const page = () => { if (!first) pdf.addPage([w, h], 'portrait'); first = false; };
+  const page = () => { if (!first) pdf.addPage([w, h], orient); first = false; };
   for (const c of cards) {
     page();
     drawFront(pdf, t, a, c, BLEED, BLEED, BLEED);
@@ -443,18 +668,20 @@ export async function buildPrinterPdf(cards: PrintCard[], t: CardTemplate = DEFA
   return pdf.output('blob');
 }
 
-/** Planche A4 de contrôle (9 rectos par page) avec traits de coupe. */
+/** Planche A4 de contrôle avec traits de coupe (rectos). */
 export async function buildProofSheetPdf(cards: PrintCard[], t: CardTemplate = DEFAULT_TEMPLATE): Promise<Blob> {
   const { jsPDF } = await import('jspdf');
   const a = await loadAssets(t);
   const pdf = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' });
+  await registerFonts(pdf, fontsOf(t));
   pdf.setProperties({ title: 'Cartes de membre AAJ — planche de contrôle', creator: 'AAJ' });
-  const cols = 3;
-  const rows = 3;
+  const { w, h } = cardSize(t.orientation);
+  const cols = t.orientation === 'portrait' ? 3 : 2;
+  const rows = t.orientation === 'portrait' ? 3 : 5;
   const gx = 8;
   const gy = 6;
-  const left = (210 - (cols * CARD_W + (cols - 1) * gx)) / 2;
-  const top = (297 - (rows * CARD_H + (rows - 1) * gy)) / 2 + 3;
+  const left = (210 - (cols * w + (cols - 1) * gx)) / 2;
+  const top = (297 - (rows * h + (rows - 1) * gy)) / 2 + 3;
   const perPage = cols * rows;
   cards.forEach((c, i) => {
     const k = i % perPage;
@@ -464,14 +691,14 @@ export async function buildProofSheetPdf(cards: PrintCard[], t: CardTemplate = D
       pdf.setFontSize(7);
       pdf.setTextColor(90, 90, 90);
       pdf.text(
-        `Cartes AAJ — planche ${Math.floor(i / perPage) + 1}/${Math.ceil(cards.length / perPage)} — format CR80 53,98 × 85,6 mm — à l'échelle 100 %`,
+        `Cartes AAJ — planche ${Math.floor(i / perPage) + 1}/${Math.ceil(cards.length / perPage)} — format CR80 ${CR80_SHORT} × ${CR80_LONG} mm — à l'échelle 100 %`,
         105, 8, { align: 'center' }
       );
     }
-    const ox = left + (k % cols) * (CARD_W + gx);
-    const oy = top + Math.floor(k / cols) * (CARD_H + gy);
+    const ox = left + (k % cols) * (w + gx);
+    const oy = top + Math.floor(k / cols) * (h + gy);
     drawFront(pdf, t, a, c, ox, oy, 0);
-    cropMarks(pdf, ox, oy, 0);
+    cropMarks(pdf, ox, oy, w, h);
   });
   return pdf.output('blob');
 }
@@ -485,7 +712,7 @@ export function buildCsv(cards: PrintCard[]): Blob {
       [printedName(c.name), c.matricule.toUpperCase(), c.validity, c.matricule.toUpperCase()].map(esc).join(';')
     ),
   ];
-  return new Blob(['﻿' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  return new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
 }
 
 export function downloadBlob(blob: Blob, filename: string) {
