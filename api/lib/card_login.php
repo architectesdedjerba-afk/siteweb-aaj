@@ -592,12 +592,31 @@ function card_login_ai_analyze(array $framePaths, array $frameSteps): array
         $parts[] = ['inline_data' => ['mime_type' => 'image/jpeg', 'data' => base64_encode($data)]];
     }
 
+    $res = card_login_gemini_json($cfg, $parts, card_login_ai_schema());
+    if (isset($res['error'])) return $res;
+    $result = $res['data'];
+    if (!isset($result['verdict'])) {
+        error_log('[card-login] gemini: verdict manquant');
+        return ['error' => 'gemini_bad_response'];
+    }
+    $result['model'] = $res['model'];
+    return $result;
+}
+
+/**
+ * Appel Gemini à réponse JSON structurée (schéma), avec bascule automatique
+ * si le modèle a été retiré par Google.
+ *
+ * @return array{data: array, model: string}|array{error: string, detail?: string}
+ */
+function card_login_gemini_json(array $cfg, array $parts, array $schema, float $temperature = 0.0): array
+{
     $body = json_encode([
         'contents' => [['role' => 'user', 'parts' => $parts]],
         'generationConfig' => [
-            'temperature'      => 0,
+            'temperature'      => $temperature,
             'responseMimeType' => 'application/json',
-            'responseSchema'   => card_login_ai_schema(),
+            'responseSchema'   => $schema,
         ],
     ], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
 
@@ -637,14 +656,20 @@ function card_login_ai_analyze(array $framePaths, array $frameSteps): array
     }
 
     $resp = json_decode((string)$raw, true);
-    $text = $resp['candidates'][0]['content']['parts'][0]['text'] ?? null;
+    // Les modèles « thinking » peuvent renvoyer d'abord une partie de réflexion.
+    $text = null;
+    foreach (($resp['candidates'][0]['content']['parts'] ?? []) as $part) {
+        if (is_array($part) && empty($part['thought']) && isset($part['text']) && is_string($part['text'])) {
+            $text = $part['text'];
+            break;
+        }
+    }
     $result = is_string($text) ? json_decode($text, true) : null;
-    if (!is_array($result) || !isset($result['verdict'])) {
+    if (!is_array($result)) {
         error_log('[card-login] gemini unparsable: ' . substr((string)$raw, 0, 500));
         return ['error' => 'gemini_bad_response'];
     }
-    $result['model'] = $cfg['model'];
-    return $result;
+    return ['data' => $result, 'model' => $cfg['model']];
 }
 
 /**
