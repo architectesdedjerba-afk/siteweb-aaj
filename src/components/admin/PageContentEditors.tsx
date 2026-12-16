@@ -37,6 +37,7 @@ import {
   mandateYears,
   mandateLabelFromYears,
 } from '../../lib/pageContent';
+import { COMITE_ARCHIVE, mergeComiteArchive } from '../../lib/comiteArchive';
 
 // ----------------------------------------------------------------------
 // shared building blocks
@@ -1179,6 +1180,24 @@ export const ComiteEditor = ({ members = [] }: { members?: any[] }) => {
     });
   };
 
+  const importArchive = () => {
+    if (!content) return;
+    const { content: next, added } = mergeComiteArchive(content);
+    if (added === 0) {
+      setBanner({ type: 'success', text: 'Les anciens comités (2010 – 2025) figurent déjà dans l\'historique.' });
+      return;
+    }
+    if (
+      !window.confirm(
+        `Ajouter ${added} ancien(s) comité(s) à l'historique (mandats ${COMITE_ARCHIVE[COMITE_ARCHIVE.length - 1].mandate} à ${COMITE_ARCHIVE[0].mandate}, d'après la page Facebook de l'AAJ) ?\n` +
+          'Les comités déjà présents ne sont pas modifiés. Vérifiez puis enregistrez.'
+      )
+    )
+      return;
+    setContent(next);
+    setBanner({ type: 'success', text: `${added} ancien(s) comité(s) ajouté(s). Vérifiez les noms puis cliquez sur « Enregistrer ».` });
+  };
+
   return (
     <motion.div key="admin-comite" {...motionWrap} className="space-y-8">
       <Header eyebrow="Association" title="Comité Directeur" />
@@ -1362,6 +1381,14 @@ export const ComiteEditor = ({ members = [] }: { members?: any[] }) => {
                 className="inline-flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-aaj-royal hover:text-aaj-dark"
               >
                 <ArrowDown size={14} /> Archiver le comité actuel
+              </button>
+              <button
+                type="button"
+                onClick={importArchive}
+                data-testid="comite-import-archive"
+                className="inline-flex items-center gap-2 text-[10px] font-black uppercase tracking-widest text-aaj-royal hover:text-aaj-dark"
+              >
+                <Plus size={14} /> Importer les comités 2010 – 2025
               </button>
               <button
                 type="button"
