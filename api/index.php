@@ -105,6 +105,11 @@ try {
         handle_unesco($method, array_slice($segments, 1));
     }
 
+    if ($root === 'sso') {
+        require __DIR__ . '/endpoints/sso.php';
+        handle_sso($method, array_slice($segments, 1));
+    }
+
     if ($root === 'map-key') {
         handle_map_key($method);
     }
