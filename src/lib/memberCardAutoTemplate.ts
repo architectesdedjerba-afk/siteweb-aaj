@@ -655,7 +655,28 @@ export async function adaptToCard(
   const t = cloneTemplate(base);
   t.version = 2;
   t.orientation = flat.orientation;
+  // La carte importée sert à relever les paramètres ; le fond est redessiné.
+  t.useImage = false;
   t.bgColor = toHex(cardBg);
+  t.bgColor2 = null;
+  // Dégradé vertical : comparer une bande en haut et une bande en bas.
+  const band = (f0: number, f1: number): RGB => {
+    const acc: RGB = [0, 0, 0];
+    let n = 0;
+    for (let y = Math.round(im.h * f0); y < Math.round(im.h * f1); y += 2) {
+      for (let x = Math.round(im.w * 0.03); x < Math.round(im.w * 0.97); x += 2) {
+        const c = px(im, x, y);
+        acc[0] += c[0]; acc[1] += c[1]; acc[2] += c[2]; n++;
+      }
+    }
+    return n ? [acc[0] / n, acc[1] / n, acc[2] / n] : cardBg;
+  };
+  const topC = band(0.015, 0.06);
+  const botC = band(0.94, 0.985);
+  if (rgbDist(topC, botC) > 22) {
+    t.bgColor = toHex(topC);
+    t.bgColor2 = toHex(botC);
+  }
 
   const els = (layout.elements || []).filter((e) => Array.isArray(e.box_2d) && e.box_2d.length === 4);
   const byRole = (role: Role) => els.find((e) => e.role === role) || null;
@@ -680,61 +701,110 @@ export async function adaptToCard(
   const colors: RGB[] = [];
   const found: string[] = [];
 
-  const textRole: Array<[Role, 'name' | 'mat' | 'val' | 'matLabel' | 'valLabel', boolean]> = [
-    ['name', 'name', true], ['matricule', 'mat', true], ['validity', 'val', true],
-    ['matricule_label', 'matLabel', false], ['validity_label', 'valLabel', false],
-  ];
-  for (const [role, key, erase] of textRole) {
-    const e = byRole(role);
-    const el: TextEl = t[key];
-    if (!e) {
-      if (key === 'matLabel' || key === 'valLabel') el.show = false;
-      continue;
+  /**
+   * Mesure d'un texte. La boîte affinée sur les pixels est retenue si elle
+   * est cohérente avec celle de Gemini ; sinon (photo, reflets, texture qui
+   * brouillent l'encre) on garde la boîte de Gemini.
+   */
+  const approx: string[] = [];
+  const measureText = (e: LayoutEl, label: string) => {
+    const gem = toRect(e);
+    const ink = analyzeElement(im, gem, cardBg, otherRects(e), 'text');
+    let box = gem;
+    let refined = false;
+    if (ink) {
+      const gh = gem.y1 - gem.y0;
+      const gw = gem.x1 - gem.x0;
+      const hR = (ink.box.y1 - ink.box.y0) / gh;
+      const wR = (ink.box.x1 - ink.box.x0) / gw;
+      const dy = Math.abs((ink.box.y0 + ink.box.y1) / 2 - (gem.y0 + gem.y1) / 2) / gh;
+      if (hR >= 0.55 && hR <= 1.3 && wR >= 0.6 && wR <= 1.25 && dy < 0.5) {
+        box = ink.box;
+        refined = true;
+      }
     }
-    const ink = analyzeElement(im, toRect(e), cardBg, otherRects(e), 'text');
-    const box = ink ? ink.box : toRect(e);
+    if (!refined) approx.push(label);
     const mm = { left: box.x0 / pxPerMm, right: box.x1 / pxPerMm, top: box.y0 / pxPerMm, bottom: box.y1 / pxPerMm };
-    const font = e.font;
-    const weight = e.weight;
-    const fit = fitText(e.uppercase ? e.text.toLocaleUpperCase('fr-FR') : e.text, mm, font, weight);
+    const fit = fitText(e.uppercase ? e.text.toLocaleUpperCase('fr-FR') : e.text, mm, e.font, e.weight);
     const cx = (mm.left + mm.right) / 2;
     const align: CardAlign = Math.abs(cx - Wmm / 2) < 1.5 ? 'center' : e.align;
-    const inkHex = ink ? toHex(ink.ink) : (fromHex(e.color) ? e.color.toUpperCase() : null);
-    if (ink) colors.push(ink.ink);
-    Object.assign(el, {
+    const color = refined && ink ? toHex(ink.ink) : (fromHex(e.color) ? e.color.toUpperCase() : null);
+    if (refined && ink) colors.push(ink.ink);
+    else if (fromHex(e.color)) colors.push(fromHex(e.color)!);
+    const el: TextEl = {
+      show: true,
       x: Math.round((align === 'left' ? mm.left : align === 'right' ? mm.right : cx) * 100) / 100,
       y: fit.y,
-      size: fit.size,
+      size: Math.min(36, Math.max(3, fit.size)),
       spacing: fit.spacing,
-      font,
-      weight,
+      font: e.font,
+      weight: e.weight,
+      color,
       align,
-      color: inkHex,
-    });
+    };
+    return { el, ink: refined ? ink : null, box };
+  };
+
+  const textRole: Array<[Role, 'name' | 'mat' | 'val' | 'matLabel' | 'valLabel', string]> = [
+    ['name', 'name', 'nom'], ['matricule', 'mat', 'matricule'], ['validity', 'val', 'validité'],
+    ['matricule_label', 'matLabel', 'intitulé « matricule »'], ['validity_label', 'valLabel', 'intitulé « validité »'],
+  ];
+  for (const [role, key, label] of textRole) {
+    const e = byRole(role);
+    if (!e) {
+      if (key === 'matLabel' || key === 'valLabel') t[key].show = false;
+      continue;
+    }
+    const { el, ink, box } = measureText(e, label);
     if (key === 'matLabel' || key === 'valLabel') {
-      // Intitulés déjà imprimés sur le fond : on les garde, sans les réimprimer.
-      el.show = false;
+      // Intitulé fixe : redessiné, sauf si l'image importée sert de fond.
+      t[key] = { ...el, inBackground: true };
       if (e.text.trim()) t[key === 'matLabel' ? 'matLabelText' : 'valLabelText'] = e.text.trim();
       continue;
     }
-    el.show = true;
-    found.push(`${{ name: 'nom', mat: 'matricule', val: 'validité' }[key as 'name' | 'mat' | 'val']} (${FONT_NAMES[font]} ${WEIGHT_NAMES[weight]}, ${fit.size} pt)`);
-    if (erase) {
-      if (ink) {
-        for (const j of ink.pixels) mask[j] = 1;
-      } else {
-        // Signes non isolés : effacer toute la boîte.
-        for (let y = box.y0; y < box.y1; y++) for (let x = box.x0; x < box.x1; x++) mask[y * im.w + x] = 1;
-      }
-      eraseRects.push(box);
+    t[key] = el;
+    found.push(`${label} (${FONT_NAMES[el.font ?? t.font]} ${WEIGHT_NAMES[el.weight]}, ${el.size} pt)`);
+    // Données d'exemple à effacer de l'image (utile si elle sert de fond).
+    if (ink) {
+      for (const j of ink.pixels) mask[j] = 1;
+    } else {
+      for (let y = box.y0; y < box.y1; y++) for (let x = box.x0; x < box.x1; x++) mask[y * im.w + x] = 1;
     }
+    eraseRects.push(box);
   }
+
+  // Textes fixes (nom de l'association, « CARTE ADHÉRENT »…) : relevés pour
+  // être redessinés.
+  t.extras = els
+    .filter((e) => e.role === 'static_text' && e.text.trim())
+    .slice(0, 12)
+    .flatMap((e) => {
+      // Un bloc de plusieurs lignes : une entrée par ligne, réparties dans la boîte.
+      const lines = e.text.split(/\n+/).map((l) => l.trim()).filter(Boolean);
+      if (lines.length <= 1) {
+        const { el } = measureText(e, `« ${e.text.trim()} »`);
+        return [{ ...el, text: e.uppercase ? e.text.trim().toLocaleUpperCase('fr-FR') : e.text.trim(), inBackground: true }];
+      }
+      const [ymin, xmin, ymax, xmax] = e.box_2d;
+      const hh = (ymax - ymin) / lines.length;
+      return lines.map((line, i) => {
+        const sub: LayoutEl = { ...e, text: line, box_2d: [Math.round(ymin + i * hh), xmin, Math.round(ymin + (i + 1) * hh), xmax] };
+        const { el } = measureText(sub, `« ${line} »`);
+        return { ...el, text: e.uppercase ? line.toLocaleUpperCase('fr-FR') : line, inBackground: true };
+      });
+    });
 
   // QR code
   const q = byRole('qr_code');
   if (q && layout.qr_style !== 'none') {
-    const ink = analyzeElement(im, toRect(q), cardBg, otherRects(q), 'qr');
-    const box = ink ? ink.box : toRect(q);
+    const gem = toRect(q);
+    let ink = analyzeElement(im, gem, cardBg, otherRects(q), 'qr');
+    if (ink) {
+      const r = (ink.box.x1 - ink.box.x0) / (gem.x1 - gem.x0);
+      const rh = (ink.box.y1 - ink.box.y0) / (gem.y1 - gem.y0);
+      if (r < 0.7 || r > 1.25 || rh < 0.7 || rh > 1.25) { ink = null; approx.push('QR code'); }
+    }
+    const box = ink ? ink.box : gem;
     const size = Math.max(box.x1 - box.x0, box.y1 - box.y0) / pxPerMm;
     t.qr = {
       show: true,
@@ -764,6 +834,10 @@ export async function adaptToCard(
       const c = fromHex(t[key].color || '');
       if (c && rgbDist(c, main) < 30) t[key].color = null;
     }
+    for (const e of t.extras) {
+      const c = fromHex(e.color || '');
+      if (c && rgbDist(c, main) < 30) e.color = null;
+    }
     const qc = fromHex(t.qr.color || '');
     if (qc && rgbDist(qc, main) < 30) t.qr.color = null;
   }
@@ -783,12 +857,18 @@ export async function adaptToCard(
 
   if (found.length) notes.push(`Repéré : ${found.join(' ; ')}.`);
   const labels = [byRole('matricule_label'), byRole('validity_label')].filter(Boolean);
-  if (labels.length) notes.push('Intitulés déjà imprimés sur le modèle : conservés tels quels.');
+  if (labels.length) notes.push(`Intitulés relevés : ${labels.map((l) => `« ${l!.text.trim()} »`).join(', ')}.`);
+  if (t.extras.length) notes.push(`Textes fixes relevés : ${t.extras.map((e) => `« ${e.text} »`).join(', ')}.`);
+  if (els.some((e) => e.role === 'logo')) {
+    notes.push('Logo ou motif détecté : il n\'est pas redessiné. Pour le garder, cochez « Utiliser l\'image importée comme fond » (de préférence avec le fichier du graphiste).');
+  }
+  notes.push(t.bgColor2 ? `Fond : dégradé ${t.bgColor} → ${t.bgColor2}.` : `Fond : couleur ${t.bgColor}.`);
+  if (approx.length) notes.push(`Mesure approximative (image peu nette) pour : ${approx.join(', ')}. Vérifiez l'aperçu.`);
   if (!byRole('name')) notes.push('Nom non repéré : position par défaut, à ajuster.');
   if (!byRole('matricule')) notes.push('Matricule non repéré : position par défaut, à ajuster.');
   if (!byRole('validity')) notes.push('Validité non repérée : position par défaut, à ajuster.');
   if (flat.isPhoto) {
-    notes.push('Fond issu d\'une photo : bien pour caler la mise en page, mais pour l\'imprimerie importez de préférence le fichier du graphiste (PDF ou image à plat).');
+    notes.push('Paramètres relevés sur une photo : vérifiez l\'aperçu. Le fichier du graphiste donne des mesures plus précises.');
   }
   t.analysis = {
     summary: layout.summary || '',
