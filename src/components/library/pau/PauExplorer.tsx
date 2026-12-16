@@ -28,6 +28,8 @@ interface Props {
   docs: any[];
   /** Appelé quand la liste des cartes est chargée (pour lier les documents). */
   onCartes?: (cartes: PauCarte[]) => void;
+  /** Onglet visible : recalcule la hauteur pour que la carte tienne dans l'écran. */
+  active?: boolean;
 }
 
 const LS_KEY = 'aaj_pau_view';
@@ -56,7 +58,7 @@ function loadPrefs() {
   }
 }
 
-export const PauExplorer = forwardRef<PauExplorerHandle, Props>(({ docs, onCartes }, ref) => {
+export const PauExplorer = forwardRef<PauExplorerHandle, Props>(({ docs, onCartes, active = true }, ref) => {
   const prefs = useMemo(loadPrefs, []);
   const [cartes, setCartes] = useState<PauCarte[]>([]);
   const [loading, setLoading] = useState(true);
@@ -76,6 +78,26 @@ export const PauExplorer = forwardRef<PauExplorerHandle, Props>(({ docs, onCarte
     at: { x: number; y: number };
   } | null>(null);
   const mapBoxRef = useRef<HTMLDivElement>(null);
+  // Hauteur de la carte : jusqu'en bas de l'écran (page sans défilement)
+  const [mapH, setMapH] = useState(600);
+  useLayoutEffect(() => {
+    if (!active) return;
+    const calc = () => {
+      const el = mapBoxRef.current;
+      if (!el || !el.offsetParent) return;
+      const top = el.getBoundingClientRect().top + window.scrollY;
+      // Ce qui suit la carte : marge basse du conteneur et pied de page.
+      const footer = document.querySelector('body footer') as HTMLElement | null;
+      let below = footer?.offsetHeight ?? 0;
+      for (let p = el.parentElement; p && p.tagName !== 'MAIN'; p = p.parentElement) {
+        below += parseFloat(getComputedStyle(p).paddingBottom) || 0;
+      }
+      setMapH(Math.max(360, Math.floor(window.innerHeight - top - below)));
+    };
+    calc();
+    window.addEventListener('resize', calc);
+    return () => window.removeEventListener('resize', calc);
+  }, [active, loading]);
 
   useEffect(() => {
     let alive = true;
@@ -184,7 +206,7 @@ export const PauExplorer = forwardRef<PauExplorerHandle, Props>(({ docs, onCarte
   const hasImage = cartes.some((c) => visibleIds.includes(c.id) && c.layers.image);
 
   return (
-    <section className="mb-12" aria-labelledby="pau-map-title">
+    <section aria-labelledby="pau-map-title">
       <div className="flex flex-wrap items-center justify-between gap-4 mb-3">
         <div>
           <h3
@@ -244,7 +266,8 @@ export const PauExplorer = forwardRef<PauExplorerHandle, Props>(({ docs, onCarte
             onZoneClick={onZoneClick}
             onMapClick={closeZone}
             onLegend={onLegend}
-            className="h-[70vh] min-h-[480px] md:h-[calc(100vh-160px)] md:min-h-[720px] w-full border border-aaj-border rounded z-0"
+            className="w-full border border-aaj-border rounded z-0"
+            style={{ height: mapH }}
           />
           {legend.length > 0 && (
             <details
@@ -285,7 +308,7 @@ export const PauExplorer = forwardRef<PauExplorerHandle, Props>(({ docs, onCarte
           )}
         </div>
 
-        <aside className="space-y-4 min-w-0">
+        <aside className="space-y-4 min-w-0 lg:overflow-y-auto lg:pr-1" style={{ maxHeight: mapH }}>
           <p className="text-[11px] text-aaj-gray border border-dashed border-aaj-border rounded p-4">
             Cliquez sur une zone de la carte : une fenêtre affiche le résumé de son règlement (COS,
             CUF, hauteur, retraits…) et les documents officiels.

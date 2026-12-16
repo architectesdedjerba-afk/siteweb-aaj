@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { useState, useEffect, FormEvent, useRef, lazy, Suspense } from 'react';
+import { useState, useEffect, FormEvent, useRef, lazy, Suspense, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useSearchParams } from 'react-router-dom';
 import { CardLoginPanel } from '../components/cardLogin/CardLoginPanel';
@@ -182,6 +182,7 @@ import {
   saveDashboardDefaults,
   type DashboardLayout,
   type WidgetId,
+  type WidgetPlacement,
 } from '../lib/dashboardLayout';
 import { MemberSidebar, type NavMode } from '../components/memberspace/MemberSidebar';
 import { CommandPalette, type PaletteEntry } from '../components/memberspace/CommandPalette';
@@ -1939,11 +1940,13 @@ export const MemberSpacePage = () => {
     const renderDashboardPreview = (
       layout: DashboardLayout,
       highlightId: WidgetId | null,
+      decorate: (w: WidgetPlacement, node: ReactNode) => ReactNode,
       allWidgets = false
     ) => (
       <DashboardOverview
         preview
         highlightId={highlightId}
+        decorateWidget={decorate}
         layout={layout}
         firstName={firstName}
         actions={dashboardActions}
@@ -2203,7 +2206,7 @@ export const MemberSpacePage = () => {
     );
 
     return (
-      <div className="pt-16 min-h-screen bg-white">
+      <div className="pt-16 bg-white">
         {mustChangePassword && (
           <div className="fixed inset-0 z-[200] flex items-center justify-center p-4">
             <div className="absolute inset-0 bg-aaj-dark/95 backdrop-blur-sm" />
@@ -2725,7 +2728,7 @@ export const MemberSpacePage = () => {
                         can={can}
                         quickLinkOptions={quickLinkOptions}
                         showAll
-                        renderPreview={(layout, hl) => renderDashboardPreview(layout, hl, true)}
+                        renderPreview={(layout, hl, deco) => renderDashboardPreview(layout, hl, deco, true)}
                       />
                     </section>
                   </motion.div>

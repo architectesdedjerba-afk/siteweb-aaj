@@ -10,7 +10,7 @@
  * Comme UnescoMap, la gestion de Leaflet est impérative (pas de react-leaflet).
  */
 
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type CSSProperties } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import {
@@ -58,6 +58,7 @@ interface Props {
   onMapClick?: () => void;
   onLegend: (carteId: string, entries: PauLegendEntry[]) => void;
   className?: string;
+  style?: CSSProperties;
 }
 
 const DJERBA_CENTER: L.LatLngExpression = [33.81, 10.88];
@@ -98,6 +99,7 @@ export const PauMap = ({
   onMapClick,
   onLegend,
   className,
+  style,
 }: Props) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<L.Map | null>(null);
@@ -416,7 +418,7 @@ export const PauMap = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focus]);
 
-  return <div ref={containerRef} className={className} />;
+  return <div ref={containerRef} className={className} style={style} />;
 };
 
 /**

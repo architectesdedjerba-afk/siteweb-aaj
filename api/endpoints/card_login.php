@@ -22,6 +22,7 @@ declare(strict_types=1);
  *   POST /auth/card/admin/requests/{id}/decision   { decision: approve|reject, matricule? }
  *   GET  /auth/card/admin/members?q=…
  *   POST /auth/card/admin/card            { uid, action: revoke|restore|logout|validity, validity? }
+ *   POST /auth/card/admin/template/analyze { mode: corners|layout, image } → analyse du modèle de carte
  *
  * Super-admin (écran Paramètres) :
  *   GET  /auth/card/admin/settings        → état (la clé n'est jamais renvoyée)
@@ -640,6 +641,7 @@ function card_admin_route(string $method, array $rest): void
     if ($sub === 'frame' && $method === 'GET') { card_admin_frame((string)($rest[1] ?? ''), (string)($rest[2] ?? '')); return; }
     if ($sub === 'members' && $method === 'GET') { card_admin_members(); return; }
     if ($sub === 'card' && $method === 'POST') { card_admin_card($actor); return; }
+    if ($sub === 'template' && ($rest[1] ?? '') === 'analyze' && $method === 'POST') { card_admin_template_analyze(); return; }
     if ($sub === 'settings') {
         require_super_admin($actor);
         if (($rest[1] ?? '') === 'test' && $method === 'POST') {

@@ -4,7 +4,8 @@
  *
  * Générateur de cartes de membre pour l'imprimerie (onglet « Cartes des
  * membres » de Connexions par carte) : lot de membres, modèle de la carte
- * actuelle (import recto/verso + réglage des positions), aperçu, PDF imprimeur
+ * actuelle (import analysé automatiquement : format, positions, polices,
+ * couleurs ; réglages fins élément par élément), aperçu, PDF imprimeur
  * (fond perdu, recto/verso), planche A4 de contrôle et CSV.
  */
 
@@ -17,8 +18,9 @@ import {
   ImageUp,
   Loader2,
   Printer,
-  RotateCw,
+  RefreshCw,
   Save,
+  Sparkles,
   Trash2,
   Undo2,
   X,
@@ -28,27 +30,35 @@ import { api } from '../../lib/api';
 import { cardLogin, type CardMember } from '../../lib/cardLogin';
 import {
   BLEED,
-  CARD_H,
-  CARD_W,
+  CR80_LONG,
+  CR80_SHORT,
   DEFAULT_TEMPLATE,
-  NAME_MARGIN_X,
-  PT,
+  FONT_LABELS,
+  TEXT_KEYS,
+  TEXT_LABELS,
   buildCsv,
   buildPrinterPdf,
   buildProofSheetPdf,
+  canvasMeasure,
+  cardSize,
+  cloneTemplate,
+  cssFontFamily,
+  cssFontWeight,
   defaultValidity,
   downloadBlob,
-  edgeColor,
-  importCardFile,
+  ensureCssFonts,
+  fontsOf,
+  layoutCard,
   loadCardTemplate,
   normalizeValidity,
-  printedName,
-  qrShape,
-  rotateImage180,
   saveCardTemplate,
+  type CardFont,
   type CardTemplate,
   type PrintCard,
+  type TextEl,
+  type TextKey,
 } from '../../lib/memberCardPrint';
+import { autoTemplateFromFile, flattenFile, plainImport } from '../../lib/memberCardAutoTemplate';
 
 export interface BatchEntry {
   uid: string;
@@ -65,7 +75,7 @@ export const toBatchEntry = (m: CardMember): BatchEntry => ({
 const MATRICULE_RE = /^AAJ\d{6}[A-Z]$/;
 const SAMPLE: PrintCard = { name: 'Prénom Nom', matricule: 'AAJ000000A', validity: defaultValidity() };
 
-/** Aperçu à l'échelle, même géométrie que le PDF. */
+/** Aperçu à l'échelle : même mise en page que le PDF. */
 export function CardPreview({
   card,
   template: t,
@@ -77,57 +87,59 @@ export function CardPreview({
   side?: 'front' | 'back';
   width?: number;
 }) {
-  const cx = CARD_W / 2 + t.offsetX;
-  const mat = card.matricule.toUpperCase();
-  const qr = useMemo(
-    () => (mat && t.qrSize > 0 ? qrShape(mat, t.qrSize, cx - t.qrSize / 2, t.qrTop) : null),
-    [mat, t.qrSize, t.qrTop, cx]
-  );
-  const name = printedName(card.name);
-  const nameSize = t.nameSize * PT;
-  const maxW = CARD_W - 2 * NAME_MARGIN_X;
-  const tooLong = name.length * nameSize * 0.7 > maxW;
-  const text = {
-    fill: t.textColor,
-    textAnchor: 'middle' as const,
-    dominantBaseline: 'middle' as const,
-    fontFamily: 'Helvetica, Arial, sans-serif',
-  };
+  const [fontsReady, setFontsReady] = useState(0);
+  const fontKey = JSON.stringify(fontsOf(t));
+  useEffect(() => {
+    let alive = true;
+    ensureCssFonts(JSON.parse(fontKey)).then(() => alive && setFontsReady((n) => n + 1)).catch(() => {});
+    return () => { alive = false; };
+  }, [fontKey]);
+  const { w, h } = cardSize(t.orientation);
+  // fontsReady : recalculer les mesures une fois les polices chargées.
+  const L = useMemo(() => layoutCard(t, card, canvasMeasure), [t, card, fontsReady]); // eslint-disable-line react-hooks/exhaustive-deps
   const img = side === 'front' ? t.frontUrl : t.backUrl;
+  const clipId = useMemo(() => `card-clip-${Math.random().toString(36).slice(2)}`, []);
+  const scale = width / w;
   return (
     <svg
-      viewBox={`0 0 ${CARD_W} ${CARD_H}`}
+      viewBox={`0 0 ${w} ${h}`}
       width={width}
-      height={(width * CARD_H) / CARD_W}
+      height={h * scale}
       className="rounded-[10px] shadow-lg"
       role="img"
-      aria-label={side === 'front' ? `Carte de ${name}` : 'Verso de la carte'}
+      aria-label={side === 'front' ? `Carte de ${card.name}` : 'Verso de la carte'}
     >
       <defs>
-        <clipPath id="card-clip"><rect width={CARD_W} height={CARD_H} rx={3.18} /></clipPath>
+        <clipPath id={clipId}><rect width={w} height={h} rx={3.18} /></clipPath>
       </defs>
-      <g clipPath="url(#card-clip)">
-        <rect width={CARD_W} height={CARD_H} fill={t.bgColor} />
-        {img && <image href={img} x={0} y={0} width={CARD_W} height={CARD_H} preserveAspectRatio="none" />}
+      <g clipPath={`url(#${clipId})`}>
+        <rect width={w} height={h} fill={t.bgColor} />
+        {img && <image href={img} x={0} y={0} width={w} height={h} preserveAspectRatio="none" />}
         {side === 'front' && (
           <>
-            <text x={cx} y={t.nameY} fontSize={nameSize} fontWeight={700}
-              textLength={tooLong ? maxW : undefined} lengthAdjust="spacingAndGlyphs" {...text}>
-              {name || 'NOM PRÉNOM'}
-            </text>
-            {t.showLabels && <text x={cx} y={t.matLabelY} fontSize={t.labelSize * PT} letterSpacing={0.6} {...text}>MATRICULE</text>}
-            <text x={cx} y={t.matValueY} fontSize={t.matSize * PT} fontWeight={700} letterSpacing={0.3} {...text}>{mat || 'AAJ000000A'}</text>
-            {t.showLabels && <text x={cx} y={t.valLabelY} fontSize={t.labelSize * PT} letterSpacing={0.6} {...text}>VALIDITÉ</text>}
-            <text x={cx} y={t.valValueY} fontSize={t.valSize * PT} fontWeight={700} letterSpacing={0.3} {...text}>{card.validity}</text>
-            {qr && (
-              <g fill={t.textColor}>
-                {qr.dots.map((d, i) => <circle key={i} cx={d.x} cy={d.y} r={d.r} />)}
-                {qr.finders.map((f, i) => (
+            {L.texts.map((r, i) => (
+              <text key={i} x={r.x} y={r.y} fill={r.color} fontSize={r.size * (25.4 / 72)}
+                fontFamily={cssFontFamily(r.font)} fontWeight={cssFontWeight(r.font, r.weight)}
+                letterSpacing={r.spacing} style={{ whiteSpace: 'pre' }}>
+                {r.text}
+              </text>
+            ))}
+            {L.qr && (
+              <g fill={L.qr.color}>
+                {L.qr.modules.map((m, i) => (L.qr!.modules_ === 'dots'
+                  ? <circle key={i} cx={m.x} cy={m.y} r={L.qr!.cell * 0.42} />
+                  : <rect key={i} x={m.x - L.qr!.cell / 2} y={m.y - L.qr!.cell / 2} width={L.qr!.cell * 1.02} height={L.qr!.cell * 1.02} />))}
+                {L.qr.finders.map((f, i) => (L.qr!.finders_ === 'round' ? (
                   <g key={`f${i}`}>
-                    <circle cx={f.x} cy={f.y} r={f.ring} fill="none" stroke={t.textColor} strokeWidth={f.ringWidth} />
-                    <circle cx={f.x} cy={f.y} r={f.dot} />
+                    <circle cx={f.x} cy={f.y} r={L.qr!.cell * 3} fill="none" stroke={L.qr!.color} strokeWidth={L.qr!.cell} />
+                    <circle cx={f.x} cy={f.y} r={L.qr!.cell * 1.5} />
                   </g>
-                ))}
+                ) : (
+                  <g key={`f${i}`}>
+                    <rect x={f.x - L.qr!.cell * 3} y={f.y - L.qr!.cell * 3} width={L.qr!.cell * 6} height={L.qr!.cell * 6} fill="none" stroke={L.qr!.color} strokeWidth={L.qr!.cell} />
+                    <rect x={f.x - L.qr!.cell * 1.5} y={f.y - L.qr!.cell * 1.5} width={L.qr!.cell * 3} height={L.qr!.cell * 3} />
+                  </g>
+                )))}
               </g>
             )}
           </>
@@ -137,22 +149,36 @@ export function CardPreview({
   );
 }
 
-const POSITION_FIELDS: Array<{ key: keyof CardTemplate; label: string; unit: 'mm' | 'pt'; step: number }> = [
-  { key: 'nameY', label: 'Nom — hauteur', unit: 'mm', step: 0.5 },
-  { key: 'nameSize', label: 'Nom — taille', unit: 'pt', step: 0.5 },
-  { key: 'matLabelY', label: '« Matricule » — hauteur', unit: 'mm', step: 0.5 },
-  { key: 'matValueY', label: 'Matricule — hauteur', unit: 'mm', step: 0.5 },
-  { key: 'matSize', label: 'Matricule — taille', unit: 'pt', step: 0.5 },
-  { key: 'valLabelY', label: '« Validité » — hauteur', unit: 'mm', step: 0.5 },
-  { key: 'valValueY', label: 'Validité — hauteur', unit: 'mm', step: 0.5 },
-  { key: 'valSize', label: 'Validité — taille', unit: 'pt', step: 0.5 },
-  { key: 'labelSize', label: 'Intitulés — taille', unit: 'pt', step: 0.5 },
-  { key: 'qrTop', label: 'QR — haut', unit: 'mm', step: 0.5 },
-  { key: 'qrSize', label: 'QR — côté (0 = sans)', unit: 'mm', step: 0.5 },
-  { key: 'offsetX', label: 'Décalage horizontal', unit: 'mm', step: 0.25 },
-];
-
 const btn = 'inline-flex items-center gap-1.5 px-3 py-2 rounded text-[10px] font-black uppercase tracking-[2px] disabled:opacity-50';
+const cellInput = 'w-full px-1.5 py-1 border border-aaj-border rounded text-xs';
+
+function NumberCell({ value, step = 0.25, onChange }: { value: number; step?: number; onChange: (n: number) => void }) {
+  return (
+    <input type="number" step={step} value={Math.round(value * 100) / 100}
+      onChange={(e) => { const n = Number(e.target.value.replace(',', '.')); if (Number.isFinite(n)) onChange(n); }}
+      className={`${cellInput} w-16`} />
+  );
+}
+
+function ColorCell({ value, fallback, onChange }: { value: string | null; fallback: string; onChange: (c: string | null) => void }) {
+  return (
+    <span className="flex items-center gap-1">
+      <input type="color" value={value ?? fallback} onChange={(e) => onChange(e.target.value.toUpperCase())}
+        className="w-7 h-7 border border-aaj-border rounded" title={value ?? 'couleur générale'} />
+      {value && (
+        <button type="button" onClick={() => onChange(null)} className="text-[10px] text-aaj-gray hover:text-aaj-dark" title="Revenir à la couleur générale">
+          <Undo2 size={12} />
+        </button>
+      )}
+    </span>
+  );
+}
+
+const uploadPng = async (blob: Blob, name: string) => {
+  const type = blob.type || 'image/png';
+  const res = await api.uploadFile(new File([blob], name, { type }), 'misc', 'private');
+  return { id: res.id, url: res.url };
+};
 
 function TemplateEditor({
   template: t,
@@ -168,59 +194,79 @@ function TemplateEditor({
   saving: boolean;
 }) {
   const toast = useToast();
-  const [busy, setBusy] = useState<'front' | 'back' | null>(null);
+  const [busy, setBusy] = useState<'front' | 'back' | 'reanalyze' | null>(null);
+  const [progress, setProgress] = useState('');
   const frontInput = useRef<HTMLInputElement>(null);
   const backInput = useRef<HTMLInputElement>(null);
+  const [showFine, setShowFine] = useState(false);
 
-  const uploadPng = async (blob: Blob, name: string) => {
-    const res = await api.uploadFile(new File([blob], name, { type: 'image/png' }), 'misc', 'private');
-    return { id: res.id, url: res.url };
+  /** Import + analyse automatique ; si l'analyse échoue, import simple. */
+  const importFront = async (file: File, keepSource?: { id: string; url: string }) => {
+    try {
+      const res = await autoTemplateFromFile(file, t, setProgress);
+      setProgress('Enregistrement des images…');
+      const front = await uploadPng(res.front, 'carte-aaj-recto.png');
+      const source = keepSource ?? await uploadPng(res.source, 'carte-aaj-modele-origine.jpg');
+      const back = res.back ? await uploadPng(res.back, 'carte-aaj-verso.png') : null;
+      setTemplate((cur) => ({
+        ...res.template,
+        frontId: front.id, frontUrl: front.url,
+        sourceId: source.id, sourceUrl: source.url,
+        backId: back ? back.id : cur.backId, backUrl: back ? back.url : cur.backUrl,
+      }));
+      toast.success('Modèle analysé : la carte est adaptée. Vérifiez l\'aperçu puis enregistrez.');
+    } catch (err: any) {
+      toast.error(`${err?.message || 'Analyse impossible.'} Import simple sans adaptation automatique.`);
+      setProgress('Import simple…');
+      const { blob, orientation } = await plainImport(file);
+      const front = await uploadPng(blob, 'carte-aaj-recto.png');
+      setTemplate((cur) => ({ ...cur, orientation, frontId: front.id, frontUrl: front.url, analysis: null }));
+    }
   };
 
   const onFile = async (side: 'front' | 'back', file: File | undefined) => {
     if (!file) return;
     setBusy(side);
     try {
-      const pages = await importCardFile(file);
-      const front = side === 'front' ? await uploadPng(pages[0], 'carte-aaj-recto.png') : null;
-      // PDF à 2 pages importé comme recto : la 2e page devient le verso.
-      const backBlob = side === 'back' ? pages[0] : pages[1];
-      const back = backBlob ? await uploadPng(backBlob, 'carte-aaj-verso.png') : null;
-      const bg = side === 'front' ? await edgeColor(pages[0]) : null;
-      setTemplate((cur) => ({
-        ...cur,
-        ...(front ? { frontId: front.id, frontUrl: front.url } : {}),
-        ...(back ? { backId: back.id, backUrl: back.url } : {}),
-        ...(bg ? { bgColor: bg } : {}),
-      }));
-      toast.success(back && front ? 'Recto et verso importés.' : 'Image importée. Ajustez puis enregistrez le modèle.');
+      if (side === 'front') {
+        await importFront(file);
+      } else {
+        setProgress('Détection et redressement du verso…');
+        let blob: Blob;
+        try {
+          blob = (await flattenFile(file)).blob;
+        } catch {
+          blob = (await plainImport(file)).blob;
+        }
+        const back = await uploadPng(blob, 'carte-aaj-verso.png');
+        setTemplate((cur) => ({ ...cur, backId: back.id, backUrl: back.url }));
+        toast.success('Verso importé.');
+      }
     } catch (err: any) {
       toast.error(err?.message || 'Import impossible.');
     } finally {
       setBusy(null);
+      setProgress('');
     }
   };
 
-  const rotate = async (side: 'front' | 'back') => {
-    const url = side === 'front' ? t.frontUrl : t.backUrl;
-    if (!url) return;
-    setBusy(side);
+  const reanalyze = async () => {
+    if (!t.sourceUrl || !t.sourceId) return;
+    setBusy('reanalyze');
     try {
-      const up = await uploadPng(await rotateImage180(url), `carte-aaj-${side === 'front' ? 'recto' : 'verso'}.png`);
-      setTemplate((cur) => (side === 'front'
-        ? { ...cur, frontId: up.id, frontUrl: up.url }
-        : { ...cur, backId: up.id, backUrl: up.url }));
+      const blob = await (await fetch(t.sourceUrl, { credentials: 'same-origin' })).blob();
+      await importFront(new File([blob], 'modele.jpg', { type: blob.type || 'image/jpeg' }), { id: t.sourceId, url: t.sourceUrl });
     } catch (err: any) {
-      toast.error(err?.message || 'Rotation impossible.');
+      toast.error(err?.message || 'Analyse impossible.');
     } finally {
       setBusy(null);
+      setProgress('');
     }
   };
 
-  const setNum = (key: keyof CardTemplate, v: string) => {
-    const n = Number(v.replace(',', '.'));
-    if (Number.isFinite(n)) setTemplate((cur) => ({ ...cur, [key]: n }));
-  };
+  const setEl = (key: TextKey, patch: Partial<TextEl>) =>
+    setTemplate((c) => ({ ...c, [key]: { ...c[key], ...patch } }));
+  const setQr = (patch: Partial<CardTemplate['qr']>) => setTemplate((c) => ({ ...c, qr: { ...c.qr, ...patch } }));
 
   const sideRow = (side: 'front' | 'back', label: string) => {
     const has = side === 'front' ? !!t.frontUrl : !!t.backUrl;
@@ -235,70 +281,164 @@ function TemplateEditor({
           {busy === side ? <Loader2 size={14} className="animate-spin" /> : <ImageUp size={14} />}
           {has ? 'Remplacer' : 'Importer'}
         </button>
+        {side === 'front' && t.sourceUrl && (
+          <button type="button" disabled={busy !== null} onClick={reanalyze}
+            className={`${btn} border border-aaj-border hover:bg-slate-50`} title="Relancer l'analyse automatique sur l'image importée">
+            {busy === 'reanalyze' ? <Loader2 size={14} className="animate-spin" /> : <RefreshCw size={14} />} Ré-analyser
+          </button>
+        )}
         {has && (
-          <>
-            <button type="button" disabled={busy !== null} onClick={() => rotate(side)}
-              className={`${btn} border border-aaj-border hover:bg-slate-50`} title="Pivoter de 180°">
-              <RotateCw size={14} /> 180°
-            </button>
-            <button type="button" disabled={busy !== null}
-              onClick={() => setTemplate((cur) => (side === 'front'
-                ? { ...cur, frontId: null, frontUrl: null }
-                : { ...cur, backId: null, backUrl: null }))}
-              className={`${btn} border border-aaj-border hover:bg-red-50 text-red-700`}>
-              <X size={14} /> Retirer
-            </button>
-          </>
+          <button type="button" disabled={busy !== null}
+            onClick={() => setTemplate((cur) => (side === 'front'
+              ? { ...cur, frontId: null, frontUrl: null }
+              : { ...cur, backId: null, backUrl: null }))}
+            className={`${btn} border border-aaj-border hover:bg-red-50 text-red-700`}>
+            <X size={14} /> Retirer
+          </button>
         )}
         {!has && <span className="text-xs text-aaj-gray">{side === 'front' ? 'gabarit par défaut (bleu marine)' : 'aucun verso'}</span>}
       </div>
     );
   };
 
+  const fontOptions = (Object.keys(FONT_LABELS) as CardFont[]).map((f) => <option key={f} value={f}>{FONT_LABELS[f]}</option>);
+
   return (
     <div className="space-y-4 border-t border-aaj-border pt-4">
       <p className="text-xs text-aaj-gray max-w-3xl leading-relaxed">
-        Importez la carte actuellement utilisée : de préférence le fichier du graphiste <b>sans les données
-        personnelles</b> (nom, matricule, validité, QR), en PDF ou en image (PNG/JPG, 600 dpi idéalement).
-        Un PDF de 2 pages importé comme recto donne aussi le verso. Une image en paysage est remise en portrait.
-        Réglez ensuite les positions en vous aidant de l&apos;aperçu. Les images restent privées (administrateurs).
+        <Sparkles size={12} className="inline mr-1 text-aaj-royal" />
+        Importez la carte actuellement utilisée (PDF du graphiste, image ou même photo). Le générateur
+        l&apos;analyse automatiquement : il détoure et redresse la carte, détecte le format, la position,
+        la police, la taille, l&apos;espacement et la couleur de chaque élément, puis efface les données
+        d&apos;exemple pour réutiliser le fond. Un PDF de 2 pages donne aussi le verso. Les images restent
+        privées (administrateurs).
       </p>
       <div className="space-y-2">
         {sideRow('front', 'Recto')}
         {sideRow('back', 'Verso')}
+        {progress && (
+          <p className="text-xs text-aaj-royal flex items-center gap-2"><Loader2 size={12} className="animate-spin" /> {progress}</p>
+        )}
       </div>
+
+      {t.analysis && (
+        <div className="text-xs bg-slate-50 border border-aaj-border rounded p-3 space-y-1">
+          <p className="font-bold text-aaj-dark">Analyse automatique du modèle</p>
+          {t.analysis.summary && <p className="text-aaj-gray">{t.analysis.summary}</p>}
+          <ul className="list-disc pl-4 text-aaj-gray space-y-0.5">
+            {t.analysis.notes.map((n, i) => (
+              <li key={i} className={/photo|non repér|non standard/i.test(n) ? 'text-amber-700' : ''}>{n}</li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       <div className="flex flex-wrap items-end gap-4">
         <label className="text-xs text-aaj-gray">
-          Couleur du texte et du QR
+          Format
+          <select value={t.orientation} onChange={(e) => setTemplate((c) => ({ ...c, orientation: e.target.value as CardTemplate['orientation'] }))}
+            className="block mt-1 px-2 py-2 border border-aaj-border rounded text-sm">
+            <option value="portrait">CR80 portrait ({CR80_SHORT} × {CR80_LONG})</option>
+            <option value="landscape">CR80 paysage ({CR80_LONG} × {CR80_SHORT})</option>
+          </select>
+        </label>
+        <label className="text-xs text-aaj-gray">
+          Police générale
+          <select value={t.font} onChange={(e) => setTemplate((c) => ({ ...c, font: e.target.value as CardFont }))}
+            className="block mt-1 px-2 py-2 border border-aaj-border rounded text-sm">{fontOptions}</select>
+        </label>
+        <label className="text-xs text-aaj-gray">
+          Couleur générale
           <span className="flex items-center gap-2 mt-1">
             <input type="color" value={t.textColor} onChange={(e) => setTemplate((c) => ({ ...c, textColor: e.target.value.toUpperCase() }))} className="w-9 h-9 border border-aaj-border rounded" />
             <span className="font-mono">{t.textColor}</span>
           </span>
         </label>
         <label className="text-xs text-aaj-gray">
-          Couleur du fond perdu
+          Fond / fond perdu
           <span className="flex items-center gap-2 mt-1">
             <input type="color" value={t.bgColor} onChange={(e) => setTemplate((c) => ({ ...c, bgColor: e.target.value.toUpperCase() }))} className="w-9 h-9 border border-aaj-border rounded" />
             <span className="font-mono">{t.bgColor}</span>
           </span>
         </label>
-        <label className="flex items-center gap-2 text-xs text-aaj-gray pb-2">
-          <input type="checkbox" checked={t.showLabels} onChange={(e) => setTemplate((c) => ({ ...c, showLabels: e.target.checked }))} />
-          Imprimer les intitulés « MATRICULE » et « VALIDITÉ » (décocher s&apos;ils figurent déjà sur le fond)
-        </label>
+        <button type="button" onClick={() => setShowFine((s) => !s)} className={`${btn} border border-aaj-border hover:bg-slate-50`}>
+          Réglages fins {showFine ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+        </button>
       </div>
 
-      <div className="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-4 gap-3">
-        {POSITION_FIELDS.map((f) => (
-          <label key={f.key} className="text-xs text-aaj-gray">
-            {f.label} ({f.unit})
-            <input type="number" step={f.step} value={t[f.key] as number}
-              onChange={(e) => setNum(f.key, e.target.value)}
-              className="block mt-1 px-2 py-1.5 border border-aaj-border rounded text-sm w-full" />
-          </label>
-        ))}
-      </div>
+      {showFine && (
+        <div className="overflow-x-auto">
+          <table className="text-xs text-aaj-gray border-collapse">
+            <thead>
+              <tr className="text-left">
+                <th className="pr-2 py-1">Élément</th><th className="pr-2">Afficher</th><th className="pr-2">X (mm)</th>
+                <th className="pr-2">Ligne de base (mm)</th><th className="pr-2">Corps (pt)</th><th className="pr-2">Interlettrage (mm)</th>
+                <th className="pr-2">Police</th><th className="pr-2">Graisse</th><th className="pr-2">Alignement</th><th>Couleur</th>
+              </tr>
+            </thead>
+            <tbody>
+              {TEXT_KEYS.map((k) => {
+                const el = t[k];
+                return (
+                  <tr key={k} className="border-t border-aaj-border">
+                    <td className="pr-2 py-1 font-bold text-aaj-dark whitespace-nowrap">
+                      {k === 'matLabel' || k === 'valLabel' ? (
+                        <input value={k === 'matLabel' ? t.matLabelText : t.valLabelText}
+                          onChange={(e) => setTemplate((c) => ({ ...c, [k === 'matLabel' ? 'matLabelText' : 'valLabelText']: e.target.value }))}
+                          className={`${cellInput} w-28`} title={TEXT_LABELS[k]} />
+                      ) : TEXT_LABELS[k]}
+                    </td>
+                    <td className="pr-2"><input type="checkbox" checked={el.show} onChange={(e) => setEl(k, { show: e.target.checked })} /></td>
+                    <td className="pr-2"><NumberCell value={el.x} onChange={(n) => setEl(k, { x: n })} /></td>
+                    <td className="pr-2"><NumberCell value={el.y} onChange={(n) => setEl(k, { y: n })} /></td>
+                    <td className="pr-2"><NumberCell value={el.size} step={0.5} onChange={(n) => setEl(k, { size: Math.max(2, n) })} /></td>
+                    <td className="pr-2"><NumberCell value={el.spacing} step={0.05} onChange={(n) => setEl(k, { spacing: n })} /></td>
+                    <td className="pr-2">
+                      <select value={el.font ?? ''} onChange={(e) => setEl(k, { font: (e.target.value || null) as CardFont | null })} className={cellInput}>
+                        <option value="">(générale)</option>{fontOptions}
+                      </select>
+                    </td>
+                    <td className="pr-2">
+                      <select value={el.weight} onChange={(e) => setEl(k, { weight: e.target.value as TextEl['weight'] })} className={cellInput}>
+                        <option value="normal">Normal</option><option value="bold">Gras</option><option value="extrabold">Extra-gras</option>
+                      </select>
+                    </td>
+                    <td className="pr-2">
+                      <select value={el.align} onChange={(e) => setEl(k, { align: e.target.value as TextEl['align'] })} className={cellInput}>
+                        <option value="left">Gauche</option><option value="center">Centre</option><option value="right">Droite</option>
+                      </select>
+                    </td>
+                    <td><ColorCell value={el.color} fallback={t.textColor} onChange={(c) => setEl(k, { color: c })} /></td>
+                  </tr>
+                );
+              })}
+              <tr className="border-t border-aaj-border">
+                <td className="pr-2 py-1 font-bold text-aaj-dark">QR code</td>
+                <td className="pr-2"><input type="checkbox" checked={t.qr.show} onChange={(e) => setQr({ show: e.target.checked })} /></td>
+                <td className="pr-2"><NumberCell value={t.qr.x} onChange={(n) => setQr({ x: n })} /></td>
+                <td className="pr-2" title="Haut du QR code"><NumberCell value={t.qr.y} onChange={(n) => setQr({ y: n })} /></td>
+                <td className="pr-2" title="Côté du QR code (mm)"><NumberCell value={t.qr.size} step={0.5} onChange={(n) => setQr({ size: Math.max(5, n) })} /></td>
+                <td className="pr-2 text-[10px]">côté en mm</td>
+                <td className="pr-2">
+                  <select value={t.qr.modules} onChange={(e) => setQr({ modules: e.target.value as CardTemplate['qr']['modules'] })} className={cellInput}>
+                    <option value="dots">Points</option><option value="squares">Carrés</option>
+                  </select>
+                </td>
+                <td className="pr-2" colSpan={2}>
+                  <select value={t.qr.finders} onChange={(e) => setQr({ finders: e.target.value as CardTemplate['qr']['finders'] })} className={cellInput}>
+                    <option value="round">Repères ronds</option><option value="square">Repères carrés</option>
+                  </select>
+                </td>
+                <td><ColorCell value={t.qr.color} fallback={t.textColor} onChange={(c) => setQr({ color: c })} /></td>
+              </tr>
+            </tbody>
+          </table>
+          <p className="text-[11px] text-aaj-gray mt-2">
+            X : centre, bord gauche ou bord droit selon l&apos;alignement. Ligne de base : bas des capitales.
+            Le QR code se règle par son centre (X), son haut et son côté. Un nom trop long est réduit puis passe sur deux lignes.
+          </p>
+        </div>
+      )}
 
       <div className="flex flex-wrap gap-2">
         <button type="button" disabled={saving || !dirty} onClick={onSave}
@@ -307,9 +447,9 @@ function TemplateEditor({
           Enregistrer le modèle
         </button>
         <button type="button"
-          onClick={() => setTemplate((c) => ({ ...DEFAULT_TEMPLATE, frontId: c.frontId, frontUrl: c.frontUrl, backId: c.backId, backUrl: c.backUrl, bgColor: c.frontUrl ? c.bgColor : DEFAULT_TEMPLATE.bgColor }))}
+          onClick={() => setTemplate((c) => ({ ...cloneTemplate(DEFAULT_TEMPLATE), frontId: c.frontId, frontUrl: c.frontUrl, backId: c.backId, backUrl: c.backUrl, sourceId: c.sourceId, sourceUrl: c.sourceUrl, analysis: c.analysis }))}
           className={`${btn} border border-aaj-border hover:bg-slate-50`}>
-          <Undo2 size={14} /> Positions par défaut
+          <Undo2 size={14} /> Réglages par défaut
         </button>
         {dirty && <span className="text-xs text-amber-700 self-center">Modifications non enregistrées (utilisées quand même pour générer).</span>}
       </div>
@@ -333,8 +473,8 @@ export function CardPrintGenerator({
   const [saveValidity, setSaveValidity] = useState(true);
   const [busy, setBusy] = useState<'pdf' | 'proof' | 'csv' | null>(null);
   const [previewIdx, setPreviewIdx] = useState(0);
-  const [template, setTemplateState] = useState<CardTemplate>(DEFAULT_TEMPLATE);
-  const [savedTemplate, setSavedTemplate] = useState<CardTemplate>(DEFAULT_TEMPLATE);
+  const [template, setTemplateState] = useState<CardTemplate>(() => cloneTemplate(DEFAULT_TEMPLATE));
+  const [savedTemplate, setSavedTemplate] = useState<CardTemplate>(() => cloneTemplate(DEFAULT_TEMPLATE));
   const [editing, setEditing] = useState(false);
   const [savingTemplate, setSavingTemplate] = useState(false);
 
@@ -363,8 +503,12 @@ export function CardPrintGenerator({
 
   const v = normalizeValidity(validity);
   const invalid = batch.filter((b) => !MATRICULE_RE.test(b.matricule) || !b.name.trim());
-  const cards: PrintCard[] = batch.map((b) => ({ name: b.name, matricule: b.matricule, validity: v || validity }));
-  const preview = cards.length ? cards[Math.min(previewIdx, cards.length - 1)] : { ...SAMPLE, validity: v || validity };
+  const cards: PrintCard[] = useMemo(
+    () => batch.map((b) => ({ name: b.name, matricule: b.matricule, validity: v || validity })),
+    [batch, v, validity]
+  );
+  const sample = useMemo(() => ({ ...SAMPLE, validity: v || validity }), [v, validity]);
+  const preview = cards.length ? cards[Math.min(previewIdx, cards.length - 1)] : sample;
 
   const update = (uid: string, patch: Partial<BatchEntry>) =>
     setBatch((list) => list.map((b) => (b.uid === uid ? { ...b, ...patch } : b)));
@@ -398,6 +542,8 @@ export function CardPrintGenerator({
     }
   };
 
+  const { w: cw, h: ch } = cardSize(template.orientation);
+
   return (
     <div className="border border-aaj-border rounded bg-white p-5 space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
@@ -406,7 +552,7 @@ export function CardPrintGenerator({
           <h3 className="text-xl font-black uppercase tracking-tight">Générateur de cartes ({batch.length})</h3>
           <p className="text-xs text-aaj-gray mt-1 max-w-2xl">
             Ajoutez des membres avec le bouton « Imprimer » de la liste. Le fichier imprimeur est au format CR80
-            ({CARD_W} × {CARD_H} mm) avec {BLEED} mm de fond perdu : une page par carte, ou recto puis verso si un
+            ({cw} × {ch} mm) avec {BLEED} mm de fond perdu : une page par carte, ou recto puis verso si un
             verso est importé. Le texte et le QR code (matricule) sont en vectoriel.
           </p>
         </div>
@@ -424,7 +570,7 @@ export function CardPrintGenerator({
         </div>
       </div>
 
-      <div className="grid lg:grid-cols-[1fr_auto] gap-6">
+      <div className="grid lg:grid-cols-[minmax(0,1fr)_auto] gap-6">
         <div className="space-y-3 min-w-0">
           {editing && (
             <TemplateEditor template={template} setTemplate={setTemplate} dirty={dirty} onSave={saveTemplate} saving={savingTemplate} />
@@ -514,9 +660,9 @@ export function CardPrintGenerator({
 
         {(batch.length > 0 || editing) && (
           <div className="flex flex-col items-center gap-2">
-            <div className="flex gap-3">
-              <CardPreview card={preview} template={template} width={210} />
-              {template.backUrl && <CardPreview card={preview} template={template} side="back" width={210} />}
+            <div className="flex flex-wrap justify-center gap-3">
+              <CardPreview card={preview} template={template} width={template.orientation === 'portrait' ? 230 : 320} />
+              {template.backUrl && <CardPreview card={preview} template={template} side="back" width={template.orientation === 'portrait' ? 230 : 320} />}
             </div>
             <p className="text-[10px] text-aaj-gray uppercase tracking-[2px]">
               {cards.length ? `Aperçu ${Math.min(previewIdx, cards.length - 1) + 1}/${cards.length}` : 'Aperçu (exemple)'}
