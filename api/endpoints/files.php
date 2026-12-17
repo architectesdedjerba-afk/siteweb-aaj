@@ -77,8 +77,6 @@ function files_upload(): void
             if (!(is_admin($user)
                 || user_has_permission($user, 'unesco_permits_submit')
                 || user_has_permission($user, 'unesco_permits_review')
-                || user_has_permission($user, 'unesco_inp_local')
-                || user_has_permission($user, 'unesco_inp_national')
                 || user_has_permission($user, 'unesco_manage'))) {
                 json_error('forbidden', 'Upload réservé aux utilisateurs autorisés.', 403);
             }
@@ -270,12 +268,7 @@ function files_download(string $id): void
         if (!$user) { http_response_code(403); exit; }
         $isCallReviewer = ($row['folder'] ?? '') === 'call_applications' && user_has_permission($user, 'calls_manage');
         $isPaymentReviewer = ($row['folder'] ?? '') === 'payment_proofs' && user_has_permission($user, 'members_manage');
-        // Pièces d'une demande d'avis INP : l'INP (Djerba, Sfax, Tunis) et la
-        // municipalité concernée les consultent comme l'architecte déposeur.
-        $isUnescoReader = !is_admin($user) && $row['owner_uid'] !== $user['uid']
-            && ($row['folder'] ?? '') === 'unesco_permits'
-            && unesco_file_access_allowed($user, (string)$row['id']);
-        if (!is_admin($user) && $row['owner_uid'] !== $user['uid'] && !$isCallReviewer && !$isPaymentReviewer && !$isUnescoReader) { http_response_code(403); exit; }
+        if (!is_admin($user) && $row['owner_uid'] !== $user['uid'] && !$isCallReviewer && !$isPaymentReviewer) { http_response_code(403); exit; }
     }
 
     $full = rtrim((string)$CONFIG['uploads']['storage_dir'], '/\\') . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, (string)$row['stored_path']);

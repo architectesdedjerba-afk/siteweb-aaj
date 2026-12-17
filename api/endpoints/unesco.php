@@ -24,15 +24,8 @@ declare(strict_types=1);
  *   GET    /permits/{id}            — detail (owner or reviewer)
  *   PUT    /permits/{id}            — patch fields (owner while draft, or reviewer)
  *   POST   /permits/{id}/submit     — transition draft → submitted (owner)
- *   POST   /permits/{id}/resubmit   — renvoi du dossier corrigé (owner, après
- *                                     rectification / révision demandée)
- *   POST   /permits/{id}/reapply    — nouvelle demande (brouillon) à partir d'un
- *                                     dossier refusé : mêmes informations et
- *                                     pièces, modifiables avant dépôt (owner)
- *   POST   /permits/{id}/events     — étape du circuit ou commentaire (INP,
- *                                     selon l'acteur) ; owner : retrait seul
- *
- *   GET    /verify/{code}           — vérification publique d'un avis (QR code)
+ *   POST   /permits/{id}/events     — append status change or comment (reviewer)
+ *                                     owner can only post 'withdraw'
  *   POST   /permits/{id}/files      — attach a file already uploaded via /api/files
  *   DELETE /permits/{id}/files/{f}  — detach + delete file
  *
@@ -51,7 +44,6 @@ function handle_unesco(string $method, array $rest): void
         case 'permits':         unesco_permits_route($method, $sub); return;
         case 'permit-statuses': unesco_statuses_route($method, $sub); return;
         case 'status-counts':   unesco_status_counts(); return;
-        case 'verify':          unesco_avis_verify((string)($sub[0] ?? '')); return;
     }
     json_error('not_found', 'Endpoint UNESCO inconnu.', 404);
 }
@@ -63,14 +55,14 @@ function handle_unesco(string $method, array $rest): void
 function unesco_require_view(): array
 {
     $user = require_auth();
-    $viewer = unesco_viewer($user);
-    if (($user['status'] ?? '') !== 'active' && !is_admin($user) && !$viewer['isInp'] && !$viewer['municipality']) {
+    if (($user['status'] ?? '') !== 'active' && !is_admin($user) && !user_has_permission($user, 'unesco_manage') && !user_has_permission($user, 'unesco_requests_manage')) {
         json_error('forbidden', 'Compte inactif.', 403);
     }
     if (!(is_admin($user)
         || user_has_permission($user, 'unesco_view')
-        || $viewer['isInp']
-        || $viewer['municipality']
+        || user_has_permission($user, 'unesco_manage')
+        || user_has_permission($user, 'unesco_permits_review')
+        || user_has_permission($user, 'unesco_requests_manage')
         || user_has_permission($user, 'unesco_permits_submit'))) {
         json_error('forbidden', 'Accès à Djerba UNESCO non autorisé.', 403);
     }
@@ -198,17 +190,6 @@ function unesco_permit_view(array $row, ?array $applicant = null, array $zones =
         'decisionAt' => iso_datetime($row['decision_at'] ?? null),
         'decisionNote' => $row['decision_note'] ?? null,
         'reviewerUid' => $row['reviewer_uid'] ?? null,
-        'origin' => $row['origin'] ?? null,
-        'commissionRef' => $row['commission_ref'] ?? null,
-        'commissionDate' => !empty($row['commission_date']) ? substr((string)$row['commission_date'], 0, 10) : null,
-        'resumeStatus' => $row['resume_status'] ?? null,
-        'previousPermitId' => $row['previous_permit_id'] ?? null,
-        'avis' => !empty($row['avis_code']) ? [
-            'number' => (string)($row['avis_number'] ?? ''),
-            'code' => (string)$row['avis_code'],
-            'issuedAt' => iso_datetime($row['avis_issued_at'] ?? null),
-            'verifyUrl' => unesco_avis_verify_url((string)$row['avis_code']),
-        ] : null,
         'createdAt' => iso_datetime($row['created_at'] ?? null),
         'updatedAt' => iso_datetime($row['updated_at'] ?? null),
         'events' => $events,
@@ -939,8 +920,6 @@ function unesco_permits_route(string $method, array $rest): void
         if ($method === 'DELETE') { unesco_permit_delete($id); return; }
     }
     if ($id !== null && $sub === 'submit' && $method === 'POST') { unesco_permit_submit($id); return; }
-    if ($id !== null && $sub === 'resubmit' && $method === 'POST') { unesco_permit_resubmit($id); return; }
-    if ($id !== null && $sub === 'reapply' && $method === 'POST') { unesco_permit_reapply($id); return; }
     if ($id !== null && $sub === 'events' && $method === 'POST') { unesco_permit_event_add($id); return; }
     if ($id !== null && $sub === 'files') {
         if ($method === 'POST') { unesco_permit_file_attach($id); return; }
@@ -949,13 +928,7 @@ function unesco_permits_route(string $method, array $rest): void
     json_error('method_not_allowed', 'Méthode non autorisée.', 405);
 }
 
-/**
- * Charge la demande et vérifie que l'utilisateur peut la consulter.
- * `isReviewer` = acteur INP habilité à agir sur le dossier (architecte INP
- * Djerba, INP Tunis, gestionnaires) ; `isInp` inclut aussi l'inspection
- * régionale (lecture + notes internes).
- */
-function unesco_permit_access(string $id): array
+function unesco_permit_access(string $id, bool $requireWrite = false): array
 {
     $user = require_auth();
     $stmt = db()->prepare('SELECT * FROM unesco_permits WHERE id = ? LIMIT 1');
@@ -963,54 +936,24 @@ function unesco_permit_access(string $id): array
     $row = $stmt->fetch();
     if (!$row) json_error('not_found', 'Demande introuvable.', 404);
 
-    $viewer = unesco_viewer($user);
-    if (!unesco_can_view_permit($user, $viewer, $row)) json_error('forbidden', 'Accès refusé.', 403);
+    $isReviewer = is_admin($user) || user_has_permission($user, 'unesco_manage') || user_has_permission($user, 'unesco_permits_review') || user_has_permission($user, 'unesco_requests_manage');
     $isOwner = $row['applicant_uid'] === $user['uid'];
+    if (!$isReviewer && !$isOwner) json_error('forbidden', 'Accès refusé.', 403);
 
-    return [
-        'user' => $user,
-        'row' => $row,
-        'viewer' => $viewer,
-        'isReviewer' => $viewer['canAct'],
-        'isInp' => $viewer['isInp'],
-        'isOwner' => $isOwner,
-    ];
-}
-
-/** Le demandeur peut-il encore modifier son dossier (brouillon ou correction demandée) ? */
-function unesco_permit_applicant_can_edit(array $row): bool
-{
-    $def = unesco_status_get((string)($row['status'] ?? 'draft'));
-    if ($def === null) return ($row['status'] ?? '') === 'draft';
-    return !empty($def['allowsApplicantEdit']) && !empty($def['isActive']);
+    return ['user' => $user, 'row' => $row, 'isReviewer' => $isReviewer, 'isOwner' => $isOwner];
 }
 
 function unesco_permits_list(): void
 {
     $user = require_auth();
-    $viewer = unesco_viewer($user);
+    $isReviewer = is_admin($user) || user_has_permission($user, 'unesco_manage') || user_has_permission($user, 'unesco_permits_review') || user_has_permission($user, 'unesco_requests_manage');
 
     $status = (string)($_GET['status'] ?? '');
-    $defaultScope = $viewer['isInp'] ? 'all' : ($viewer['municipality'] ? 'municipality' : 'mine');
-    $scope = (string)($_GET['scope'] ?? $defaultScope);
+    $scope = (string)($_GET['scope'] ?? ($isReviewer ? 'all' : 'mine'));
 
     $where = [];
     $args = [];
-    if ($scope === 'mine') {
-        $where[] = 'applicant_uid = ?';
-        $args[] = $user['uid'];
-    } elseif ($viewer['full']) {
-        // tout, brouillons compris (comportement historique)
-    } elseif ($viewer['isInp']) {
-        $where[] = "status <> 'draft'";
-    } elseif ($viewer['municipality']) {
-        if ($viewer['municipalityName'] === null) {
-            json_response(['items' => []]);
-        }
-        $where[] = "status <> 'draft'";
-        $where[] = 'LOWER(TRIM(city)) = ?';
-        $args[] = mb_strtolower($viewer['municipalityName']);
-    } else {
+    if ($scope === 'mine' || !$isReviewer) {
         $where[] = 'applicant_uid = ?';
         $args[] = $user['uid'];
     }
@@ -1032,7 +975,14 @@ function unesco_permits_list(): void
         $a = db()->prepare("SELECT uid, email, display_name, first_name, last_name, mobile FROM users WHERE uid IN ($placeholders)");
         $a->execute($applicantUids);
         foreach ($a->fetchAll() as $ar) {
-            $applicants[$ar['uid']] = unesco_applicant_summary($ar);
+            $applicants[$ar['uid']] = [
+                'uid' => $ar['uid'],
+                'email' => $ar['email'],
+                'displayName' => $ar['display_name'] ?? '',
+                'firstName' => $ar['first_name'] ?? null,
+                'lastName' => $ar['last_name'] ?? null,
+                'mobile' => $ar['mobile'] ?? null,
+            ];
         }
     }
     $zones = unesco_zones_map();
@@ -1043,42 +993,11 @@ function unesco_permits_list(): void
     json_response(['items' => $items]);
 }
 
-function unesco_applicant_summary(array $ar): array
-{
-    return [
-        'uid' => $ar['uid'],
-        'email' => $ar['email'],
-        'displayName' => $ar['display_name'] ?? '',
-        'firstName' => $ar['first_name'] ?? null,
-        'lastName' => $ar['last_name'] ?? null,
-        'mobile' => $ar['mobile'] ?? null,
-    ];
-}
-
 function unesco_zones_map(): array
 {
     $rows = db()->query('SELECT * FROM unesco_zones')->fetchAll();
     $out = [];
     foreach ($rows as $r) $out[$r['id']] = unesco_zone_view($r);
-    return $out;
-}
-
-/** Champs « origine du dossier » communs à la création et à la modification. */
-function unesco_permit_origin_fields(array $body): array
-{
-    $out = [];
-    if (array_key_exists('origin', $body)) {
-        $o = (string)($body['origin'] ?? '');
-        $out['origin'] = isset(UNESCO_PERMIT_ORIGINS[$o]) ? $o : null;
-    }
-    if (array_key_exists('commissionRef', $body)) {
-        $v = trim((string)($body['commissionRef'] ?? ''));
-        $out['commission_ref'] = $v === '' ? null : mb_substr($v, 0, 120);
-    }
-    if (array_key_exists('commissionDate', $body)) {
-        $v = trim((string)($body['commissionDate'] ?? ''));
-        $out['commission_date'] = preg_match('/^\d{4}-\d{2}-\d{2}$/', $v) ? $v : null;
-    }
     return $out;
 }
 
@@ -1098,15 +1017,13 @@ function unesco_permit_create(): void
     $lat = isset($body['latitude']) && $body['latitude'] !== '' ? (float)$body['latitude'] : null;
     $lng = isset($body['longitude']) && $body['longitude'] !== '' ? (float)$body['longitude'] : null;
     $autoZoneId = unesco_detect_zone($lat, $lng);
-    $origin = unesco_permit_origin_fields($body);
 
     $id = new_id(24);
     db()->prepare(
         'INSERT INTO unesco_permits
             (id, applicant_uid, project_ref, title, description, address, city, parcel_number,
-             latitude, longitude, auto_zone_id, project_type, surface_sqm, floors_count, status,
-             origin, commission_ref, commission_date)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "draft", ?, ?, ?)'
+             latitude, longitude, auto_zone_id, project_type, surface_sqm, floors_count, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, "draft")'
     )->execute([
         $id,
         $user['uid'],
@@ -1122,9 +1039,6 @@ function unesco_permit_create(): void
         $body['projectType'] ?? null,
         isset($body['surfaceSqm']) && $body['surfaceSqm'] !== '' ? (float)$body['surfaceSqm'] : null,
         isset($body['floorsCount']) && $body['floorsCount'] !== '' ? (int)$body['floorsCount'] : null,
-        $origin['origin'] ?? null,
-        $origin['commission_ref'] ?? null,
-        $origin['commission_date'] ?? null,
     ]);
     unesco_permit_event_insert($id, $user, 'create', null, 'draft', 'Demande créée (brouillon).', false);
 
@@ -1135,18 +1049,14 @@ function unesco_permit_update(string $id): void
 {
     $ctx = unesco_permit_access($id);
     $row = $ctx['row'];
+    $user = $ctx['user'];
     $body = read_json_body();
 
-    // Le demandeur modifie son dossier au brouillon, ou quand l'INP lui a
-    // demandé une rectification / révision. L'INP (Djerba, Tunis) corrige
-    // à tout moment ; la municipalité et l'inspection régionale lisent.
-    $ownerEditing = $ctx['isOwner'] && !$ctx['isReviewer'];
-    if ($ownerEditing) {
-        if (!unesco_permit_applicant_can_edit($row)) {
-            json_error('forbidden', "Le dossier n'est modifiable qu'au brouillon ou lorsqu'une correction est demandée.", 403);
+    // Owners can edit only while the demand is still a draft.
+    if (!$ctx['isReviewer']) {
+        if (($row['status'] ?? 'draft') !== 'draft') {
+            json_error('forbidden', 'Seul un brouillon peut être modifié par le demandeur.', 403);
         }
-    } elseif (!$ctx['isReviewer']) {
-        json_error('forbidden', 'Modification non autorisée.', 403);
     }
 
     $sets = [];
@@ -1159,35 +1069,31 @@ function unesco_permit_update(string $id): void
         'city' => 'city',
         'parcelNumber' => 'parcel_number',
         'projectType' => 'project_type',
+        'decisionNote' => 'decision_note',
     ];
-    if ($ctx['isReviewer']) $map['decisionNote'] = 'decision_note';
     foreach ($map as $k => $col) {
         if (!array_key_exists($k, $body)) continue;
         $sets[] = "`$col` = ?";
         $args[] = $body[$k] === '' ? null : $body[$k];
     }
-    foreach (unesco_permit_origin_fields($body) as $col => $v) {
-        $sets[] = "`$col` = ?";
-        $args[] = $v;
-    }
     $reRunZone = false;
     if (array_key_exists('latitude', $body)) {
         $sets[] = 'latitude = ?';
-        $args[] = $body['latitude'] === '' || $body['latitude'] === null ? null : (float)$body['latitude'];
+        $args[] = $body['latitude'] === '' ? null : (float)$body['latitude'];
         $reRunZone = true;
     }
     if (array_key_exists('longitude', $body)) {
         $sets[] = 'longitude = ?';
-        $args[] = $body['longitude'] === '' || $body['longitude'] === null ? null : (float)$body['longitude'];
+        $args[] = $body['longitude'] === '' ? null : (float)$body['longitude'];
         $reRunZone = true;
     }
     if (array_key_exists('surfaceSqm', $body)) {
         $sets[] = 'surface_sqm = ?';
-        $args[] = $body['surfaceSqm'] === '' || $body['surfaceSqm'] === null ? null : (float)$body['surfaceSqm'];
+        $args[] = $body['surfaceSqm'] === '' ? null : (float)$body['surfaceSqm'];
     }
     if (array_key_exists('floorsCount', $body)) {
         $sets[] = 'floors_count = ?';
-        $args[] = $body['floorsCount'] === '' || $body['floorsCount'] === null ? null : (int)$body['floorsCount'];
+        $args[] = $body['floorsCount'] === '' ? null : (int)$body['floorsCount'];
     }
     // Reviewer-only fields.
     if ($ctx['isReviewer']) {
@@ -1195,7 +1101,7 @@ function unesco_permit_update(string $id): void
             $sets[] = 'final_zone_id = ?';
             $args[] = $body['finalZoneId'] === '' ? null : (string)$body['finalZoneId'];
         }
-        if (array_key_exists('reviewerUid', $body) && $ctx['viewer']['full']) {
+        if (array_key_exists('reviewerUid', $body)) {
             $sets[] = 'reviewer_uid = ?';
             $args[] = $body['reviewerUid'] === '' ? null : (string)$body['reviewerUid'];
         }
@@ -1220,160 +1126,20 @@ function unesco_permit_update(string $id): void
     json_response(['item' => unesco_permit_fetch($id)]);
 }
 
-/** Étape 2 : dépôt sur la plateforme → réception par l'INP (Tunis, Sfax, Djerba). */
 function unesco_permit_submit(string $id): void
 {
     $ctx = unesco_permit_access($id);
     $user = $ctx['user'];
     $row = $ctx['row'];
-    if (!$ctx['isOwner'] && !$ctx['viewer']['full']) json_error('forbidden', 'Dépôt non autorisé.', 403);
+    if (!$ctx['isOwner'] && !$ctx['isReviewer']) json_error('forbidden', 'Dépôt non autorisé.', 403);
     if (($row['status'] ?? '') !== 'draft') json_error('invalid_state', 'La demande n\'est plus au brouillon.', 409);
-    if (trim((string)($row['city'] ?? '')) === '') {
-        json_error('municipality_required', 'Indiquez la municipalité avant de déposer le dossier.', 400);
-    }
-    if (empty($row['origin'])) {
-        json_error('origin_required', "Indiquez l'origine du dossier (refus de la commission des permis de bâtir ou dépôt direct).", 400);
-    }
 
     db()->prepare(
         'UPDATE unesco_permits SET status = "submitted", submitted_at = UTC_TIMESTAMP() WHERE id = ?'
     )->execute([$id]);
-    unesco_permit_event_insert(
-        $id, $user, 'status', 'draft', 'submitted',
-        "Dossier déposé sur la plateforme et transmis à l'INP (Direction générale à Tunis, inspection régionale du Sud-Est à Sfax, architecte INP de Djerba).",
-        false
-    );
+    unesco_permit_event_insert($id, $user, 'status', 'draft', 'submitted', 'Demande soumise pour instruction.', false);
     unesco_permit_notify_reviewers($id);
-    unesco_permit_notify($id, $user, 'draft', 'submitted', '');
     json_response(['item' => unesco_permit_fetch($id)]);
-}
-
-/**
- * L'architecte renvoie son dossier après une rectification d'emplacement ou
- * une révision demandée par l'INP : le dossier reprend à l'étape où il était.
- */
-function unesco_permit_resubmit(string $id): void
-{
-    $ctx = unesco_permit_access($id);
-    $user = $ctx['user'];
-    $row = $ctx['row'];
-    if (!$ctx['isOwner'] && !$ctx['viewer']['full']) json_error('forbidden', 'Renvoi non autorisé.', 403);
-
-    $current = unesco_status_get((string)$row['status']);
-    if ($current === null || !empty($current['isInitial']) || empty($current['allowsApplicantEdit'])) {
-        json_error('invalid_state', "Aucune correction n'est attendue sur ce dossier.", 409);
-    }
-    $body = read_json_body();
-    $message = trim((string)($body['message'] ?? ''));
-
-    $target = (string)($row['resume_status'] ?? '');
-    $targetDef = $target !== '' ? unesco_status_get($target) : null;
-    if ($targetDef === null || empty($targetDef['isActive']) || !empty($targetDef['isTerminal'])
-        || !empty($targetDef['isInitial']) || !empty($targetDef['allowsApplicantEdit'])) {
-        $target = 'site_survey';
-        if (unesco_status_get($target) === null) $target = 'submitted';
-    }
-
-    db()->prepare('UPDATE unesco_permits SET status = ?, resume_status = NULL WHERE id = ?')
-        ->execute([$target, $id]);
-    $text = 'Dossier corrigé renvoyé par l\'architecte.' . ($message !== '' ? "\n" . $message : '');
-    unesco_permit_event_insert($id, $user, 'status', (string)$row['status'], $target, $text, false);
-    unesco_permit_notify($id, $user, (string)$row['status'], $target, $text);
-    json_response(['item' => unesco_permit_fetch($id)]);
-}
-
-/**
- * Dossier refusé (avis défavorable) : l'architecte dépose une nouvelle
- * demande en repartant des mêmes informations et pièces, qu'il peut
- * modifier avant de la déposer. Le dossier refusé reste inchangé (son avis
- * et son QR code restent valables) ; la nouvelle demande y fait référence.
- */
-function unesco_permit_reapply(string $id): void
-{
-    global $CONFIG;
-    $ctx = unesco_permit_access($id);
-    $user = $ctx['user'];
-    $row = $ctx['row'];
-    if (!$ctx['isOwner'] && !$ctx['viewer']['full']) {
-        json_error('forbidden', "Seul l'architecte déposeur peut redéposer ce dossier.", 403);
-    }
-    if (($row['status'] ?? '') !== 'rejected') {
-        json_error('invalid_state', "Une nouvelle demande ne peut être faite qu'à partir d'un dossier refusé.", 409);
-    }
-
-    $pdo = db();
-    $newId = new_id(24);
-    $pdo->prepare(
-        'INSERT INTO unesco_permits
-            (id, applicant_uid, project_ref, title, description, address, city, parcel_number,
-             latitude, longitude, auto_zone_id, final_zone_id, project_type, surface_sqm, floors_count,
-             status, origin, commission_ref, commission_date, previous_permit_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?, ?, "draft", ?, ?, ?, ?)'
-    )->execute([
-        $newId,
-        $row['applicant_uid'],
-        $row['project_ref'],
-        $row['title'],
-        $row['description'],
-        $row['address'],
-        $row['city'],
-        $row['parcel_number'],
-        $row['latitude'],
-        $row['longitude'],
-        $row['auto_zone_id'],
-        $row['project_type'],
-        $row['surface_sqm'],
-        $row['floors_count'],
-        $row['origin'],
-        $row['commission_ref'],
-        $row['commission_date'],
-        $id,
-    ]);
-
-    // Copie physique des pièces : le brouillon peut les remplacer ou les
-    // retirer sans toucher au dossier refusé (dont les plans sont visés).
-    $base = rtrim((string)$CONFIG['uploads']['storage_dir'], '/\\');
-    $pf = $pdo->prepare(
-        'SELECT pf.kind, pf.title, f.* FROM unesco_permit_files pf
-           JOIN files f ON f.id = pf.file_id
-          WHERE pf.permit_id = ? ORDER BY pf.created_at ASC'
-    );
-    $pf->execute([$id]);
-    $copied = 0;
-    foreach ($pf->fetchAll() as $f) {
-        $src = $base . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, (string)$f['stored_path']);
-        if (!is_file($src)) continue;
-        $fid = new_id(24);
-        $ext = preg_replace('/[^a-zA-Z0-9]/', '', (string)pathinfo((string)$f['stored_path'], PATHINFO_EXTENSION));
-        $folder = (string)($f['folder'] ?: 'unesco_permits');
-        $rel = $folder . '/' . $fid . ($ext ? ".$ext" : '');
-        $dest = $base . DIRECTORY_SEPARATOR . str_replace('/', DIRECTORY_SEPARATOR, $rel);
-        if (!@copy($src, $dest)) continue;
-        $pdo->prepare(
-            'INSERT INTO files (id, folder, owner_uid, original_name, stored_path, mime_type, size_bytes, access)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-        )->execute([$fid, $folder, $row['applicant_uid'], $f['original_name'], $rel, $f['mime_type'], (int)$f['size_bytes'], 'private']);
-        $pdo->prepare(
-            'INSERT INTO unesco_permit_files (id, permit_id, file_id, kind, title, uploaded_by)
-             VALUES (?, ?, ?, ?, ?, ?)'
-        )->execute([new_id(24), $newId, $fid, $f['kind'], $f['title'], $row['applicant_uid']]);
-        $copied++;
-    }
-
-    $ref = trim((string)($row['avis_number'] ?? ''));
-    unesco_permit_event_insert(
-        $newId, $user, 'create', null, 'draft',
-        'Nouvelle demande créée à partir du dossier refusé' . ($ref !== '' ? ' (avis n° ' . $ref . ')' : '')
-            . ' — ' . $copied . ' pièce(s) reprise(s). Modifiez le dossier si besoin avant de le déposer.',
-        false
-    );
-    unesco_permit_event_insert(
-        $id, $user, 'note', (string)$row['status'], null,
-        "Une nouvelle demande a été préparée par l'architecte à partir de ce dossier.",
-        false
-    );
-
-    json_response(['item' => unesco_permit_fetch($newId)]);
 }
 
 function unesco_permit_event_add(string $id): void
@@ -1381,135 +1147,74 @@ function unesco_permit_event_add(string $id): void
     $ctx = unesco_permit_access($id);
     $user = $ctx['user'];
     $row = $ctx['row'];
-    $viewer = $ctx['viewer'];
     $body = read_json_body();
 
-    $toStatus = isset($body['toStatus']) && $body['toStatus'] !== '' ? (string)$body['toStatus'] : null;
+    $toStatus = isset($body['toStatus']) ? (string)$body['toStatus'] : null;
     $message = trim((string)($body['message'] ?? ''));
     $isInternal = !empty($body['isInternal']);
     $kind = $toStatus ? 'status' : 'note';
-    $fromStatus = (string)$row['status'];
 
+    // The whitelist of valid target statuses comes from the
+    // unesco_permit_statuses table (see migration 014). Only active rows
+    // can be reached via a transition. Initial statuses (draft) cannot
+    // be re-entered through an event — the permit was already created
+    // in that state.
     $targetDef = $toStatus !== null ? unesco_status_get($toStatus) : null;
     if ($toStatus !== null) {
         if ($targetDef === null || empty($targetDef['isActive']) || !empty($targetDef['isInitial'])) {
             json_error('invalid_status', 'Statut cible invalide.', 400);
         }
     }
-    $currentDef = unesco_status_get($fromStatus);
-    if ($currentDef !== null && !empty($currentDef['isTerminal']) && $toStatus !== null) {
-        json_error('invalid_state', 'Dossier clos : l\'avis définitif a déjà été rendu.', 409);
-    }
 
-    // --- Architecte déposeur : retrait uniquement.
-    if (!$viewer['isInp']) {
-        if (!$ctx['isOwner']) json_error('forbidden', 'Action non autorisée.', 403);
+    // Owner-side rules: can only add the configured "withdraw target"
+    // event while the case is still open (non-terminal).
+    if (!$ctx['isReviewer']) {
         if ($targetDef === null || empty($targetDef['isApplicantWithdrawTarget'])) {
             json_error('forbidden', 'Seul le retrait est autorisé côté demandeur.', 403);
         }
-        if ($currentDef !== null && !empty($currentDef['isInitial'])) {
-            json_error('invalid_state', 'Un brouillon se supprime, il ne se retire pas.', 409);
-        }
-        $isInternal = false;
-    }
-
-    // --- Acteurs INP : uniquement les étapes qui leur reviennent.
-    $isVerdict = false;
-    $localVerdict = null;
-    if ($viewer['isInp'] && $toStatus !== null) {
-        if (!empty($targetDef['isApplicantWithdrawTarget']) && !$viewer['full']) {
-            json_error('forbidden', "Le retrait est réservé à l'architecte déposeur.", 403);
-        }
-        if (!$viewer['full']) {
-            if (!in_array($toStatus, unesco_allowed_transitions($viewer, $row, unesco_statuses_all()), true)) {
-                json_error('forbidden', "Cette étape ne relève pas de votre rôle dans le circuit, ou n'est pas possible depuis l'étape actuelle.", 403);
-            }
-        } elseif (!unesco_actor_may_target($viewer, $toStatus)) {
-            json_error('forbidden', 'Étape non autorisée.', 403);
-        }
-        $isInternal = false; // un changement d'étape est toujours visible
-
-        if (!empty($targetDef['allowsApplicantEdit']) && $message === '') {
-            json_error('message_required', "Précisez la remarque adressée à l'architecte (éléments à corriger ou à fournir).", 400);
-        }
-        if ($toStatus === 'local_opinion') {
-            $localVerdict = (string)($body['opinionVerdict'] ?? '');
-            if (!isset(UNESCO_LOCAL_OPINION_VERDICTS[$localVerdict])) {
-                json_error('opinion_required', "Choisissez le sens de l'avis (favorable, avec réserves, défavorable).", 400);
-            }
-            if ($message === '') json_error('message_required', "Rédigez l'avis transmis à l'INP Tunis.", 400);
-        }
-        $isVerdict = !empty($targetDef['isTerminal']) && empty($targetDef['isApplicantWithdrawTarget']);
-        if ($isVerdict && $message === '') {
-            json_error('message_required', "Rédigez l'avis de la commission nationale (motifs, réserves éventuelles).", 400);
+        $currentDef = unesco_status_get((string)$row['status']);
+        if ($currentDef !== null && !empty($currentDef['isTerminal'])) {
+            json_error('invalid_state', 'Demande déjà close.', 409);
         }
     }
 
-    // --- Persistance du changement d'étape.
-    $publicMessage = $message;
+    // Persist status transition.
     if ($toStatus !== null && $targetDef !== null) {
         $fields = ['status = ?'];
         $args = [$toStatus];
+        // A terminal-but-not-withdrawal status is by definition a final
+        // ruling (avis favorable / défavorable, or any custom verdict an
+        // admin adds later) — stamp decision_at + carry the comment as
+        // the decision note.
+        $isVerdict = !empty($targetDef['isTerminal']) && empty($targetDef['isApplicantWithdrawTarget']);
         if ($isVerdict) {
-            $ids = unesco_generate_avis_identifiers();
             $fields[] = 'decision_at = UTC_TIMESTAMP()';
-            $fields[] = 'avis_issued_at = UTC_TIMESTAMP()';
-            $fields[] = 'avis_number = ?';
-            $args[] = $ids['number'];
-            $fields[] = 'avis_code = ?';
-            $args[] = $ids['code'];
-            $fields[] = 'decision_note = ?';
-            $args[] = $message;
+            if ($message !== '' && empty($body['keepDecisionNote'])) {
+                $fields[] = 'decision_note = ?';
+                $args[] = $message;
+            }
         }
-        if ($toStatus === 'local_opinion') {
-            $fields[] = 'local_opinion_verdict = ?';
-            $args[] = $localVerdict;
-            $fields[] = 'local_opinion_text = ?';
-            $args[] = $message;
-            $fields[] = 'local_opinion_at = UTC_TIMESTAMP()';
-            $fields[] = 'local_opinion_by = ?';
-            $args[] = $user['uid'];
-            // L'avis de l'architecte INP Djerba est destiné à l'INP Tunis :
-            // l'architecte déposeur voit seulement qu'il a été transmis.
-            $publicMessage = "Avis de l'architecte INP de Djerba transmis à l'INP Tunis.";
-        }
-        if (!empty($targetDef['allowsApplicantEdit'])) {
-            // Étape à reprendre une fois le dossier corrigé.
-            $resume = ($currentDef !== null && empty($currentDef['allowsApplicantEdit'])) ? $fromStatus : ($row['resume_status'] ?? null);
-            $fields[] = 'resume_status = ?';
-            $args[] = $resume;
-        }
-        if ($viewer['canAct']) {
+        if ($ctx['isReviewer']) {
             $fields[] = 'reviewer_uid = ?';
             $args[] = $user['uid'];
         }
         $args[] = $id;
         db()->prepare('UPDATE unesco_permits SET ' . implode(', ', $fields) . ' WHERE id = ?')->execute($args);
-    } elseif ($message === '') {
-        json_error('message_required', 'Ajoutez un commentaire ou choisissez une étape.', 400);
     }
 
-    if ($toStatus === 'local_opinion') {
-        $label = UNESCO_LOCAL_OPINION_VERDICTS[$localVerdict];
-        unesco_permit_event_insert($id, $user, 'status', $fromStatus, $toStatus, $publicMessage, false);
-        unesco_permit_event_insert($id, $user, 'opinion', $toStatus, null, "Avis de l'architecte INP Djerba — " . $label . "\n" . $message, true);
-    } else {
-        unesco_permit_event_insert(
-            $id,
-            $user,
-            $kind,
-            $fromStatus,
-            $toStatus,
-            $message !== '' ? $message : null,
-            $isInternal && $viewer['isInp']
-        );
-    }
+    unesco_permit_event_insert(
+        $id,
+        $user,
+        $kind,
+        (string)$row['status'],
+        $toStatus,
+        $message !== '' ? $message : null,
+        $isInternal && $ctx['isReviewer']
+    );
 
-    if ($toStatus !== null) {
-        unesco_permit_notify($id, $user, $fromStatus, $toStatus, $publicMessage, $message);
-    } elseif (!$isInternal && $viewer['isInp']) {
-        // Commentaire public de l'INP : l'architecte est prévenu.
-        unesco_permit_notify_comment($id, $user, $message);
+    // Notify owner on any public status change coming from a reviewer.
+    if ($ctx['isReviewer'] && $toStatus !== null && !$isInternal) {
+        unesco_permit_notify_applicant($id, $toStatus, $message);
     }
 
     json_response(['item' => unesco_permit_fetch($id)]);
@@ -1519,28 +1224,14 @@ function unesco_permit_event_insert(string $permitId, array $user, string $kind,
 {
     $eid = new_id(24);
     $name = trim(((string)($user['first_name'] ?? '')) . ' ' . ((string)($user['last_name'] ?? ''))) ?: (string)($user['display_name'] ?? $user['email'] ?? '');
-    $role = unesco_actor_label($user);
-    if ($role !== '') $name .= ' (' . $role . ')';
     db()->prepare(
         'INSERT INTO unesco_permit_events
             (id, permit_id, author_uid, author_name, kind, from_status, to_status, message, is_internal)
          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
     )->execute([
-        $eid, $permitId, $user['uid'] ?? null, mb_substr($name, 0, 200),
+        $eid, $permitId, $user['uid'] ?? null, $name,
         $kind, $from, $to, $message, $internal ? 1 : 0,
     ]);
-}
-
-/** Libellé de l'acteur affiché dans l'historique. */
-function unesco_actor_label(array $user): string
-{
-    switch ((string)($user['role'] ?? '')) {
-        case 'inp-djerba':   return 'Architecte INP Djerba';
-        case 'inp-sfax':     return 'Inspection régionale INP — Sfax';
-        case 'inp-tunis':    return 'INP Tunis';
-        case 'municipalite': return 'Municipalité';
-    }
-    return '';
 }
 
 function unesco_permit_file_attach(string $id): void
@@ -1551,12 +1242,9 @@ function unesco_permit_file_attach(string $id): void
     $fileId = trim((string)($body['fileId'] ?? ''));
     if ($fileId === '') json_error('file_id_required', 'fileId manquant.', 400);
 
-    // Le demandeur joint des pièces au brouillon ou quand une correction
-    // est demandée ; l'INP (Djerba, Tunis) à tout moment.
-    if (!$ctx['isReviewer']) {
-        if (!$ctx['isOwner'] || !unesco_permit_applicant_can_edit($ctx['row'])) {
-            json_error('forbidden', "Ajout de pièces possible au brouillon ou lorsqu'une correction est demandée.", 403);
-        }
+    // Owners attach only while drafting. Reviewers always allowed.
+    if (!$ctx['isReviewer'] && ($ctx['row']['status'] ?? '') !== 'draft') {
+        json_error('forbidden', 'Ajout de pièces limité au brouillon.', 403);
     }
 
     // Make sure the file exists AND belongs to the caller (or caller is reviewer).
@@ -1564,7 +1252,7 @@ function unesco_permit_file_attach(string $id): void
     $f->execute([$fileId]);
     $file = $f->fetch();
     if (!$file) json_error('file_not_found', 'Fichier introuvable.', 404);
-    if (($file['owner_uid'] ?? null) !== $user['uid'] && !is_admin($user)) {
+    if (!$ctx['isReviewer'] && ($file['owner_uid'] ?? null) !== $user['uid']) {
         json_error('forbidden', 'Ce fichier ne vous appartient pas.', 403);
     }
 
@@ -1594,15 +1282,10 @@ function unesco_permit_file_detach(string $id, string $fid): void
     $row = $stmt->fetch();
     if (!$row) json_error('not_found', 'Pièce jointe introuvable.', 404);
 
+    // Owner can remove only their own attachment on a draft.
     if (!$ctx['isReviewer']) {
-        if (!$ctx['isOwner'] || !unesco_permit_applicant_can_edit($ctx['row'])) {
-            json_error('forbidden', "Retrait de pièces possible au brouillon ou lorsqu'une correction est demandée.", 403);
-        }
+        if (($ctx['row']['status'] ?? '') !== 'draft') json_error('forbidden', 'Retrait de pièces limité au brouillon.', 403);
         if (($row['uploaded_by'] ?? null) !== $ctx['user']['uid']) json_error('forbidden', 'Retrait non autorisé.', 403);
-    }
-    // Une fois l'avis rendu, les plans visés ne bougent plus.
-    if (!empty($ctx['row']['avis_code']) && !$ctx['viewer']['full']) {
-        json_error('forbidden', "L'avis définitif a été rendu : les pièces du dossier sont figées.", 403);
     }
 
     // Delete the underlying file too.
@@ -1635,9 +1318,9 @@ function unesco_permit_delete(string $id): void
 {
     $ctx = unesco_permit_access($id);
     $row = $ctx['row'];
-    if (!$ctx['viewer']['full']) {
+    if (!$ctx['isReviewer']) {
         // Owner can hard-delete only its own drafts.
-        if (!$ctx['isOwner'] || ($row['status'] ?? '') !== 'draft') json_error('forbidden', 'Seul un brouillon peut être supprimé.', 403);
+        if (($row['status'] ?? '') !== 'draft') json_error('forbidden', 'Seul un brouillon peut être supprimé.', 403);
     }
 
     // Cascade through permit_files to remove underlying binaries.
@@ -1671,17 +1354,23 @@ function unesco_permit_fetch(string $id): array
     $a = db()->prepare('SELECT uid, email, display_name, first_name, last_name, mobile FROM users WHERE uid = ? LIMIT 1');
     $a->execute([$row['applicant_uid']]);
     $ar = $a->fetch();
-    $applicant = $ar ? unesco_applicant_summary($ar) : null;
+    $applicant = $ar ? [
+        'uid' => $ar['uid'],
+        'email' => $ar['email'],
+        'displayName' => $ar['display_name'] ?? '',
+        'firstName' => $ar['first_name'] ?? null,
+        'lastName' => $ar['last_name'] ?? null,
+        'mobile' => $ar['mobile'] ?? null,
+    ] : null;
 
-    // events (notes internes et avis de l'INP Djerba : INP seulement)
+    // events (hide internal notes from non-reviewers)
     $user = current_user();
-    $viewer = $user ? unesco_viewer($user) : null;
-    $isInp = $viewer !== null && $viewer['isInp'];
+    $isReviewer = $user && (is_admin($user) || user_has_permission($user, 'unesco_manage') || user_has_permission($user, 'unesco_permits_review') || user_has_permission($user, 'unesco_requests_manage'));
     $ev = db()->prepare('SELECT * FROM unesco_permit_events WHERE permit_id = ? ORDER BY created_at ASC');
     $ev->execute([$id]);
     $events = [];
     foreach ($ev->fetchAll() as $e) {
-        if (!$isInp && !empty($e['is_internal'])) continue;
+        if (!$isReviewer && !empty($e['is_internal'])) continue;
         $events[] = unesco_event_view($e);
     }
 
@@ -1697,68 +1386,7 @@ function unesco_permit_fetch(string $id): array
     $files = array_map('unesco_permit_file_view', $fp->fetchAll());
 
     $zones = unesco_zones_map();
-    $view = unesco_permit_view($row, $applicant, $zones, $events, $files);
-
-    // Avis de l'architecte INP Djerba : réservé à l'INP.
-    $view['localOpinion'] = null;
-    if ($isInp && !empty($row['local_opinion_verdict'])) {
-        $byName = '';
-        if (!empty($row['local_opinion_by'])) {
-            $b = db()->prepare('SELECT display_name, first_name, last_name FROM users WHERE uid = ? LIMIT 1');
-            $b->execute([$row['local_opinion_by']]);
-            $br = $b->fetch();
-            if ($br) $byName = trim(((string)($br['first_name'] ?? '')) . ' ' . ((string)($br['last_name'] ?? ''))) ?: (string)($br['display_name'] ?? '');
-        }
-        $view['localOpinion'] = [
-            'verdict' => (string)$row['local_opinion_verdict'],
-            'verdictLabel' => UNESCO_LOCAL_OPINION_VERDICTS[$row['local_opinion_verdict']] ?? (string)$row['local_opinion_verdict'],
-            'text' => (string)($row['local_opinion_text'] ?? ''),
-            'issuedAt' => iso_datetime($row['local_opinion_at'] ?? null),
-            'byName' => $byName,
-        ];
-    }
-
-    // Dossier refusé d'origine / nouvelles demandes qui en sont issues.
-    $view['previousPermit'] = null;
-    if (!empty($row['previous_permit_id'])) {
-        $pp = db()->prepare('SELECT id, title, status, avis_number FROM unesco_permits WHERE id = ? LIMIT 1');
-        $pp->execute([$row['previous_permit_id']]);
-        if ($p = $pp->fetch()) {
-            $view['previousPermit'] = ['id' => $p['id'], 'title' => $p['title'], 'status' => $p['status'], 'avisNumber' => $p['avis_number']];
-        }
-    }
-    $view['nextPermits'] = [];
-    if (column_exists('unesco_permits', 'previous_permit_id')) {
-        $np = db()->prepare('SELECT id, title, status FROM unesco_permits WHERE previous_permit_id = ? ORDER BY created_at ASC');
-        $np->execute([$id]);
-        foreach ($np->fetchAll() as $p) {
-            $view['nextPermits'][] = ['id' => $p['id'], 'title' => $p['title'], 'status' => $p['status']];
-        }
-    }
-
-    // Ce que l'utilisateur courant peut faire sur ce dossier.
-    if ($user !== null && $viewer !== null) {
-        $isOwner = $row['applicant_uid'] === $user['uid'];
-        $canEditAsApplicant = $isOwner && unesco_permit_applicant_can_edit($row);
-        $view['viewer'] = [
-            'isOwner' => $isOwner,
-            'isInp' => $viewer['isInp'],
-            'isMunicipality' => $viewer['municipality'] && !$viewer['isInp'],
-            'roles' => array_values(array_filter([
-                $viewer['full'] ? 'full' : null,
-                $viewer['local'] ? 'local' : null,
-                $viewer['regional'] ? 'regional' : null,
-                $viewer['national'] ? 'national' : null,
-                $viewer['municipality'] ? 'municipality' : null,
-            ])),
-            'canComment' => $viewer['isInp'],
-            'canEdit' => $viewer['canAct'] || $canEditAsApplicant,
-            'canResubmit' => $canEditAsApplicant && ($row['status'] ?? '') !== 'draft',
-            'canReapply' => $isOwner && ($row['status'] ?? '') === 'rejected',
-            'allowedTransitions' => unesco_allowed_transitions($viewer, $row, unesco_statuses_all()),
-        ];
-    }
-    return $view;
+    return unesco_permit_view($row, $applicant, $zones, $events, $files);
 }
 
 function unesco_detect_zone(?float $lat, ?float $lng): ?string
@@ -1798,63 +1426,9 @@ function unesco_detect_zone(?float $lat, ?float $lng): ?string
 }
 
 // ----------------------------------------------------------------------
-// Vérification publique d'un avis (cible du QR code)
-// ----------------------------------------------------------------------
-
-function unesco_avis_verify(string $code): void
-{
-    $code = strtoupper(trim($code));
-    if ($code === '' || !preg_match('/^[A-Z0-9-]{6,40}$/', $code)) {
-        json_error('not_found', 'Code de vérification invalide.', 404);
-    }
-    // Limite les essais infructueux (énumération de codes) par adresse IP.
-    require_once __DIR__ . '/../lib/rate_limit.php';
-    $ip = rate_limit_client_ip();
-    rate_limit_check('unesco_verify', $ip, 30, 600, 'Trop de vérifications infructueuses. Réessayez plus tard.');
-    $stmt = db()->prepare('SELECT * FROM unesco_permits WHERE avis_code = ? LIMIT 1');
-    $stmt->execute([$code]);
-    $row = $stmt->fetch();
-    if (!$row) {
-        rate_limit_record('unesco_verify', $ip);
-        json_error('not_found', 'Aucun avis ne correspond à ce code.', 404);
-    }
-
-    $a = db()->prepare('SELECT display_name, first_name, last_name FROM users WHERE uid = ? LIMIT 1');
-    $a->execute([$row['applicant_uid']]);
-    $ar = $a->fetch() ?: [];
-    $architect = trim(((string)($ar['first_name'] ?? '')) . ' ' . ((string)($ar['last_name'] ?? ''))) ?: (string)($ar['display_name'] ?? '');
-
-    $def = unesco_status_get((string)$row['status']);
-    $fc = db()->prepare("SELECT COUNT(*) FROM unesco_permit_files WHERE permit_id = ? AND kind = 'architecture'");
-    $fc->execute([$row['id']]);
-
-    // Données minimales : de quoi confirmer l'authenticité d'un avis
-    // imprimé, sans exposer le dossier ni les coordonnées du demandeur.
-    json_response([
-        'item' => [
-            'number' => (string)($row['avis_number'] ?? ''),
-            'code' => (string)$row['avis_code'],
-            'issuedAt' => iso_datetime($row['avis_issued_at'] ?? null),
-            'status' => (string)$row['status'],
-            'statusLabel' => $def['label'] ?? (string)$row['status'],
-            'title' => (string)$row['title'],
-            'municipality' => $row['city'] ?? null,
-            'address' => $row['address'] ?? null,
-            'architect' => $architect,
-            'projectRef' => $row['project_ref'] ?? null,
-            'architectureFiles' => (int)$fc->fetchColumn(),
-        ],
-    ]);
-}
-
-// ----------------------------------------------------------------------
 // Notifications
 // ----------------------------------------------------------------------
 
-/**
- * Email historique « nouvelle demande » aux administrateurs / agents
- * (destinataires supplémentaires configurables dans Notifications).
- */
 function unesco_permit_notify_reviewers(string $permitId): void
 {
     if (!notification_event_enabled('unesco_permit_review_requested')) return;
@@ -1865,10 +1439,11 @@ function unesco_permit_notify_reviewers(string $permitId): void
         $permit = $stmt->fetch();
         if (!$permit) return;
 
+        // Collect reviewer emails — admins + agents d'administration.
         $reviewers = db()->query(
             "SELECT email, role, display_name FROM users
               WHERE status = 'active'
-                AND role IN ('admin', 'super-admin', 'agent-administration')"
+                AND role IN ('admin', 'super-admin', 'representative', 'agent-administration')"
         )->fetchAll();
 
         $title = (string)($permit['title'] ?? 'Nouvelle demande UNESCO');
@@ -1876,24 +1451,33 @@ function unesco_permit_notify_reviewers(string $permitId): void
         $subject = notification_render('unesco_permit_review_requested', 'subject', $vars);
         $html    = notification_render('unesco_permit_review_requested', 'html', $vars);
 
+        // Build the list of admin/super-admin emails from the DB, then add
+        // configured extra recipients (notification_admin_recipients dedupes).
         $reviewerEmails = [];
         foreach ($reviewers ?? [] as $r) {
-            if ($r['email']) $reviewerEmails[] = (string)$r['email'];
+            if (!$r['email']) continue;
+            if (!in_array($r['role'], ['admin', 'super-admin', 'agent-administration'], true)) continue;
+            $reviewerEmails[] = (string)$r['email'];
         }
         $allRecipients = notification_admin_recipients('unesco_permit_review_requested', $reviewerEmails);
+        if (!$allRecipients) return;
+
+        // Build a name map so we can pass display_name when available
         $nameByEmail = [];
         foreach ($reviewers ?? [] as $r) {
             $nameByEmail[strtolower((string)$r['email'])] = (string)($r['display_name'] ?? '');
         }
         foreach ($allRecipients as $email) {
-            email_queue_add($email, $nameByEmail[strtolower($email)] ?? '', $subject, $html, 'unesco_permit_review_requested');
+            $name = $nameByEmail[strtolower($email)] ?? '';
+            @send_mail($email, $name, $subject, $html);
         }
 
+        // In-app notification : tous les admins/super-admins.
         push_notifications_to_users(admin_recipient_uids(), [
             'type'     => 'unesco_permit_submitted',
-            'title'    => 'Nouvelle demande d\'avis INP',
+            'title'    => 'Nouvelle demande UNESCO',
             'body'     => $title,
-            'link'     => '/espace-adherents?tab=admin-unesco-requests&open=' . rawurlencode($permitId),
+            'link'     => '/espace-adherents?tab=admin-unesco-requests',
             'icon'     => 'file-check',
             'priority' => 'high',
             'data'     => ['permitId' => $permitId],
@@ -1903,159 +1487,59 @@ function unesco_permit_notify_reviewers(string $permitId): void
     }
 }
 
-/**
- * À chaque étape, les utilisateurs concernés sont notifiés (in-app + email) :
- *
- *   étape                   architecte  INP Djerba  Sfax  Tunis  municipalité
- *   submitted (reçu INP)        ✓           ✓        ✓      ✓        ✓
- *   site_survey                 ✓           ✓        ✓      ✓
- *   location_correction         ✓           ✓        ✓      ✓
- *   info_requested              ✓           ✓        ✓      ✓
- *   renvoi du dossier corrigé   ✓           ✓        ✓      ✓
- *   local_opinion               ✓           ✓        ✓      ✓
- *   national_commission         ✓           ✓        ✓      ✓        ✓
- *   avis définitif              ✓           ✓        ✓      ✓        ✓
- *   withdrawn                   ✓           ✓        ✓      ✓        ✓
- *
- * L'auteur de l'action n'est pas notifié de sa propre action.
- */
-function unesco_permit_notify(string $permitId, array $actor, string $fromStatus, string $toStatus, string $publicMessage, string $inpMessage = ''): void
+function unesco_permit_notify_applicant(string $permitId, string $toStatus, string $message): void
 {
+    if (!notification_event_enabled('unesco_permit_status_changed')) return;
+
     try {
         $stmt = db()->prepare(
             'SELECT p.*, u.email AS applicant_email, u.display_name AS applicant_name
                FROM unesco_permits p
-               LEFT JOIN users u ON u.uid = p.applicant_uid
+               JOIN users u ON u.uid = p.applicant_uid
               WHERE p.id = ?'
         );
         $stmt->execute([$permitId]);
         $row = $stmt->fetch();
-        if (!$row) return;
+        if (!$row || empty($row['applicant_email'])) return;
 
+        // Resolve the display label from the admin-managed status table
+        // so renamed labels (e.g. "Avis favorable" → "Décision positive")
+        // flow into emails and in-app notifications without code changes.
         $def = unesco_status_get($toStatus);
         $label = $def['label'] ?? $toStatus;
-        $title = (string)$row['title'];
+
+        $vars = [
+            'name'        => (string)($row['applicant_name'] ?? ''),
+            'title'       => (string)$row['title'],
+            'status'      => $toStatus,
+            'statusLabel' => $label,
+            'message'     => $message,
+        ];
+        $subject = notification_render('unesco_permit_status_changed', 'subject', $vars);
+        $html    = notification_render('unesco_permit_status_changed', 'html', $vars);
+
+        @send_mail((string)$row['applicant_email'], (string)($row['applicant_name'] ?? ''), $subject, $html);
+
+        // In-app notification au demandeur. Terminal verdicts (any
+        // non-withdrawal terminal status, including custom ones added via
+        // Paramètres) get high priority so they surface above routine
+        // workflow updates.
         $isVerdict = $def !== null && !empty($def['isTerminal']) && empty($def['isApplicantWithdrawTarget']);
-        $actorUid = (string)($actor['uid'] ?? '');
-        $priority = ($isVerdict || !empty($def['allowsApplicantEdit']) || $toStatus === 'submitted') ? 'high' : 'normal';
-        $icon = in_array($toStatus, ['approved', 'approved_reserves'], true)
+        $priority = $isVerdict ? 'high' : 'normal';
+        $icon = $toStatus === 'approved'
             ? 'check-circle'
             : ($toStatus === 'rejected' ? 'x-circle' : 'file-check');
-        $avisSuffix = $isVerdict && !empty($row['avis_number']) ? ' — avis n° ' . $row['avis_number'] : '';
-
-        // 1) Architecte déposeur.
-        $applicantUid = (string)$row['applicant_uid'];
-        if ($applicantUid !== '' && $applicantUid !== $actorUid) {
-            create_notification($applicantUid, [
-                'type'     => 'unesco_permit_status',
-                'title'    => $label . $avisSuffix,
-                'body'     => $title . ($publicMessage !== '' ? ' — ' . $publicMessage : ''),
-                'link'     => '/espace-adherents?tab=unesco&open=' . rawurlencode($permitId),
-                'icon'     => $icon,
-                'priority' => $priority,
-                'data'     => ['permitId' => $permitId, 'status' => $toStatus],
-            ]);
-            if (notification_event_enabled('unesco_permit_status_changed') && !empty($row['applicant_email'])) {
-                $vars = [
-                    'name'        => (string)($row['applicant_name'] ?? ''),
-                    'title'       => $title,
-                    'status'      => $toStatus,
-                    'statusLabel' => $label . $avisSuffix,
-                    'message'     => $publicMessage,
-                ];
-                email_queue_add(
-                    (string)$row['applicant_email'],
-                    (string)($row['applicant_name'] ?? ''),
-                    notification_render('unesco_permit_status_changed', 'subject', $vars),
-                    notification_render('unesco_permit_status_changed', 'html', $vars),
-                    'unesco_permit_status_changed'
-                );
-            }
-        }
-
-        // 2) INP (Djerba, Sfax, Tunis) + 3) municipalité selon l'étape.
-        $recipients = [];
-        foreach (['unesco_inp_local', 'unesco_inp_regional', 'unesco_inp_national'] as $perm) {
-            foreach (unesco_users_with_permission($perm) as $u) $recipients[$u['uid']] = $u + ['audience' => 'inp'];
-        }
-        $municipalitySteps = ['submitted', 'national_commission'];
-        if ($isVerdict || ($def !== null && !empty($def['isApplicantWithdrawTarget'])) || in_array($toStatus, $municipalitySteps, true)) {
-            foreach (unesco_users_with_permission('unesco_municipality', (string)($row['city'] ?? '')) as $u) {
-                if (!isset($recipients[$u['uid']])) $recipients[$u['uid']] = $u + ['audience' => 'municipality'];
-            }
-        }
-        unset($recipients[$actorUid], $recipients[$applicantUid]);
-        if (!$recipients) return;
-
-        $actorName = trim(((string)($actor['first_name'] ?? '')) . ' ' . ((string)($actor['last_name'] ?? ''))) ?: (string)($actor['display_name'] ?? '');
-        $actorRole = unesco_actor_label($actor);
-        if ($actorRole === '' && $applicantUid === $actorUid) $actorRole = 'Architecte déposeur';
-        $by = $actorName . ($actorRole !== '' ? ' (' . $actorRole . ')' : '');
-        $sendEmail = notification_event_enabled('unesco_permit_workflow');
-
-        foreach ($recipients as $u) {
-            $isInpRecipient = $u['audience'] === 'inp';
-            // Les membres de l'INP voient le texte complet (avis de
-            // l'architecte INP Djerba compris) ; la municipalité, la version publique.
-            $msg = $isInpRecipient && $inpMessage !== '' ? $inpMessage : $publicMessage;
-            $link = $isInpRecipient || $u['audience'] === 'municipality'
-                ? '/espace-adherents?tab=admin-unesco-requests&open=' . rawurlencode($permitId)
-                : '/espace-adherents?tab=unesco';
-            create_notification($u['uid'], [
-                'type'     => 'unesco_permit_workflow',
-                'title'    => $label . $avisSuffix,
-                'body'     => $title . ($msg !== '' ? ' — ' . $msg : ''),
-                'link'     => $link,
-                'icon'     => $icon,
-                'priority' => $priority,
-                'data'     => ['permitId' => $permitId, 'status' => $toStatus],
-                'senderUid'  => $actorUid ?: null,
-                'senderName' => $by,
-            ]);
-            if ($sendEmail && $u['email'] !== '') {
-                $vars = [
-                    'name'         => $u['display_name'],
-                    'title'        => $title,
-                    'statusLabel'  => $label . $avisSuffix,
-                    'previousLabel'=> (unesco_status_get($fromStatus)['label'] ?? $fromStatus),
-                    'by'           => $by,
-                    'municipality' => (string)($row['city'] ?? ''),
-                    'message'      => $msg,
-                ];
-                email_queue_add(
-                    $u['email'],
-                    $u['display_name'],
-                    notification_render('unesco_permit_workflow', 'subject', $vars),
-                    notification_render('unesco_permit_workflow', 'html', $vars),
-                    'unesco_permit_workflow'
-                );
-            }
-        }
-    } catch (Throwable $e) {
-        error_log('[unesco] notify failed: ' . $e->getMessage());
-    }
-}
-
-/** Commentaire public de l'INP sans changement d'étape : l'architecte est prévenu. */
-function unesco_permit_notify_comment(string $permitId, array $actor, string $message): void
-{
-    try {
-        $stmt = db()->prepare('SELECT applicant_uid, title FROM unesco_permits WHERE id = ?');
-        $stmt->execute([$permitId]);
-        $row = $stmt->fetch();
-        if (!$row || $row['applicant_uid'] === ($actor['uid'] ?? '')) return;
-        $by = unesco_actor_label($actor) ?: 'INP';
         create_notification((string)$row['applicant_uid'], [
             'type'     => 'unesco_permit_status',
-            'title'    => 'Nouveau commentaire — ' . $by,
-            'body'     => (string)$row['title'] . ' — ' . $message,
-            'link'     => '/espace-adherents?tab=unesco&open=' . rawurlencode($permitId),
-            'icon'     => 'message-square',
-            'priority' => 'normal',
-            'data'     => ['permitId' => $permitId],
+            'title'    => $label,
+            'body'     => (string)$row['title'] . ($message !== '' ? ' — ' . $message : ''),
+            'link'     => '/espace-adherents?tab=unesco',
+            'icon'     => $icon,
+            'priority' => $priority,
+            'data'     => ['permitId' => $permitId, 'status' => $toStatus],
         ]);
     } catch (Throwable $e) {
-        error_log('[unesco] notify comment failed: ' . $e->getMessage());
+        error_log('[unesco] notify applicant failed: ' . $e->getMessage());
     }
 }
 
@@ -2066,38 +1550,25 @@ function unesco_permit_notify_comment(string $permitId, array $actor, string $me
 function unesco_status_counts(): void
 {
     $user = require_auth();
-    $viewer = unesco_viewer($user);
-    if ($viewer['full']) {
-        $stmt = db()->query('SELECT status, COUNT(*) AS c FROM unesco_permits GROUP BY status');
-    } elseif ($viewer['isInp']) {
-        $stmt = db()->query("SELECT status, COUNT(*) AS c FROM unesco_permits WHERE status <> 'draft' GROUP BY status");
-    } elseif ($viewer['municipality']) {
-        $stmt = db()->prepare(
-            "SELECT status, COUNT(*) AS c FROM unesco_permits
-              WHERE status <> 'draft' AND LOWER(TRIM(city)) = ? GROUP BY status"
-        );
-        $stmt->execute([mb_strtolower((string)$viewer['municipalityName'])]);
-    } else {
+    $isReviewer = is_admin($user) || user_has_permission($user, 'unesco_manage') || user_has_permission($user, 'unesco_permits_review') || user_has_permission($user, 'unesco_requests_manage');
+    if (!$isReviewer) {
         $stmt = db()->prepare(
             'SELECT status, COUNT(*) AS c FROM unesco_permits WHERE applicant_uid = ? GROUP BY status'
         );
         $stmt->execute([$user['uid']]);
+    } else {
+        $stmt = db()->query('SELECT status, COUNT(*) AS c FROM unesco_permits GROUP BY status');
     }
     $counts = [];
     foreach ($stmt->fetchAll() as $r) $counts[$r['status']] = (int)$r['c'];
 
-    $statuses = unesco_statuses_all();
-    // « En attente » = ni brouillon ni clos. Pour un acteur INP, seulement
-    // les étapes où c'est à lui d'agir.
-    $actionFor = [];
-    if (!$viewer['full']) {
-        if ($viewer['local']) $actionFor = array_merge($actionFor, ['submitted', 'site_survey']);
-        if ($viewer['national']) $actionFor = array_merge($actionFor, ['local_opinion', 'national_commission']);
-    }
+    // "Pending review" = anything that's not the initial state (draft) and
+    // not a terminal state (verdict / withdrawal). Computed from the
+    // admin-managed status table so adding a custom intermediate status
+    // automatically rolls into the badge counter.
     $pendingReview = 0;
-    foreach ($statuses as $def) {
+    foreach (unesco_statuses_all() as $def) {
         if (!empty($def['isInitial']) || !empty($def['isTerminal'])) continue;
-        if ($actionFor && !in_array($def['key'], $actionFor, true)) continue;
         $pendingReview += (int)($counts[$def['key']] ?? 0);
     }
     json_response([

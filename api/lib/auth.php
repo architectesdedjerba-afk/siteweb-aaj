@@ -199,7 +199,7 @@ function auth_release_app_device(string $uid, ?string $asid = null): void
 }
 
 /** Rôles qui ne paient pas de cotisation (et ne sont jamais bloqués). */
-const COTISATION_EXEMPT_ROLES = ['admin', 'super-admin', 'representative', 'agent-administration', 'inp-djerba', 'inp-sfax', 'inp-tunis', 'municipalite', 'partner'];
+const COTISATION_EXEMPT_ROLES = ['admin', 'super-admin', 'representative', 'agent-administration', 'partner'];
 
 /** Dernier mois (1 = janvier) du délai de grâce — miroir de src/lib/cotisation.ts. */
 const COTISATION_GRACE_LAST_MONTH = 3;
@@ -319,7 +319,6 @@ function user_profile_view(array $row): array
         'licenseNumber'     => $row['license_number'] ?? null,
         'mobile'            => $row['mobile'] ?? null,
         'address'           => $row['address'] ?? null,
-        'municipality'      => $row['municipality'] ?? null,
         'photoBase64'       => $row['photo_url'] ?? null, // kept as field name for compat; value may be a URL
         'cotisations'       => $cotisations,
         'trialStartedAt'    => iso_datetime($row['trial_started_at'] ?? null),

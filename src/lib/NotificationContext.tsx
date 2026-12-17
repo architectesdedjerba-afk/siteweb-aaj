@@ -503,24 +503,10 @@ export const NOTIFICATION_TYPES: NotificationTypeMeta[] = [
   },
   {
     type: 'unesco_permit_status',
-    label: 'Mes demandes d\u2019avis INP',
-    description:
-      'Chaque \u00e9tape de vos dossiers : r\u00e9ception INP, enqu\u00eate sur terrain, corrections demand\u00e9es, avis d\u00e9finitif.',
+    label: 'Statut de mes permis UNESCO',
+    description: 'Avancement des d\u00e9cisions sur vos demandes UNESCO.',
     icon: 'file-check',
     requiresAnyPermission: ['unesco_permits_submit'],
-  },
-  {
-    type: 'unesco_permit_workflow',
-    label: 'Circuit des avis INP',
-    description:
-      'Avancement des dossiers (INP Djerba, Sfax, Tunis, municipalit\u00e9) : nouvelle \u00e9tape, avis rendu.',
-    icon: 'file-check',
-    requiresAnyPermission: [
-      'unesco_inp_local',
-      'unesco_inp_regional',
-      'unesco_inp_national',
-      'unesco_municipality',
-    ],
   },
   {
     type: 'call',
@@ -618,7 +604,6 @@ const TYPE_TARGET_TAB: Record<string, string> = {
   commission_pv: 'commissions',
   unesco_permit_submitted: 'admin-unesco-requests',
   unesco_permit_status: 'unesco',
-  unesco_permit_workflow: 'admin-unesco-requests',
   call: 'calls',
   call_deadline: 'calls',
   call_application: 'admin-calls',

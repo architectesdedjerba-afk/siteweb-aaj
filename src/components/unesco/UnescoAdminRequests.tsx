@@ -41,32 +41,15 @@ import {
   StatusBadge,
   formatDate,
   formatDateTime,
-  LOCAL_OPINION_VERDICTS,
-  WorkflowStepper,
-  isVerdictStatus,
-  permitOriginLabel,
+  permitNextStatuses,
   permitStatusLabel,
   useFetchPermitStatuses,
   usePermitStatuses,
   zoneTypeLabel,
 } from './UnescoCommon';
 import { UnescoMap, type UnescoGeoJson, type UnescoMapMarker } from './UnescoMap';
-import { UnescoAvisPanel } from './UnescoAvisPanel';
 
 type StatusFilter = 'all' | UnescoPermitStatus;
-
-/** Libellés des boutons d'action (verbe) pour les étapes du circuit. */
-const ACTION_LABELS: Record<string, string> = {
-  submitted: 'Remettre en réception INP',
-  site_survey: 'Enquête sur terrain',
-  location_correction: "Demander une rectification d'emplacement",
-  info_requested: 'Renvoyer pour révision',
-  local_opinion: "Émettre l'avis → INP Tunis",
-  national_commission: 'Inscrire en commission nationale',
-  approved: 'Avis favorable',
-  approved_reserves: 'Favorable avec réserves',
-  rejected: 'Avis défavorable',
-};
 
 type SortKey = 'submittedAt' | 'updatedAt' | 'title' | 'applicant' | 'status' | 'city';
 type SortDir = 'asc' | 'desc';
@@ -83,14 +66,9 @@ const PERMIT_PIN_COLORS: Record<string, string> = {
   draft: '#64748b',           // slate-500
   submitted: '#2563EB',       // blue-600
   under_review: '#4F46E5',    // indigo-600
-  site_survey: '#4F46E5',     // indigo-600
-  location_correction: '#EA580C', // orange-600
   info_requested: '#D97706',  // amber-600
-  local_opinion: '#0891B2',   // cyan-600
-  national_commission: '#7C3AED', // violet-600
   decision_pending: '#7C3AED',// violet-600
   approved: '#059669',        // emerald-600
-  approved_reserves: '#65A30D', // lime-600
   rejected: '#DC2626',        // red-600
   withdrawn: '#94a3b8',       // slate-400
 };
@@ -265,20 +243,19 @@ function UnescoAdminRequestsInner({ initialOpenId }: { initialOpenId?: string | 
     return c;
   }, [permits]);
 
-  const statusDefs = usePermitStatuses();
   const summary = useMemo(() => {
-    let pendingReview = 0;
-    for (const d of statusDefs) {
-      if (d.isInitial || d.isTerminal) continue;
-      pendingReview += counts[d.key] || 0;
-    }
+    const pendingReview =
+      (counts.submitted || 0) +
+      (counts.under_review || 0) +
+      (counts.info_requested || 0) +
+      (counts.decision_pending || 0);
     return {
       total: permits.length,
       pendingReview,
-      approved: (counts.approved || 0) + (counts.approved_reserves || 0),
+      approved: counts.approved || 0,
       rejected: counts.rejected || 0,
     };
-  }, [counts, permits.length, statusDefs]);
+  }, [counts, permits.length]);
 
   const loadDetail = useCallback(async (id: string) => {
     setDetailLoading(true);
@@ -359,16 +336,14 @@ function UnescoAdminRequestsInner({ initialOpenId }: { initialOpenId?: string | 
     <div>
       <div className="mb-8 pb-6 border-b border-aaj-border">
         <span className="text-[10px] uppercase tracking-[3px] text-aaj-royal font-black">
-          Djerba UNESCO
+          Administration
         </span>
         <h2 className="text-3xl md:text-4xl font-black uppercase tracking-tight mt-2">
-          Demandes d'avis INP
+          Demandes UNESCO
         </h2>
         <p className="mt-3 text-sm text-aaj-gray max-w-3xl leading-relaxed">
-          Circuit des dossiers : dépôt par l'architecte → réception par l'INP (Tunis, Sfax,
-          Djerba) → enquête sur terrain et avis de l'architecte INP Djerba → commission
-          nationale → avis définitif avec QR code. Chaque acteur ne voit que les actions qui
-          relèvent de son rôle ; les municipalités consultent les dossiers de leur commune.
+          Vue d'ensemble de toutes les demandes déposées par les architectes dans la section
+          Djerba UNESCO. Suivez l'avancement, recherchez et exportez les dossiers.
         </p>
       </div>
 
@@ -500,11 +475,10 @@ function UnescoAdminRequestsInner({ initialOpenId }: { initialOpenId?: string | 
             )}
             <span className="h-3 w-px bg-aaj-border" aria-hidden="true" />
             {[
-              { key: 'submitted', label: 'Reçues INP' },
-              { key: 'site_survey', label: 'Enquête terrain' },
-              { key: 'info_requested', label: 'Corrections' },
-              { key: 'local_opinion', label: 'Avis INP Djerba' },
-              { key: 'national_commission', label: 'Commission' },
+              { key: 'submitted', label: 'Déposées' },
+              { key: 'under_review', label: 'En instruction' },
+              { key: 'info_requested', label: 'Complément' },
+              { key: 'decision_pending', label: 'Décision' },
               { key: 'approved', label: 'Favorables' },
               { key: 'rejected', label: 'Défavorables' },
             ].map((s) => (
@@ -752,7 +726,6 @@ function RequestDetailDrawer({
   const [nextStatus, setNextStatus] = useState<UnescoPermitStatus | ''>('');
   const [message, setMessage] = useState('');
   const [internal, setInternal] = useState(false);
-  const [opinionVerdict, setOpinionVerdict] = useState('');
   const [posting, setPosting] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
@@ -760,7 +733,6 @@ function RequestDetailDrawer({
     setNextStatus('');
     setMessage('');
     setInternal(false);
-    setOpinionVerdict('');
     setErr(null);
   }, [permit?.id]);
 
@@ -770,20 +742,7 @@ function RequestDetailDrawer({
 
   if (!permit && !loading) return null;
 
-  // Étapes que l'utilisateur peut déclencher, calculées par le serveur selon
-  // son rôle (architecte INP Djerba, INP Tunis…) et l'étape actuelle.
-  const nextChoices = permit
-    ? (permit.viewer?.allowedTransitions ?? [])
-        .map((k) => statuses.find((s) => s.key === k))
-        .filter((s): s is NonNullable<typeof s> => Boolean(s))
-    : [];
-  const canComment = !!permit?.viewer?.canComment;
-  const canEdit = !!permit?.viewer?.canEdit && !permit?.viewer?.isOwner;
-  const targetDef = statuses.find((s) => s.key === nextStatus) ?? null;
-  const targetIsVerdict = isVerdictStatus(targetDef);
-  const targetAsksApplicant = !!targetDef?.allowsApplicantEdit;
-  const targetIsLocalOpinion = nextStatus === 'local_opinion';
-  const messageRequired = targetIsVerdict || targetAsksApplicant || targetIsLocalOpinion;
+  const nextChoices = permit ? permitNextStatuses(permit.status, statuses) : [];
 
   const zone =
     permit && permit.finalZoneId
@@ -795,29 +754,7 @@ function RequestDetailDrawer({
   const submit = async () => {
     if (!permit) return;
     if (!nextStatus && !message.trim()) {
-      setErr('Choisissez une étape ou rédigez un commentaire.');
-      return;
-    }
-    if (messageRequired && !message.trim()) {
-      setErr(
-        targetIsVerdict
-          ? "Rédigez l'avis de la commission nationale."
-          : targetIsLocalOpinion
-            ? "Rédigez l'avis transmis à l'INP Tunis."
-            : "Précisez la remarque adressée à l'architecte."
-      );
-      return;
-    }
-    if (targetIsLocalOpinion && !opinionVerdict) {
-      setErr("Choisissez le sens de l'avis.");
-      return;
-    }
-    if (
-      targetIsVerdict &&
-      !window.confirm(
-        `Rendre l'avis définitif « ${targetDef?.label} » ? Un numéro d'avis et un QR code uniques seront générés ; le dossier sera clos et l'architecte, la municipalité et l'INP seront notifiés.`
-      )
-    ) {
+      setErr('Sélectionnez un nouveau statut ou ajoutez un commentaire.');
       return;
     }
     setPosting(true);
@@ -826,13 +763,11 @@ function RequestDetailDrawer({
       await api.unesco.addPermitEvent(permit.id, {
         toStatus: nextStatus || null,
         message: message.trim() || undefined,
-        isInternal: nextStatus ? false : internal,
-        opinionVerdict: targetIsLocalOpinion ? opinionVerdict : undefined,
+        isInternal: internal,
       });
       setNextStatus('');
       setMessage('');
       setInternal(false);
-      setOpinionVerdict('');
       await onChanged();
     } catch (e: any) {
       setErr(e?.message || 'Échec de la mise à jour.');
@@ -858,7 +793,7 @@ function RequestDetailDrawer({
       className="fixed inset-0 z-50 flex"
       role="dialog"
       aria-modal="true"
-      aria-label="Détail de la demande d'avis INP"
+      aria-label="Détail de la demande UNESCO"
     >
       <div
         className="absolute inset-0 bg-aaj-dark/40 backdrop-blur-[2px]"
@@ -868,7 +803,7 @@ function RequestDetailDrawer({
         <div className="sticky top-0 bg-white border-b border-aaj-border px-6 py-4 flex items-center justify-between z-10">
           <div className="min-w-0">
             <p className="text-[10px] uppercase tracking-[3px] text-aaj-royal font-black">
-              Demande d'avis INP
+              Demande UNESCO
             </p>
             <h3 className="font-black text-lg truncate">
               {loading || !permit ? 'Chargement…' : permit.title}
@@ -896,44 +831,6 @@ function RequestDetailDrawer({
                 Déposée le {formatDateTime(permit.submittedAt)}
               </span>
             </div>
-
-            <WorkflowStepper status={permit.status} />
-
-            <UnescoAvisPanel permit={permit} zone={zone ?? null} />
-
-            {(permit.previousPermit || (permit.nextPermits && permit.nextPermits.length > 0)) && (
-              <div className="text-xs border border-aaj-border rounded p-3 bg-slate-50 space-y-1">
-                {permit.previousPermit && (
-                  <p>
-                    Nouvelle demande faisant suite au dossier refusé «{' '}
-                    <strong>{permit.previousPermit.title}</strong> »
-                    {permit.previousPermit.avisNumber
-                      ? ` (avis n° ${permit.previousPermit.avisNumber})`
-                      : ''}
-                    .
-                  </p>
-                )}
-                {permit.nextPermits?.map((n) => (
-                  <p key={n.id}>
-                    Redéposé : « <strong>{n.title}</strong> » — {permitStatusLabel(n.status, statuses)}
-                  </p>
-                ))}
-              </div>
-            )}
-
-            {permit.localOpinion && (
-              <section className="border border-cyan-200 bg-cyan-50/50 rounded p-4">
-                <h4 className="text-[10px] uppercase tracking-[3px] text-cyan-800 font-black mb-2 flex items-center gap-2">
-                  <Lock size={12} /> Avis de l'architecte INP Djerba (interne INP)
-                </h4>
-                <p className="font-bold text-sm">{permit.localOpinion.verdictLabel}</p>
-                <p className="text-[11px] text-aaj-gray">
-                  {formatDateTime(permit.localOpinion.issuedAt)}
-                  {permit.localOpinion.byName ? ` — ${permit.localOpinion.byName}` : ''}
-                </p>
-                <p className="text-sm mt-2 whitespace-pre-line">{permit.localOpinion.text}</p>
-              </section>
-            )}
 
             <section>
               <h4 className="text-[10px] uppercase tracking-[3px] text-aaj-gray font-black mb-2">
@@ -964,17 +861,6 @@ function RequestDetailDrawer({
                   v={[permit.address, permit.city].filter(Boolean).join(', ') || '—'}
                 />
                 <Row k="Parcelle" v={permit.parcelNumber || '—'} />
-                <Row k="Origine" v={permitOriginLabel(permit.origin)} />
-                {permit.origin === 'commission_refusal' && (
-                  <Row
-                    k="PV commission"
-                    v={
-                      [permit.commissionRef, permit.commissionDate ? formatDate(permit.commissionDate) : null]
-                        .filter(Boolean)
-                        .join(' du ') || '—'
-                    }
-                  />
-                )}
               </dl>
               {permit.description && (
                 <div className="mt-3">
@@ -1009,7 +895,6 @@ function RequestDetailDrawer({
                   Aucune zone détectée (coordonnées manquantes ou hors périmètre).
                 </p>
               )}
-              {canEdit && (
               <label className="block mt-3">
                 <span className="block text-[10px] font-black uppercase tracking-[2px] text-aaj-gray mb-1.5">
                   Réaffecter la zone
@@ -1027,7 +912,6 @@ function RequestDetailDrawer({
                   ))}
                 </select>
               </label>
-              )}
             </section>
 
             <section className="border-t border-aaj-border pt-4">
@@ -1105,109 +989,58 @@ function RequestDetailDrawer({
               )}
             </section>
 
-            {(nextChoices.length > 0 || canComment) && (
+            {nextChoices.length > 0 && (
               <section className="border-t border-aaj-border pt-4">
                 <h4 className="text-[10px] uppercase tracking-[3px] text-aaj-gray font-black mb-2">
-                  {nextChoices.length > 0 ? 'Traiter le dossier' : 'Ajouter un commentaire'}
+                  Mise à jour rapide
                 </h4>
-                {nextChoices.length > 0 && (
-                  <div className="flex flex-wrap gap-2 mb-3">
-                    <button
-                      type="button"
-                      onClick={() => setNextStatus('')}
-                      className={`px-3 py-2 text-[10px] uppercase tracking-[2px] font-black rounded border ${
-                        nextStatus === ''
-                          ? 'bg-aaj-dark text-white border-aaj-dark'
-                          : 'bg-white text-aaj-gray border-aaj-border hover:bg-slate-50'
-                      }`}
-                    >
-                      Commentaire seul
-                    </button>
-                    {nextChoices.map((s) => (
-                      <button
-                        key={s.key}
-                        type="button"
-                        onClick={() => setNextStatus(s.key)}
-                        className={`px-3 py-2 text-[10px] uppercase tracking-[2px] font-black rounded border ${
-                          nextStatus === s.key
-                            ? 'bg-aaj-royal text-white border-aaj-royal'
-                            : `${s.colorClass} hover:opacity-80`
-                        }`}
-                      >
-                        {ACTION_LABELS[s.key] ?? s.label}
-                      </button>
-                    ))}
-                  </div>
-                )}
-
-                {targetIsLocalOpinion && (
-                  <label className="block mb-3">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <label className="block">
                     <span className="block text-[10px] font-black uppercase tracking-[2px] text-aaj-gray mb-1.5">
-                      Sens de l'avis transmis à l'INP Tunis *
+                      Nouveau statut
                     </span>
                     <select
-                      value={opinionVerdict}
-                      onChange={(e) => setOpinionVerdict(e.target.value)}
+                      value={nextStatus}
+                      onChange={(e) => setNextStatus(e.target.value as UnescoPermitStatus)}
                       className="w-full px-3 py-2 border border-aaj-border text-sm rounded bg-white"
                     >
-                      <option value="">— Choisir —</option>
-                      {LOCAL_OPINION_VERDICTS.map((v) => (
-                        <option key={v.key} value={v.key}>
-                          {v.label}
+                      <option value="">— Conserver le statut actuel —</option>
+                      {nextChoices.map((s) => (
+                        <option key={s.key} value={s.key}>
+                          {s.label}
                         </option>
                       ))}
                     </select>
                   </label>
-                )}
-
-                {!nextStatus && (
-                  <label className="inline-flex items-center gap-2 mb-2 text-sm">
+                  <label className="inline-flex items-center gap-2 md:mt-7 text-sm">
                     <input
                       type="checkbox"
                       checked={internal}
                       onChange={(e) => setInternal(e.target.checked)}
                     />
                     <span className="inline-flex items-center gap-1">
-                      <Lock size={12} /> Note interne INP (masquée pour l'architecte et la
-                      municipalité)
+                      <Lock size={12} /> Note interne (masquée pour le demandeur)
                     </span>
                   </label>
-                )}
-                <label className="block">
+                </div>
+                <label className="block mt-3">
                   <span className="block text-[10px] font-black uppercase tracking-[2px] text-aaj-gray mb-1.5">
-                    {targetIsVerdict
-                      ? "Avis de la commission nationale (motifs, réserves) *"
-                      : targetIsLocalOpinion
-                        ? "Avis de l'architecte INP Djerba (réservé à l'INP) *"
-                        : targetAsksApplicant
-                          ? "Remarque adressée à l'architecte (à corriger / à fournir) *"
-                          : internal
-                            ? 'Note interne (INP uniquement)'
-                            : "Commentaire (visible par l'architecte)"}
+                    {internal
+                      ? 'Note interne (visible uniquement par les administrateurs)'
+                      : 'Commentaire (visible par le demandeur)'}
                   </span>
                   <textarea
                     value={message}
                     onChange={(e) => setMessage(e.target.value)}
-                    rows={targetIsVerdict || targetIsLocalOpinion ? 6 : 3}
+                    rows={3}
                     className="w-full px-3 py-2 border border-aaj-border text-sm rounded"
                     placeholder={
-                      nextStatus === 'location_correction'
-                        ? "Ex. : l'implantation ne correspond pas à la parcelle relevée ; corriger le point sur la carte et joindre le plan de situation."
-                        : targetAsksApplicant
-                          ? 'Pièces ou informations manquantes…'
-                          : targetIsVerdict
-                            ? "Texte de l'avis tel qu'il figurera sur le document PDF."
-                            : ''
+                      internal
+                        ? 'Information interne, référence, contexte…'
+                        : 'Motif, justification, demande de complément…'
                     }
                   />
                 </label>
-                {targetIsVerdict && (
-                  <p className="text-xs text-aaj-gray mt-1">
-                    Un numéro d'avis et un QR code uniques seront générés. L'avis sera visible et
-                    téléchargeable (avec les plans visés) par l'architecte, la municipalité et
-                    l'architecte INP Djerba.
-                  </p>
-                )}
                 {err && <p className="text-sm text-red-600 mt-2">{err}</p>}
                 <div className="mt-4">
                   <button
@@ -1217,17 +1050,10 @@ function RequestDetailDrawer({
                     className="inline-flex items-center gap-2 px-4 py-2 bg-aaj-royal text-white text-[10px] font-black uppercase tracking-[2px] rounded hover:bg-aaj-dark disabled:opacity-50"
                   >
                     {posting ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
-                    {targetIsVerdict ? "Rendre l'avis définitif" : 'Enregistrer et notifier'}
+                    Enregistrer
                   </button>
                 </div>
               </section>
-            )}
-
-            {permit.viewer?.isMunicipality && (
-              <p className="text-xs text-aaj-gray border-t border-aaj-border pt-4">
-                Consultation municipalité : l'avis définitif et les plans visés seront
-                téléchargeables ici dès que la commission nationale aura statué.
-              </p>
             )}
 
             <section className="border-t border-aaj-border pt-4">

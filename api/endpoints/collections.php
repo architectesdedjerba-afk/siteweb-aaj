@@ -85,12 +85,6 @@ function build_specs(): array
             if (array_key_exists('licenseNumber', $p))     $row['license_number'] = $p['licenseNumber'];
             if (array_key_exists('mobile', $p))            $row['mobile'] = $p['mobile'];
             if (array_key_exists('address', $p))           $row['address'] = $p['address'];
-            if (array_key_exists('municipality', $p)) {
-                // Comptes « Municipalité » (circuit INP) : municipalité suivie.
-                ensure_column('users', 'municipality', 'VARCHAR(100) NULL');
-                $m = trim((string)($p['municipality'] ?? ''));
-                $row['municipality'] = $m === '' ? null : mb_substr($m, 0, 100);
-            }
             if (array_key_exists('photoBase64', $p))       $row['photo_url'] = $p['photoBase64'];
             if (array_key_exists('cotisations', $p))       $row['cotisations'] = $p['cotisations'] === null ? null : json_encode($p['cotisations'], JSON_UNESCAPED_UNICODE);
             if (array_key_exists('dashboardLayout', $p)) {
@@ -146,11 +140,6 @@ function build_specs(): array
                 // par le serveur, cf. current_user()), ni changer son matricule.
                 foreach (['cotisations', 'trialStartedAt', 'trialFirstUsedAt', 'archivedAt', 'licenseNumber', 'memberTypeLetter', 'email'] as $locked) {
                     if (array_key_exists($locked, $patch)) return false;
-                }
-                // Municipalité suivie (comptes « Municipalité ») : fixée par un admin.
-                if (array_key_exists('municipality', $patch)
-                    && trim((string)($patch['municipality'] ?? '')) !== trim((string)($r['municipality'] ?? ''))) {
-                    return false;
                 }
                 return true;
             }

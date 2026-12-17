@@ -68,27 +68,6 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
     ],
   },
   {
-    label: 'Circuit des avis INP',
-    permissions: [
-      {
-        key: 'unesco_inp_local',
-        label: 'Architecte INP Djerba : enquête sur terrain, rectification / révision, avis transmis à l\u2019INP Tunis',
-      },
-      {
-        key: 'unesco_inp_regional',
-        label: 'Inspection régionale INP (Sfax) : suivi des dossiers et notes internes',
-      },
-      {
-        key: 'unesco_inp_national',
-        label: 'INP Tunis : commission nationale et avis définitif (QR code)',
-      },
-      {
-        key: 'unesco_municipality',
-        label: 'Municipalité : consulter les dossiers de sa municipalité et l\u2019avis définitif',
-      },
-    ],
-  },
-  {
     label: 'Super Admin',
     permissions: [
       { key: 'accounts_create', label: 'Créer des comptes utilisateurs' },
@@ -184,41 +163,6 @@ export const DEFAULT_ROLES: DefaultRole[] = [
     ]),
   },
   {
-    id: 'inp-djerba',
-    name: 'Architecte INP Djerba',
-    description:
-      'Traite les dossiers : enquête sur terrain, demande de rectification / révision, émission de l\u2019avis transmis à l\u2019INP Tunis.',
-    isSystem: true,
-    isAllAccess: false,
-    permissions: keysFor(['dashboard_view', 'profile_edit', 'unesco_view', 'unesco_inp_local']),
-  },
-  {
-    id: 'inp-sfax',
-    name: 'Inspection régionale INP (Sud-Est, Sfax)',
-    description: 'Reçoit les dossiers déposés et suit leur instruction (consultation, notes internes).',
-    isSystem: true,
-    isAllAccess: false,
-    permissions: keysFor(['dashboard_view', 'profile_edit', 'unesco_view', 'unesco_inp_regional']),
-  },
-  {
-    id: 'inp-tunis',
-    name: 'INP Direction générale (Tunis)',
-    description:
-      'Reçoit les dossiers, les inscrit en commission nationale et émet l\u2019avis définitif (avec QR code).',
-    isSystem: true,
-    isAllAccess: false,
-    permissions: keysFor(['dashboard_view', 'profile_edit', 'unesco_view', 'unesco_inp_national']),
-  },
-  {
-    id: 'municipalite',
-    name: 'Municipalité',
-    description:
-      'Consulte les dossiers de sa municipalité et télécharge l\u2019avis définitif de l\u2019INP.',
-    isSystem: true,
-    isAllAccess: false,
-    permissions: keysFor(['dashboard_view', 'profile_edit', 'unesco_view', 'unesco_municipality']),
-  },
-  {
     // Accès limité : le partenaire ne voit que son espace publicitaire.
     id: 'partner',
     name: 'Partenaire',
@@ -285,28 +229,3 @@ export const sanitizeRoleId = (name: string): string =>
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/(^-|-$)/g, '')
     .slice(0, 40);
-
-/**
- * Comptes externes (INP, municipalités, agents) : ce ne sont pas des
- * adhérents — pas de cotisation, d'annuaire ni d'élections.
- */
-export const EXTERNAL_ACCOUNT_ROLES = [
-  'agent-administration',
-  'inp-djerba',
-  'inp-sfax',
-  'inp-tunis',
-  'municipalite',
-];
-
-export const isExternalAccountRole = (role: string | null | undefined): boolean =>
-  !!role && EXTERNAL_ACCOUNT_ROLES.includes(role);
-
-/** Permissions donnant accès à l'onglet « Demandes d'avis INP ». */
-export const INP_REQUESTS_PERMISSIONS = [
-  'unesco_requests_manage',
-  'unesco_permits_review',
-  'unesco_inp_local',
-  'unesco_inp_regional',
-  'unesco_inp_national',
-  'unesco_municipality',
-];

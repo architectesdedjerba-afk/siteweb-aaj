@@ -133,8 +133,6 @@ function card_login_required_for(array $user): bool
     // The super-admin always keeps a password: emergency access, and the
     // person who can switch the card login off if Gemini or the host fails.
     if (is_super_admin($user)) return false;
-    // Comptes externes (INP, municipalités, agents) : pas de carte adhérent.
-    if (in_array((string)($user['role'] ?? ''), EXTERNAL_ACCOUNT_ROLES, true)) return false;
     if (is_admin($user)) return $cfg['require_for_admins'];
     return $cfg['require_for_members'];
 }

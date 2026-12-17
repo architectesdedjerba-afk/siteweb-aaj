@@ -14,7 +14,6 @@ import { Plus, Search, Trash2, UserCircle } from 'lucide-react';
 import { doc, updateDoc, deleteDoc, db } from '../../lib/firebase';
 import { PERMISSION_GROUPS } from '../../lib/permissions';
 import type { Role } from '../../types';
-import { DJERBA_MUNICIPALITIES } from '../unesco/UnescoCommon';
 
 interface RolesAdminProps {
   allUsers: any[];
@@ -54,21 +53,6 @@ export const RolesAdmin = ({
     } catch (err) {
       console.error('Error updating role:', err);
       alert('Erreur lors de la mise à jour du rôle.');
-    } finally {
-      setRolesUpdatingUid(null);
-    }
-  };
-
-  // Comptes « Municipalité » (circuit des avis INP) : la municipalité suivie
-  // détermine les dossiers visibles et les avis reçus.
-  const handleUpdateMunicipality = async (targetUser: any, municipality: string) => {
-    if (!can('users_editRole')) return;
-    setRolesUpdatingUid(targetUser.uid);
-    try {
-      await updateDoc(doc(db, 'users', targetUser.uid), { municipality: municipality || null });
-    } catch (err) {
-      console.error('Error updating municipality:', err);
-      alert('Erreur lors de la mise à jour de la municipalité.');
     } finally {
       setRolesUpdatingUid(null);
     }
@@ -398,25 +382,6 @@ export const RolesAdmin = ({
                           </option>
                         ))}
                       </select>
-                      {rolesList.find((r) => r.id === currentRole)?.permissions?.unesco_municipality ===
-                        true && (
-                        <select
-                          value={member.municipality || ''}
-                          disabled={isUpdating}
-                          onChange={(e) => void handleUpdateMunicipality(member, e.target.value)}
-                          title="Municipalité suivie (dossiers visibles et avis reçus)"
-                          className={`mt-2 w-full border rounded px-3 py-2 text-[10px] font-black uppercase tracking-widest bg-white ${
-                            member.municipality ? 'border-aaj-border' : 'border-amber-400 text-amber-700'
-                          }`}
-                        >
-                          <option value="">— Municipalité à choisir —</option>
-                          {DJERBA_MUNICIPALITIES.map((m) => (
-                            <option key={m} value={m}>
-                              Municipalité : {m}
-                            </option>
-                          ))}
-                        </select>
-                      )}
                     </td>
                     <td className="p-4">
                       <select

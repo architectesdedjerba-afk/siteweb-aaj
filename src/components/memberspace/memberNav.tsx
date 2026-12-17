@@ -9,7 +9,6 @@
 // onglets de MemberSpace (?tab=...), inchangés.
 
 import type { ReactNode } from 'react';
-import { INP_REQUESTS_PERMISSIONS } from '../../lib/permissions';
 import {
   BookOpen,
   Briefcase,
@@ -245,12 +244,11 @@ export function buildAdminNav({ can, badges, canManageElections }: NavContext): 
     group('unesco', 'Djerba UNESCO', [
       {
         id: 'admin-unesco-requests',
-        label: "Demandes d'avis INP",
+        label: 'Demandes UNESCO',
         icon: <ClipboardList size={s} />,
         badge: badges.unescoPendingReview,
-        // INP (Djerba, Sfax, Tunis), municipalités, agents et anciens
-        // « unesco_permits_review ».
-        allowed: INP_REQUESTS_PERMISSIONS.some((k) => can(k)),
+        // L'onglet fusionné reste ouvert aux anciens « unesco_permits_review ».
+        allowed: can('unesco_requests_manage') || can('unesco_permits_review'),
       },
       {
         id: 'admin-unesco',
