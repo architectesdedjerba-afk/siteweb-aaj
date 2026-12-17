@@ -198,7 +198,7 @@ function declarations_create(array $u): void
     $year = (int)($p['year'] ?? $nowYear);
     if ($year < $nowYear - 1 || $year > $nowYear + 1) json_error('invalid_input', 'Année invalide.', 400);
     $method = (string)($p['method'] ?? '');
-    if (!array_key_exists($method, PAYMENT_METHOD_LABELS)) json_error('invalid_input', 'Mode de paiement invalide.', 400);
+    if (!array_key_exists($method, PAYMENT_METHOD_LABELS) || $method === 'carte') json_error('invalid_input', 'Mode de paiement invalide.', 400);
     $amount = isset($p['amount']) && $p['amount'] !== '' ? (float)$p['amount'] : null;
     if ($amount !== null && ($amount < 0 || $amount > 100000)) json_error('invalid_input', 'Montant invalide.', 400);
     $ref = mb_substr(trim((string)($p['reference'] ?? '')), 0, 120);

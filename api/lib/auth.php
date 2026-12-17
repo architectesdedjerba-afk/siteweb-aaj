@@ -271,6 +271,9 @@ function trial_route_allowed(string $uid): bool
     // Déclarer son paiement (et joindre un justificatif) depuis l'écran de blocage.
     if ($method === 'POST' && in_array($p, ['members/declarations', 'files'], true)) return true;
     if ($method === 'GET' && $p === 'members/declarations/mine') return true;
+    // Payer sa cotisation par carte (ClicToPay) depuis l'écran de blocage.
+    if ($method === 'GET' && $p === 'payments/options') return true;
+    if ($method === 'POST' && $p === 'payments/cotisation') return true;
     return false;
 }
 

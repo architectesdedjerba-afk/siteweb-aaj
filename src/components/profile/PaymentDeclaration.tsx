@@ -13,12 +13,23 @@ import { api } from '../../lib/api';
 import type { PaymentDeclaration as Declaration } from '../../lib/api';
 import { PAYMENT_METHODS } from '../../lib/cotisationReceipt';
 import { loadCotisationTarifs, tarifFor } from '../../lib/cotisationTarifs';
+import { OnlinePaymentBox } from '../payments/OnlinePaymentBox';
 
 const inputCls =
   'w-full px-3 py-2.5 border border-aaj-border rounded text-sm font-bold bg-white focus:outline-none focus:ring-2 focus:ring-aaj-royal/30 focus:border-aaj-royal';
 const labelCls = 'block text-[10px] font-black uppercase tracking-widest text-aaj-gray mb-1';
 
-export function PaymentDeclarationBox({
+/** Paiement par carte (si activé) + déclaration d'un paiement déjà effectué. */
+export function PaymentDeclarationBox(props: { userProfile: any; compact?: boolean }) {
+  return (
+    <>
+      <OnlinePaymentBox className={props.compact ? '' : 'mt-4'} />
+      <DeclarationForm {...props} />
+    </>
+  );
+}
+
+function DeclarationForm({
   userProfile,
   compact,
 }: {
@@ -172,7 +183,7 @@ export function PaymentDeclarationBox({
           <div>
             <label className={labelCls}>Mode de paiement</label>
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              {Object.entries(PAYMENT_METHODS).map(([k, label]) => (
+              {Object.entries(PAYMENT_METHODS).filter(([k]) => k !== 'carte').map(([k, label]) => (
                 <button
                   key={k}
                   type="button"

@@ -11,6 +11,7 @@ export const PAYMENT_METHODS: Record<string, string> = {
   especes: 'Espèces',
   virement: 'Virement',
   cheque: 'Chèque',
+  carte: 'Carte bancaire (en ligne)',
   autre: 'Autre',
 };
 

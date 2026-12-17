@@ -27,6 +27,7 @@ const PAYMENT_METHOD_LABELS = [
     'especes'  => 'Espèces',
     'virement' => 'Virement',
     'cheque'   => 'Chèque',
+    'carte'    => 'Carte bancaire (en ligne)',
     'autre'    => 'Autre',
 ];
 

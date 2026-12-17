@@ -123,6 +123,11 @@ try {
         handle_elections($method, array_slice($segments, 1));
     }
 
+    if ($root === 'payments') {
+        require __DIR__ . '/endpoints/payments.php';
+        handle_payments($method, array_slice($segments, 1));
+    }
+
     if ($root === 'verify') {
         require __DIR__ . '/endpoints/members.php';
         handle_member_verify($method, array_slice($segments, 1));

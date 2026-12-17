@@ -62,6 +62,7 @@ import {
 import type { PaymentInfo } from './MembersAdminTools';
 import type { MemberNote } from '../../lib/api';
 import { MembersImportModal } from './MembersBulkImport';
+import { OnlinePaymentsList } from '../payments/OnlinePaymentsList';
 import type { Role } from '../../types';
 
 export const NON_MEMBER_ROLES = ['super-admin', 'agent-administration'];
@@ -1081,6 +1082,11 @@ export function MembersAdminList({
           canArchive
           onArchived={(uids) => uids.forEach((uid) => onPatched(uid, { status: 'archived' }))}
         />
+      )}
+      {view === 'reports' && (
+        <div className="mt-6 border border-aaj-border rounded p-4">
+          <OnlinePaymentsList title="Paiements en ligne (ClicToPay)" />
+        </div>
       )}
       {view === 'templates' && <TemplatesPanel canEdit={canManageConfig} />}
       {view === 'tarifs' && (
