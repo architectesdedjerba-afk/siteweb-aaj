@@ -134,7 +134,9 @@ Parcours :
    l'envoi d'un QR piégé).
 3. Le téléphone photographie la carte en 2 étapes, chacune déclenchée par
    le membre (bouton « Capturer ») : la face avec le nom et le QR code, puis
-   le pouce posé sur le QR code. 3 images par étape, 6 au total. Si la
+   un geste tiré au hasard (doigt sur le nom, le matricule, la validité ou
+   le QR code, ou carte inclinée à gauche / à droite), montré par un petit
+   dessin animé et une zone surlignée dans le cadre. 3 images par étape, 6 au total. Si la
    carte part en validation admin, le membre voit les points non validés et
    peut « Refaire un essai » (3 essais par demande).
 4. Le serveur demande à **Gemini** si c'est une vraie carte AAJ tenue en main
