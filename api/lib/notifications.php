@@ -170,6 +170,20 @@ const NOTIFICATION_DEFAULTS = [
             "<p>Connectez-vous à l'espace adhérents pour consulter le détail.</p>",
     ],
 
+    'unesco_permit_workflow' => [
+        'enabled' => true,
+        'extraRecipients' => [],
+        'subject' => '[Avis INP] {{statusLabel}} : {{title}}',
+        'html' =>
+            "<p>Bonjour {{name}},</p>" .
+            "<p>Le dossier \"<strong>{{title}}</strong>\" ({{municipality}}) a avancé dans le circuit des avis INP.</p>" .
+            "<p><strong>Étape précédente :</strong> {{previousLabel}}<br>" .
+            "<strong>Nouvelle étape :</strong> {{statusLabel}}<br>" .
+            "<strong>Par :</strong> {{by}}</p>" .
+            "<p>{{nl2br:message}}</p>" .
+            "<p>Connectez-vous à l'espace adhérents pour consulter le dossier.</p>",
+    ],
+
     'call_published' => [
         'enabled' => true,
         'extraRecipients' => [],
@@ -299,6 +313,15 @@ const NOTIFICATION_VARS = [
         ['key' => 'status', 'desc' => 'Code statut brut'],
         ['key' => 'statusLabel', 'desc' => 'Statut libellé (FR)'],
         ['key' => 'nl2br:message', 'desc' => 'Commentaire (avec sauts de ligne)'],
+    ],
+    'unesco_permit_workflow' => [
+        ['key' => 'name', 'desc' => 'Nom du destinataire (INP / municipalité)'],
+        ['key' => 'title', 'desc' => 'Titre du dossier'],
+        ['key' => 'municipality', 'desc' => 'Municipalité'],
+        ['key' => 'previousLabel', 'desc' => 'Étape précédente'],
+        ['key' => 'statusLabel', 'desc' => 'Nouvelle étape'],
+        ['key' => 'by', 'desc' => "Auteur de l'action"],
+        ['key' => 'nl2br:message', 'desc' => 'Remarque / avis (avec sauts de ligne)'],
     ],
     'call_published' => [
         ['key' => 'name', 'desc' => "Nom de l'adhérent"],
@@ -530,6 +553,16 @@ function notification_sample_vars(string $event, string $siteUrl = ''): array
                 'status' => 'approved',
                 'statusLabel' => 'Avis favorable',
                 'message' => "Le dossier est complet.\nFélicitations.",
+            ];
+        case 'unesco_permit_workflow':
+            return [
+                'name' => 'Architecte INP Djerba',
+                'title' => 'Maison traditionnelle — Erriadh',
+                'municipality' => 'Houmt Souk',
+                'previousLabel' => 'Enquête sur terrain (INP Djerba)',
+                'statusLabel' => "Avis INP Djerba transmis à l'INP Tunis",
+                'by' => 'Architecte INP Djerba',
+                'message' => "Avis favorable avec réserves.\nHauteur limitée à R+1.",
             ];
         case 'call_published':
         case 'call_application_received':

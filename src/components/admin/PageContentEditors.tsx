@@ -9,6 +9,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { motion } from 'motion/react';
+import { isExternalAccountRole } from '../../lib/permissions';
 import {
   Plus,
   Trash2,
@@ -811,7 +812,8 @@ const toCandidates = (members: any[]): ComiteCandidate[] =>
       (u) =>
         u &&
         u.status !== 'archived' &&
-        !['super-admin', 'agent-administration'].includes(u.role) &&
+        u.role !== 'super-admin' &&
+        !isExternalAccountRole(u.role) &&
         (u.displayName || u.firstName || u.lastName)
     )
     .map((u) => {

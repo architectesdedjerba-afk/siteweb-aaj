@@ -96,6 +96,17 @@ Schéma complet dans [`api/schema.sql`](api/schema.sql). Les migrations incréme
 
 Les 4 rôles système sont seedés automatiquement au premier boot de l'API. Matrice complète dans [`src/lib/permissions.ts`](src/lib/permissions.ts).
 
+## Circuit des demandes d'avis INP (Djerba UNESCO)
+
+1. **Origine** : dossier refusé à la commission des permis de bâtir (la municipalité demande l'avis INP), ou dépôt direct par l'architecte.
+2. **Dépôt** sur la plateforme par l'architecte (origine, municipalité et dossier architecture obligatoires).
+3. **Réception INP** simultanée : DG Tunis (`inp-tunis`), inspection régionale du Sud-Est à Sfax (`inp-sfax`), architecte INP Djerba (`inp-djerba`).
+4. **Architecte INP Djerba** : enquête sur terrain → rectification d'emplacement ou renvoi pour révision (l'architecte corrige puis renvoie ; le dossier reprend à l'étape où il était) → avis transmis à l'INP Tunis (interne INP).
+5. **Commission nationale** (INP Tunis) : avis définitif (favorable / avec réserves / défavorable) avec un n° (`INP-DJ-AAAA-0001`) et un code de vérification uniques. L'avis et le dossier architecture visé d'un QR code sur chaque page se téléchargent en PDF (architecte, INP, municipalité). Le QR code ouvre `/verification-avis/<code>`.
+6. **Dossier refusé** : l'architecte peut faire une nouvelle demande reprenant les mêmes informations et pièces, modifiables avant dépôt.
+
+Chaque étape notifie les personnes concernées (in-app + email « Avis INP — étape du circuit »). Les comptes `municipalite` voient les dossiers de la municipalité choisie dans *Rôles & Permissions*. Code : `api/lib/unesco_workflow.php`, `api/endpoints/unesco.php`, migration 031.
+
 ## Lancement local (frontend)
 
 ```bash

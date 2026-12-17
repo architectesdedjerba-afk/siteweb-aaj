@@ -11,6 +11,7 @@
  */
 
 import { doc, getDoc, serverTimestamp, setDoc, db } from './firebase';
+import { INP_REQUESTS_PERMISSIONS } from './permissions';
 
 export type WidgetSize = 'full' | 'large' | 'half' | 'third';
 
@@ -137,7 +138,7 @@ export const WIDGET_CATALOG: WidgetDefinition[] = [
     label: 'Gestion des demandes UNESCO',
     description: 'Demandes en attente, favorables et défavorables (gestionnaires).',
     sizes: ['half', 'large', 'full'],
-    available: (can) => can('unesco_requests_manage') || can('unesco_permits_review'),
+    available: (can) => INP_REQUESTS_PERMISSIONS.some((k) => can(k)),
   },
 ];
 

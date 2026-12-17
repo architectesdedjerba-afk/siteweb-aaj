@@ -410,9 +410,29 @@ export const api = {
       http<{ item: UnescoPermit }>(`/unesco/permits/${encodeURIComponent(id)}/submit`, {
         method: 'POST',
       }),
+    /** Renvoi du dossier corrigé (après rectification / révision demandée par l'INP). */
+    resubmitPermit: (id: string, message?: string) =>
+      http<{ item: UnescoPermit }>(`/unesco/permits/${encodeURIComponent(id)}/resubmit`, {
+        method: 'POST',
+        body: JSON.stringify({ message: message || '' }),
+      }),
+    /** Nouvelle demande (brouillon) à partir d'un dossier refusé : mêmes informations et pièces. */
+    reapplyPermit: (id: string) =>
+      http<{ item: UnescoPermit }>(`/unesco/permits/${encodeURIComponent(id)}/reapply`, {
+        method: 'POST',
+      }),
+    /** Vérification publique d'un avis INP (cible du QR code). */
+    verifyAvis: (code: string) =>
+      http<{ item: UnescoAvisVerification }>(`/unesco/verify/${encodeURIComponent(code)}`),
     addPermitEvent: (
       id: string,
-      payload: { toStatus?: string | null; message?: string; isInternal?: boolean }
+      payload: {
+        toStatus?: string | null;
+        message?: string;
+        isInternal?: boolean;
+        /** Sens de l'avis de l'architecte INP Djerba (étape local_opinion). */
+        opinionVerdict?: string;
+      }
     ) =>
       http<{ item: UnescoPermit }>(`/unesco/permits/${encodeURIComponent(id)}/events`, {
         method: 'POST',
@@ -601,7 +621,12 @@ export type UnescoPermitStatus =
   | 'under_review'
   | 'info_requested'
   | 'decision_pending'
+  | 'site_survey'
+  | 'location_correction'
+  | 'local_opinion'
+  | 'national_commission'
   | 'approved'
+  | 'approved_reserves'
   | 'rejected'
   | 'withdrawn'
   | (string & {});
@@ -682,8 +707,68 @@ export interface UnescoPermit {
   decisionAt: string | null;
   decisionNote: string | null;
   reviewerUid: string | null;
+  /** Origine : refus de la commission des permis de bâtir, ou dépôt direct. */
+  origin?: UnescoPermitOrigin | null;
+  commissionRef?: string | null;
+  commissionDate?: string | null;
+  /** Étape reprise quand l'architecte renvoie son dossier corrigé. */
+  resumeStatus?: string | null;
+  /** Dossier refusé dont cette demande est issue. */
+  previousPermitId?: string | null;
+  previousPermit?: { id: string; title: string; status: string; avisNumber: string | null } | null;
+  /** Nouvelles demandes déposées à partir de ce dossier (s'il a été refusé). */
+  nextPermits?: Array<{ id: string; title: string; status: string }>;
+  /** Avis définitif de la commission nationale (n° + code du QR code). */
+  avis?: UnescoAvisRef | null;
+  /** Avis de l'architecte INP Djerba (visible par l'INP seulement). */
+  localOpinion?: UnescoLocalOpinion | null;
+  /** Ce que l'utilisateur courant peut faire (détail uniquement). */
+  viewer?: UnescoPermitViewer;
   createdAt: string | null;
   updatedAt: string | null;
   events: UnescoPermitEvent[];
   files: UnescoPermitFile[];
+}
+
+export type UnescoPermitOrigin = 'commission_refusal' | 'direct';
+
+export interface UnescoAvisRef {
+  number: string;
+  code: string;
+  issuedAt: string | null;
+  verifyUrl: string;
+}
+
+export interface UnescoLocalOpinion {
+  verdict: 'favorable' | 'favorable_reserves' | 'defavorable' | string;
+  verdictLabel: string;
+  text: string;
+  issuedAt: string | null;
+  byName: string;
+}
+
+export interface UnescoPermitViewer {
+  isOwner: boolean;
+  isInp: boolean;
+  isMunicipality: boolean;
+  roles: Array<'full' | 'local' | 'regional' | 'national' | 'municipality'>;
+  canComment: boolean;
+  canEdit: boolean;
+  canResubmit: boolean;
+  canReapply: boolean;
+  allowedTransitions: string[];
+}
+
+export interface UnescoAvisVerification {
+  number: string;
+  code: string;
+  issuedAt: string | null;
+  status: string;
+  statusLabel: string;
+  title: string;
+  municipality: string | null;
+  address: string | null;
+  architect: string;
+  projectRef: string | null;
+  architectureFiles: number;
 }

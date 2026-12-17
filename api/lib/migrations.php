@@ -1199,6 +1199,11 @@ function run_auto_migrations(): void
     } catch (Throwable $e) {
         error_log('[migrations] ' . $e->getMessage());
     }
+    try {
+        migration_031_inp_workflow();
+    } catch (Throwable $e) {
+        error_log('[migrations] ' . $e->getMessage());
+    }
 }
 
 /**
@@ -1242,5 +1247,112 @@ function migration_029_app_session_id(): void
     }
     if (!column_exists('users', 'app_session_expires_at')) {
         db()->exec('ALTER TABLE `users` ADD COLUMN `app_session_expires_at` DATETIME NULL');
+    }
+}
+
+/**
+ * Migration 031 — circuit des demandes d'avis INP.
+ *
+ *  1. dépôt (suite au refus de la commission des permis de bâtir, ou dépôt
+ *     direct par l'architecte) ;
+ *  2. réception simultanée par l'INP : DG Tunis, inspection régionale du
+ *     Sud-Est (Sfax) et architecte INP de Djerba ;
+ *  3. traitement par l'architecte INP Djerba : enquête sur terrain,
+ *     rectification d'emplacement, renvoi pour révision, puis avis transmis
+ *     à l'INP Tunis ;
+ *  4. commission nationale : avis définitif (n° + code de vérification
+ *     unique, imprimé en QR code sur l'avis et sur chaque page des plans).
+ *
+ * Idempotent : colonnes ajoutées si absentes ; la réécriture des statuts
+ * n'a lieu qu'une fois (tant que « site_survey » n'existe pas), pour ne pas
+ * écraser les réglages faits ensuite depuis « Paramètres UNESCO ».
+ */
+function migration_031_inp_workflow(): void
+{
+    $pdo = db();
+    if (table_exists('unesco_permits')) {
+        $cols = [
+            'origin'                => "VARCHAR(32) NULL",
+            'commission_ref'        => "VARCHAR(120) NULL",
+            'commission_date'       => "DATE NULL",
+            'resume_status'         => "VARCHAR(64) NULL",
+            'local_opinion_verdict' => "VARCHAR(32) NULL",
+            'local_opinion_text'    => "TEXT NULL",
+            'local_opinion_at'      => "DATETIME NULL",
+            'local_opinion_by'      => "VARCHAR(64) NULL",
+            'avis_number'           => "VARCHAR(40) NULL",
+            'avis_code'             => "VARCHAR(40) NULL",
+            'avis_issued_at'        => "DATETIME NULL",
+            // Nouvelle demande déposée à partir d'un dossier refusé.
+            'previous_permit_id'    => "VARCHAR(64) NULL",
+        ];
+        foreach ($cols as $col => $ddl) {
+            if (!column_exists('unesco_permits', $col)) {
+                $pdo->exec("ALTER TABLE `unesco_permits` ADD COLUMN `$col` $ddl");
+            }
+        }
+        try {
+            $pdo->exec('CREATE UNIQUE INDEX uq_unesco_permits_avis_code ON unesco_permits (avis_code)');
+        } catch (Throwable $e) {
+            // index déjà présent
+        }
+    }
+    if (!column_exists('users', 'municipality')) {
+        $pdo->exec('ALTER TABLE `users` ADD COLUMN `municipality` VARCHAR(100) NULL');
+    }
+
+    if (!table_exists('unesco_permit_statuses')) return;
+    $exists = $pdo->query("SELECT 1 FROM unesco_permit_statuses WHERE status_key = 'site_survey' LIMIT 1")->fetchColumn();
+    if ($exists) return;
+
+    // [key, label, color, sort, initial, terminal, applicantEdit, withdrawTarget, next]
+    $statuses = [
+        ['draft',               'Brouillon',                                'bg-slate-100 text-slate-700 border-slate-200',       10, 1, 0, 1, 0, ['submitted', 'withdrawn']],
+        ['submitted',           "Reçu par l'INP",                           'bg-blue-50 text-blue-700 border-blue-200',           20, 0, 0, 0, 0, ['site_survey', 'info_requested', 'withdrawn']],
+        ['site_survey',         'Enquête sur terrain (INP Djerba)',         'bg-indigo-50 text-indigo-700 border-indigo-200',     30, 0, 0, 0, 0, ['location_correction', 'info_requested', 'local_opinion', 'withdrawn']],
+        ['location_correction', "Rectification d'emplacement demandée",     'bg-orange-50 text-orange-700 border-orange-200',     35, 0, 0, 1, 0, ['site_survey', 'withdrawn']],
+        ['info_requested',      'Renvoyé pour révision',                    'bg-amber-50 text-amber-700 border-amber-200',        40, 0, 0, 1, 0, ['submitted', 'site_survey', 'local_opinion', 'national_commission', 'withdrawn']],
+        ['local_opinion',       "Avis INP Djerba transmis à l'INP Tunis",   'bg-cyan-50 text-cyan-700 border-cyan-200',           50, 0, 0, 0, 0, ['national_commission', 'site_survey', 'info_requested']],
+        ['national_commission', 'En commission nationale',                  'bg-purple-50 text-purple-700 border-purple-200',     55, 0, 0, 0, 0, ['approved', 'approved_reserves', 'rejected', 'info_requested']],
+        ['approved',            'Avis favorable',                           'bg-emerald-50 text-emerald-700 border-emerald-200',  60, 0, 1, 0, 0, []],
+        ['approved_reserves',   'Avis favorable avec réserves',             'bg-lime-50 text-lime-800 border-lime-200',           65, 0, 1, 0, 0, []],
+        ['rejected',            'Avis défavorable',                         'bg-red-50 text-red-700 border-red-200',              70, 0, 1, 0, 0, []],
+        ['withdrawn',           'Retirée',                                  'bg-slate-100 text-slate-500 border-slate-200',       80, 0, 1, 0, 1, []],
+    ];
+    $upsert = $pdo->prepare(
+        'INSERT INTO unesco_permit_statuses
+            (status_key, label, color_class, sort_order, is_system,
+             is_initial, is_terminal, allows_applicant_edit, is_applicant_withdraw_target,
+             next_statuses, is_active)
+         VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, 1)
+         ON DUPLICATE KEY UPDATE
+            label = VALUES(label), color_class = VALUES(color_class), sort_order = VALUES(sort_order),
+            is_system = 1, is_initial = VALUES(is_initial), is_terminal = VALUES(is_terminal),
+            allows_applicant_edit = VALUES(allows_applicant_edit),
+            is_applicant_withdraw_target = VALUES(is_applicant_withdraw_target),
+            next_statuses = VALUES(next_statuses), is_active = 1'
+    );
+    foreach ($statuses as $st) {
+        [$k, $l, $c, $sort, $init, $term, $edit, $wd, $next] = $st;
+        $upsert->execute([$k, $l, $c, $sort, $init, $term, $edit, $wd, json_encode($next, JSON_UNESCAPED_UNICODE)]);
+    }
+
+    // Anciens statuts intermédiaires : les dossiers en cours basculent dans
+    // l'étape équivalente du nouveau circuit, puis les statuts sont masqués.
+    if (table_exists('unesco_permits')) {
+        $pdo->exec("UPDATE unesco_permits SET status = 'site_survey' WHERE status = 'under_review'");
+        $pdo->exec("UPDATE unesco_permits SET status = 'national_commission' WHERE status = 'decision_pending'");
+    }
+    $pdo->exec("UPDATE unesco_permit_statuses SET is_active = 0, next_statuses = '[]' WHERE status_key IN ('under_review', 'decision_pending')");
+
+    // Les statuts personnalisés qui pointaient vers les anciens statuts.
+    foreach ($pdo->query('SELECT status_key, next_statuses FROM unesco_permit_statuses')->fetchAll() as $r) {
+        $list = json_decode((string)($r['next_statuses'] ?? '[]'), true);
+        if (!is_array($list)) continue;
+        $clean = array_values(array_filter($list, fn($k) => !in_array($k, ['under_review', 'decision_pending'], true)));
+        if (count($clean) !== count($list)) {
+            $pdo->prepare('UPDATE unesco_permit_statuses SET next_statuses = ? WHERE status_key = ?')
+                ->execute([json_encode($clean, JSON_UNESCAPED_UNICODE), $r['status_key']]);
+        }
     }
 }

@@ -62,6 +62,9 @@ const CardScanPage = lazy(() =>
 const VerifyMemberPage = lazy(() =>
   import("./pages/VerifyMember").then((m) => ({ default: m.VerifyMemberPage }))
 );
+const VerifyAvisPage = lazy(() =>
+  import("./pages/VerifyAvis").then((m) => ({ default: m.VerifyAvisPage }))
+);
 const NotFoundPage = lazy(() => import("./pages/NotFound").then((m) => ({ default: m.NotFoundPage })));
 
 /**
@@ -120,6 +123,7 @@ function AnimatedRoutes() {
             <Route path="/mentions-legales" element={<LegalNoticePage />} />
             <Route path="/application" element={<MobileAppPage />} />
             <Route path="/verifier/:uid/:sig" element={<VerifyMemberPage />} />
+            <Route path="/verification-avis/:code" element={<VerifyAvisPage />} />
             <Route path="*" element={<NotFoundPage />} />
           </Routes>
         </Suspense>

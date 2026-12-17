@@ -67,6 +67,9 @@ import {
   ALL_PERMISSION_KEYS,
   DEFAULT_ROLES,
   sanitizeRoleId,
+  EXTERNAL_ACCOUNT_ROLES,
+  INP_REQUESTS_PERMISSIONS,
+  isExternalAccountRole,
 } from '../lib/permissions';
 import {
   COMMISSION_COLORS_DOC_PATH,
@@ -387,7 +390,7 @@ export const MemberSpacePage = () => {
   const isAdmin = userProfile?.role === 'admin' || isSuperAdmin;
   const isRepresentative = userProfile?.role === 'representative' || isAdmin;
   const isElectionsMember =
-    !!userProfile && !['partner', 'agent-administration'].includes(userProfile.role);
+    !!userProfile && userProfile.role !== 'partner' && !isExternalAccountRole(userProfile.role);
 
   // 24h trial access — the admin grants the trial when validating an
   // adhesion request before the cotisation is paid. The countdown starts on
@@ -421,7 +424,7 @@ export const MemberSpacePage = () => {
   const cotisationBlocked = (() => {
     if (!userProfile || mustChangePassword) return false;
     if (isAdmin || isRepresentative) return false;
-    if (userProfile.role === 'agent-administration') return false;
+    if (isExternalAccountRole(userProfile.role)) return false;
     // Les comptes partenaires (sponsors) ne paient pas de cotisation.
     if (userProfile.role === 'partner') return false;
     if (trialState === 'pre-use' || trialState === 'in-trial' || trialState === 'expired') return false;
@@ -434,7 +437,7 @@ export const MemberSpacePage = () => {
     !mustChangePassword &&
     !isAdmin &&
     !isRepresentative &&
-    userProfile.role !== 'agent-administration' &&
+    !isExternalAccountRole(userProfile.role) &&
     userProfile.role !== 'partner' &&
     trialState === 'none' &&
     isCotisationInGrace(userProfile.cotisations);
@@ -762,9 +765,8 @@ export const MemberSpacePage = () => {
   const canReviewUnesco =
     modules.unesco &&
     (isAdmin ||
-    userRole?.permissions?.unesco_manage === true ||
-    userRole?.permissions?.unesco_permits_review === true ||
-    userRole?.permissions?.unesco_requests_manage === true);
+      userRole?.permissions?.unesco_manage === true ||
+      INP_REQUESTS_PERMISSIONS.some((k) => userRole?.permissions?.[k] === true));
   const [unescoPendingReview, setUnescoPendingReview] = useState(0);
   const [unescoStatusCounts, setUnescoStatusCounts] = useState<Record<string, number>>({});
   useEffect(() => {
@@ -1455,7 +1457,7 @@ export const MemberSpacePage = () => {
   // Annuaire : uniquement les adhérents actifs à jour de leur cotisation de
   // l'année en cours. Les comptes techniques (super-admin, agents
   // d'administration externes type INP) ne sont pas des adhérents.
-  const NON_MEMBER_ROLES = ['super-admin', 'agent-administration', 'partner'];
+  const NON_MEMBER_ROLES = ['super-admin', 'partner', ...EXTERNAL_ACCOUNT_ROLES];
   const annuaireMembers = allUsers.filter(
     (m) =>
       m.status === 'active' &&
@@ -2014,7 +2016,7 @@ export const MemberSpacePage = () => {
             : userProfile?.category || 'Membre';
     const membership: MembershipSummary = (() => {
       const base = { roleLabel, matricule: userProfile?.licenseNumber || null, year: currentYear };
-      if (isPartnerAccount || isAdmin || isRepresentative || userProfile?.role === 'agent-administration') {
+      if (isPartnerAccount || isAdmin || isRepresentative || isExternalAccountRole(userProfile?.role)) {
         return { ...base, statusLabel: 'Compte actif', tone: 'neutral' as const };
       }
       if (trialState === 'pre-use' || trialState === 'in-trial') {
@@ -3019,7 +3021,7 @@ export const MemberSpacePage = () => {
                 )}
 
                 {activeTab === 'admin-unesco-requests' &&
-                  (can('unesco_requests_manage') || can('unesco_permits_review')) && (
+                  INP_REQUESTS_PERMISSIONS.some((k) => can(k)) && (
                     <motion.div
                       key="admin-unesco-requests"
                       initial={{ opacity: 0, x: 10 }}

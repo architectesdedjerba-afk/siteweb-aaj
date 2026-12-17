@@ -63,8 +63,9 @@ import type { PaymentInfo } from './MembersAdminTools';
 import type { MemberNote } from '../../lib/api';
 import { MembersImportModal } from './MembersBulkImport';
 import type { Role } from '../../types';
+import { EXTERNAL_ACCOUNT_ROLES } from '../../lib/permissions';
 
-export const NON_MEMBER_ROLES = ['super-admin', 'agent-administration'];
+export const NON_MEMBER_ROLES = ['super-admin', ...EXTERNAL_ACCOUNT_ROLES];
 const TRIAL_EXEMPT_ROLES = ['admin', 'super-admin', 'representative'];
 const PREFS_KEY = 'aaj.adminMembers.prefs.v1';
 const DAY_MS = 86_400_000;

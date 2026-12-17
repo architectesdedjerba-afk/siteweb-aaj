@@ -42,14 +42,18 @@ import {
   type UnescoZone,
 } from '../../lib/api';
 import { UnescoMap, type UnescoGeoJson } from './UnescoMap';
+import { UnescoAvisPanel } from './UnescoAvisPanel';
 import {
   DJERBA_MUNICIPALITIES,
   DOCUMENT_CATEGORIES,
   LAND_TYPES,
   PERMIT_MAIN_UPLOAD_SLOTS,
+  PERMIT_ORIGINS,
   PermitStatusesProvider,
   StatusBadge,
+  WorkflowStepper,
   documentCategoryLabel,
+  permitOriginLabel,
   formatDateTime,
   useFetchPermitStatuses,
   usePermitStatuses,
@@ -815,6 +819,12 @@ function PermitsTab({
             setMode('list');
           }}
           onEdit={() => openForm(selected)}
+          onReapplied={async (draft) => {
+            await onReload();
+            setSelected(draft);
+            openForm(draft);
+          }}
+          onOpenPermit={(id) => void openDetail(id)}
           onReload={async () => {
             await onReload();
             const { item } = await api.unesco.getPermit(selected.id);
@@ -935,7 +945,12 @@ function PermitForm({
     floorsCount: initial?.floorsCount?.toString() ?? '',
     latitude: initial?.latitude ?? null,
     longitude: initial?.longitude ?? null,
+    origin: (initial?.origin ?? '') as string,
+    commissionRef: initial?.commissionRef ?? '',
+    commissionDate: initial?.commissionDate ?? '',
   });
+  // Dossier renvoyé par l'INP pour correction : « déposer » = renvoyer.
+  const isCorrection = !!initial && initial.status !== 'draft';
 
   // 3 mandatory slots (architecture / topography / property deed). Each
   // slot accepts exactly one file, staged locally and uploaded on save.
@@ -1023,6 +1038,24 @@ function PermitForm({
       setError('Le titre est obligatoire.');
       return;
     }
+    if (submitToReview) {
+      if (!form.origin) {
+        setError(
+          "Indiquez l'origine du dossier : refus de la commission des permis de bâtir, ou dépôt direct."
+        );
+        return;
+      }
+      if (!form.city) {
+        setError('Choisissez la municipalité : elle sera destinataire de l’avis définitif.');
+        return;
+      }
+      const hasArchitecture =
+        !!slotFiles.architecture || !!initial?.files.some((f) => f.kind === 'architecture');
+      if (!hasArchitecture) {
+        setError('Joignez le dossier architecture (plans) : il sera visé du QR code de l’avis.');
+        return;
+      }
+    }
     setSaving(true);
     try {
       const payload = {
@@ -1037,6 +1070,9 @@ function PermitForm({
         floorsCount: form.floorsCount ? Number(form.floorsCount) : undefined,
         latitude: form.latitude ?? undefined,
         longitude: form.longitude ?? undefined,
+        origin: (form.origin || null) as UnescoPermit['origin'],
+        commissionRef: form.origin === 'commission_refusal' ? form.commissionRef || null : null,
+        commissionDate: form.origin === 'commission_refusal' ? form.commissionDate || null : null,
       };
 
       let result: UnescoPermit;
@@ -1078,6 +1114,9 @@ function PermitForm({
       if (submitToReview && result.status === 'draft') {
         const { item } = await api.unesco.submitPermit(result.id);
         result = item;
+      } else if (submitToReview && isCorrection) {
+        const { item } = await api.unesco.resubmitPermit(result.id);
+        result = item;
       }
 
       await onSaved(result);
@@ -1107,6 +1146,64 @@ function PermitForm({
           Annuler
         </button>
       </div>
+
+      {initial?.previousPermit && (
+        <div className="p-3 border border-aaj-border bg-slate-50 text-sm rounded">
+          Nouvelle demande à partir du dossier refusé « {initial.previousPermit.title} »
+          {initial.previousPermit.avisNumber ? ` (avis n° ${initial.previousPermit.avisNumber})` : ''}.
+          Les informations et pièces ont été reprises : modifiez ce qui doit l’être avant de
+          déposer.
+        </div>
+      )}
+
+      <fieldset className="border border-aaj-border rounded p-4">
+        <legend className="px-1 text-[10px] font-black uppercase tracking-[2px] text-aaj-gray">
+          Origine du dossier *
+        </legend>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {PERMIT_ORIGINS.map((o) => (
+            <label
+              key={o.key}
+              className={`flex items-start gap-2 p-3 border rounded cursor-pointer text-sm ${
+                form.origin === o.key ? 'border-aaj-royal bg-aaj-royal/5' : 'border-aaj-border'
+              }`}
+            >
+              <input
+                type="radio"
+                name="permit-origin"
+                className="mt-1"
+                checked={form.origin === o.key}
+                onChange={() => update('origin', o.key)}
+              />
+              <span>
+                <span className="font-bold block">{o.label}</span>
+                <span className="text-xs text-aaj-gray">{o.hint}</span>
+              </span>
+            </label>
+          ))}
+        </div>
+        {form.origin === 'commission_refusal' && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mt-3">
+            <Field label="Réf. du PV de la commission des permis de bâtir">
+              <input
+                type="text"
+                value={form.commissionRef}
+                onChange={(e) => update('commissionRef', e.target.value)}
+                className="w-full px-3 py-2 border border-aaj-border text-sm rounded"
+                placeholder="N° du PV / de la décision"
+              />
+            </Field>
+            <Field label="Date de la commission">
+              <input
+                type="date"
+                value={form.commissionDate}
+                onChange={(e) => update('commissionDate', e.target.value)}
+                className="w-full px-3 py-2 border border-aaj-border text-sm rounded"
+              />
+            </Field>
+          </div>
+        )}
+      </fieldset>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <div className="space-y-4">
@@ -1168,7 +1265,7 @@ function PermitForm({
                 className="w-full px-3 py-2 border border-aaj-border text-sm rounded"
               />
             </Field>
-            <Field label="Municipalité">
+            <Field label="Municipalité *">
               <select
                 value={form.city}
                 onChange={(e) => update('city', e.target.value)}
@@ -1384,7 +1481,11 @@ function PermitForm({
           className="inline-flex items-center gap-2 px-4 py-2 border border-aaj-border text-[10px] uppercase tracking-[2px] font-black rounded hover:bg-slate-50 disabled:opacity-50"
         >
           {saving ? <Loader2 size={14} className="animate-spin" /> : <Pencil size={14} />}
-          {initial ? 'Enregistrer le brouillon' : 'Sauver en brouillon'}
+          {isCorrection
+            ? 'Enregistrer sans renvoyer'
+            : initial
+              ? 'Enregistrer le brouillon'
+              : 'Sauver en brouillon'}
         </button>
         <button
           type="button"
@@ -1393,7 +1494,7 @@ function PermitForm({
           className="inline-flex items-center gap-2 px-4 py-2 bg-aaj-royal text-white text-[10px] uppercase tracking-[2px] font-black rounded hover:bg-aaj-dark disabled:opacity-50"
         >
           {saving ? <Loader2 size={14} className="animate-spin" /> : <Send size={14} />}
-          Déposer pour instruction
+          {isCorrection ? "Renvoyer le dossier corrigé à l'INP" : "Déposer — transmettre à l'INP"}
         </button>
       </div>
     </div>
@@ -1449,6 +1550,8 @@ function PermitDetailMember({
   docsById,
   onBack,
   onEdit,
+  onReapplied,
+  onOpenPermit,
   onReload,
 }: {
   permit: UnescoPermit;
@@ -1456,9 +1559,14 @@ function PermitDetailMember({
   docsById: Record<string, UnescoDocument>;
   onBack: () => void;
   onEdit: () => void;
+  onReapplied: (draft: UnescoPermit) => Promise<void>;
+  onOpenPermit: (id: string) => void;
   onReload: () => Promise<void>;
 }) {
   const [withdrawing, setWithdrawing] = useState(false);
+  const [reapplying, setReapplying] = useState(false);
+  const [resubmitting, setResubmitting] = useState(false);
+  const [actionErr, setActionErr] = useState<string | null>(null);
   const [deleting, setDeleting] = useState(false);
   const [uploading, setUploading] = useState(false);
   const addFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -1479,6 +1587,46 @@ function PermitDetailMember({
   const canWithdraw =
     !!withdrawTarget && !!currentDef && !currentDef.isInitial && !currentDef.isTerminal;
   const canDelete = !!currentDef?.isInitial;
+  // Correction demandée par l'INP (rectification d'emplacement / révision).
+  const isCorrection = canEdit && !currentDef?.isInitial;
+  const canReapply = permit.viewer ? permit.viewer.canReapply : permit.status === 'rejected';
+  // Dernière remarque de l'INP ayant mis le dossier dans son état actuel.
+  const lastRemark = isCorrection
+    ? [...permit.events].reverse().find((e) => e.toStatus === permit.status && e.message)
+    : undefined;
+
+  const handleResubmit = async () => {
+    if (!window.confirm("Renvoyer le dossier corrigé à l'INP ? L'architecte INP sera notifié.")) return;
+    setResubmitting(true);
+    setActionErr(null);
+    try {
+      await api.unesco.resubmitPermit(permit.id);
+      await onReload();
+    } catch (e: any) {
+      setActionErr(e?.message || 'Renvoi impossible.');
+    } finally {
+      setResubmitting(false);
+    }
+  };
+
+  const handleReapply = async () => {
+    if (
+      !window.confirm(
+        'Créer une nouvelle demande à partir de ce dossier refusé ? Les informations et les pièces seront reprises dans un brouillon que vous pourrez modifier avant de le déposer.'
+      )
+    )
+      return;
+    setReapplying(true);
+    setActionErr(null);
+    try {
+      const { item } = await api.unesco.reapplyPermit(permit.id);
+      await onReapplied(item);
+    } catch (e: any) {
+      setActionErr(e?.message || 'Création de la nouvelle demande impossible.');
+    } finally {
+      setReapplying(false);
+    }
+  };
 
   const handleWithdraw = async () => {
     if (!withdrawTarget) return;
@@ -1539,6 +1687,60 @@ function PermitDetailMember({
         <StatusBadge status={permit.status} />
       </div>
 
+      <WorkflowStepper status={permit.status} />
+
+      {isCorrection && (
+        <div className="p-4 border border-amber-300 bg-amber-50 rounded text-sm">
+          <p className="font-black flex items-center gap-2 text-amber-900">
+            <AlertCircle size={16} /> {currentDef?.label} — action attendue de votre part
+          </p>
+          {lastRemark?.message && (
+            <p className="mt-2 whitespace-pre-line">
+              <span className="text-[10px] uppercase tracking-[2px] font-black text-amber-800 block mb-1">
+                Remarque de l'INP ({lastRemark.authorName})
+              </span>
+              {lastRemark.message}
+            </p>
+          )}
+          <p className="text-xs text-amber-900/80 mt-2">
+            Modifiez le dossier (emplacement, pièces, informations) puis renvoyez-le : il reprendra
+            à l'étape où il se trouvait.
+          </p>
+        </div>
+      )}
+
+      <UnescoAvisPanel permit={permit} zone={zone ?? null} />
+
+      {(permit.previousPermit || (permit.nextPermits && permit.nextPermits.length > 0)) && (
+        <div className="p-3 border border-aaj-border bg-slate-50 rounded text-sm space-y-1">
+          {permit.previousPermit && (
+            <p>
+              Nouvelle demande faisant suite au dossier refusé{' '}
+              <button
+                type="button"
+                onClick={() => onOpenPermit(permit.previousPermit!.id)}
+                className="text-aaj-royal hover:underline font-bold"
+              >
+                « {permit.previousPermit.title} »
+              </button>
+              {permit.previousPermit.avisNumber ? ` (avis n° ${permit.previousPermit.avisNumber})` : ''}.
+            </p>
+          )}
+          {permit.nextPermits?.map((n) => (
+            <p key={n.id}>
+              Nouvelle demande déposée à partir de ce dossier :{' '}
+              <button
+                type="button"
+                onClick={() => onOpenPermit(n.id)}
+                className="text-aaj-royal hover:underline font-bold"
+              >
+                « {n.title} »
+              </button>
+            </p>
+          ))}
+        </div>
+      )}
+
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         <section className="lg:col-span-2 space-y-6">
           <InfoCard title="Informations générales">
@@ -1549,6 +1751,16 @@ function PermitDetailMember({
                 ['Niveaux', permit.floorsCount != null ? permit.floorsCount.toString() : '—'],
                 ['Adresse', [permit.address, permit.city].filter(Boolean).join(', ') || '—'],
                 ['Parcelle', permit.parcelNumber || '—'],
+                ['Origine', permitOriginLabel(permit.origin)],
+                ...(permit.origin === 'commission_refusal'
+                  ? ([
+                      [
+                        'PV commission',
+                        [permit.commissionRef, permit.commissionDate].filter(Boolean).join(' du ') ||
+                          '—',
+                      ],
+                    ] as Array<[string, string]>)
+                  : []),
                 [
                   'Coordonnées',
                   permit.latitude != null && permit.longitude != null
@@ -1662,7 +1874,7 @@ function PermitDetailMember({
             )}
           </InfoCard>
 
-          {permit.decisionNote && (
+          {permit.decisionNote && !permit.avis && (
             <InfoCard title="Avis / Décision">
               <p className="text-sm whitespace-pre-line">{permit.decisionNote}</p>
               {permit.decisionAt && (
@@ -1682,9 +1894,37 @@ function PermitDetailMember({
                 onClick={onEdit}
                 className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 bg-aaj-dark text-white text-[10px] uppercase tracking-[2px] font-black rounded hover:bg-aaj-royal"
               >
-                <Pencil size={12} /> Modifier le brouillon
+                <Pencil size={12} /> {isCorrection ? 'Corriger le dossier' : 'Modifier le brouillon'}
               </button>
             )}
+            {isCorrection && (
+              <button
+                type="button"
+                disabled={resubmitting}
+                onClick={handleResubmit}
+                className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 bg-aaj-royal text-white text-[10px] uppercase tracking-[2px] font-black rounded hover:bg-aaj-dark disabled:opacity-50"
+              >
+                {resubmitting ? <Loader2 size={12} className="animate-spin" /> : <Send size={12} />}{' '}
+                Renvoyer le dossier corrigé
+              </button>
+            )}
+            {canReapply && (
+              <button
+                type="button"
+                disabled={reapplying}
+                onClick={handleReapply}
+                className="w-full inline-flex items-center justify-center gap-2 px-3 py-2 bg-aaj-royal text-white text-[10px] uppercase tracking-[2px] font-black rounded hover:bg-aaj-dark disabled:opacity-50"
+              >
+                {reapplying ? <Loader2 size={12} className="animate-spin" /> : <PlusCircle size={12} />}{' '}
+                Nouvelle demande à partir de ce dossier
+              </button>
+            )}
+            {canReapply && (
+              <p className="text-xs text-aaj-gray">
+                Reprend les mêmes informations et pièces dans un brouillon modifiable avant dépôt.
+              </p>
+            )}
+            {actionErr && <p className="text-sm text-red-600">{actionErr}</p>}
             {canWithdraw && (
               <button
                 type="button"
@@ -1707,7 +1947,7 @@ function PermitDetailMember({
                 Supprimer
               </button>
             )}
-            {!canEdit && !canWithdraw && !canDelete && (
+            {!canEdit && !canWithdraw && !canDelete && !canReapply && (
               <p className="text-xs text-aaj-gray text-center py-2">
                 Cette demande est close ; plus aucune action n'est possible.
               </p>

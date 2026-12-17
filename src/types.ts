@@ -43,6 +43,8 @@ export interface UserProfile {
   licenseNumber?: string;
   mobile?: string;
   address?: string;
+  /** Comptes « Municipalité » (circuit des avis INP) : municipalité suivie. */
+  municipality?: string | null;
   photoBase64?: string;
   createdAt?: Timestamp | string;
   cotisations?: Record<string, Cotisation>;

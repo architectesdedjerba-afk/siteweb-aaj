@@ -6,6 +6,18 @@ declare(strict_types=1);
  * The source of truth is the `roles` table; fallbacks mirror DEFAULT_ROLES.
  */
 
+/**
+ * Comptes externes (INP, municipalités, agents) : ce ne sont pas des
+ * adhérents — pas de cotisation, pas d'annuaire, pas d'élections.
+ */
+const EXTERNAL_ACCOUNT_ROLES = [
+    'agent-administration',
+    'inp-djerba',
+    'inp-sfax',
+    'inp-tunis',
+    'municipalite',
+];
+
 const ALL_PERMISSION_KEYS = [
     'dashboard_view',
     'commissions_view',
@@ -32,6 +44,10 @@ const ALL_PERMISSION_KEYS = [
     'unesco_manage',
     'unesco_permits_review',
     'unesco_requests_manage',
+    'unesco_inp_local',
+    'unesco_inp_regional',
+    'unesco_inp_national',
+    'unesco_municipality',
     'calls_manage',
     'ads_manage',
     'accounts_create',
@@ -93,6 +109,47 @@ function default_roles(): array
             'permissions' => permissions_keys_for([
                 'dashboard_view', 'profile_edit', 'chat_use',
                 'unesco_view', 'unesco_requests_manage',
+            ]),
+        ],
+        // ---- Circuit des demandes d'avis INP (Djerba UNESCO) ----
+        [
+            'id' => 'inp-djerba',
+            'name' => 'Architecte INP Djerba',
+            'description' => "Traite les dossiers : enquête sur terrain, demande de rectification / révision, émission de l'avis transmis à l'INP Tunis.",
+            'isSystem' => true,
+            'isAllAccess' => false,
+            'permissions' => permissions_keys_for([
+                'dashboard_view', 'profile_edit', 'unesco_view', 'unesco_inp_local',
+            ]),
+        ],
+        [
+            'id' => 'inp-sfax',
+            'name' => 'Inspection régionale INP (Sud-Est, Sfax)',
+            'description' => "Reçoit les dossiers déposés et suit leur instruction (consultation, notes internes).",
+            'isSystem' => true,
+            'isAllAccess' => false,
+            'permissions' => permissions_keys_for([
+                'dashboard_view', 'profile_edit', 'unesco_view', 'unesco_inp_regional',
+            ]),
+        ],
+        [
+            'id' => 'inp-tunis',
+            'name' => 'INP Direction générale (Tunis)',
+            'description' => "Reçoit les dossiers, les inscrit en commission nationale et émet l'avis définitif (avec QR code).",
+            'isSystem' => true,
+            'isAllAccess' => false,
+            'permissions' => permissions_keys_for([
+                'dashboard_view', 'profile_edit', 'unesco_view', 'unesco_inp_national',
+            ]),
+        ],
+        [
+            'id' => 'municipalite',
+            'name' => 'Municipalité',
+            'description' => "Consulte les dossiers de sa municipalité et télécharge l'avis définitif de l'INP.",
+            'isSystem' => true,
+            'isAllAccess' => false,
+            'permissions' => permissions_keys_for([
+                'dashboard_view', 'profile_edit', 'unesco_view', 'unesco_municipality',
             ]),
         ],
         [

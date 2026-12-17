@@ -18,7 +18,7 @@ declare(strict_types=1);
  * publication (manuelle, ou automatique à results_at).
  */
 
-const ELECTION_NON_MEMBER_ROLES = ['super-admin', 'agent-administration', 'partner'];
+const ELECTION_NON_MEMBER_ROLES = ['super-admin', 'agent-administration', 'inp-djerba', 'inp-sfax', 'inp-tunis', 'municipalite', 'partner'];
 const ELECTION_MODES = ['online', 'hall', 'mixed'];
 const ELECTION_QUORUM_RULES = ['half', 'third', 'twoThirds', 'none'];
 
