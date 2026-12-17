@@ -30,6 +30,7 @@ import {
   PanelLeftOpen,
   Clock,
   Smartphone,
+  MonitorSmartphone,
   CreditCard,
 } from 'lucide-react';
 import {
@@ -235,7 +236,7 @@ const PartnersPageEditor = lazy(() =>
   import('../components/admin/PageContentEditors').then((m) => ({ default: m.PartnersPageEditor }))
 );
 import { api as apiClient } from '../lib/api';
-import { isMobileApp } from '../lib/appMode';
+import { isAndroidAppShell, isMobileApp } from '../lib/appMode';
 import { useNotifications } from '../lib/NotificationContext';
 import { useToast } from '../lib/toast';
 import { AdCarousel, AdShowcase, AdSidebarSlot } from '../components/ads/AdSpace';
@@ -2207,6 +2208,17 @@ export const MemberSpacePage = () => {
         >
           {membership.tone === 'neutral' ? roleLabel : membership.statusLabel}
         </span>
+        {isAndroidAppShell() && (
+          <Link
+            to="/scanner-connexion"
+            aria-label="Connecter un ordinateur"
+            title="Connecter un ordinateur"
+            className="h-9 px-3 rounded-lg border border-aaj-border flex items-center gap-2 text-aaj-dark hover:border-aaj-royal hover:text-aaj-royal text-[10px] font-black uppercase tracking-[1.5px]"
+          >
+            <MonitorSmartphone size={16} aria-hidden="true" />
+            PC
+          </Link>
+        )}
         {!isMobileApp() && (
           <Link
             to="/application"
