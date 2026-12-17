@@ -21,6 +21,7 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import { cardLogin, type CardLoginStep } from '../lib/cardLogin';
+import { GuideZone, StepAnimation } from '../components/cardLogin/StepGuide';
 
 type Phase =
   | 'claiming'
@@ -390,16 +391,21 @@ export const CardLoginPage = () => {
           {/* Card-shaped guide (portrait, ID-1 ratio 54 × 85.6 mm). */}
           <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
             <div
-              className="border-2 border-white/90 rounded-2xl shadow-[0_0_0_9999px_rgba(0,0,0,0.45)]"
+              className="relative border-2 border-white/90 rounded-2xl shadow-[0_0_0_9999px_rgba(0,0,0,0.45)]"
               style={{ height: '62%', aspectRatio: '54 / 85.6' }}
-            />
+            >
+              {step && <GuideZone stepId={step.id} />}
+            </div>
           </div>
         </div>
         <div className="bg-aaj-dark text-white p-5 space-y-2">
           <p className="text-[10px] uppercase font-black tracking-[2.5px] text-white/60">
             Étape {stepIndex + 1} / {steps.length}
           </p>
-          <p className="text-xl font-bold">{step?.instruction}</p>
+          <div className="flex items-center gap-4">
+            {step && <StepAnimation key={step.id} stepId={step.id} />}
+            <p className="text-xl font-bold">{step?.instruction}</p>
+          </div>
           <p className="text-sky-300 text-sm h-5">
             {shooting ? 'Ne bougez plus…' : 'Appuyez sur « Capturer » quand vous êtes prêt.'}
           </p>

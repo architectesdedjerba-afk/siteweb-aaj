@@ -194,23 +194,33 @@ function card_login_gesture_pool(): array
             'a thumb/finger is placed on the BOTTOM-LEFT corner of the card'],
         'cover_qr'   => ['touch', 'Cachez le QR code avec un doigt',
             'a finger covers the QR code at the bottom of the card'],
-        'cover_name' => ['touch', 'Cachez votre nom avec un doigt',
-            'a finger covers the member name printed at the top of the card'],
+        'cover_name' => ['touch', 'Posez un doigt sur votre nom',
+            'a finger covers (fully or mostly) the member name printed at the top of the card'],
+        'cover_matricule' => ['touch', 'Posez un doigt sur le matricule',
+            'a finger covers (fully or mostly) the matricule code (AAJ + digits) in the middle of the card'],
+        'cover_validity' => ['touch', 'Posez un doigt sur les années de validité',
+            'a finger covers (fully or mostly) the validity years (e.g. 2026-2027) below the matricule'],
         'thumb_qr'   => ['touch', 'Posez le pouce sur le QR code',
             'a thumb is placed on the QR code at the bottom of the card, covering it (fully or mostly); the rest of the card stays visible'],
     ];
 }
 
+/** Second-step gestures: easy to do with one hand, drawn by the phone page. */
+const CARD_LOGIN_STEP2_POOL = ['thumb_qr', 'cover_name', 'cover_matricule', 'cover_validity', 'tilt_left', 'tilt_right'];
+
 /**
- * Challenge: the card face (name, matricule, QR), then the thumb on the QR.
- * Kept short on purpose (members found the longer random sequence hard);
- * each step is captured when the member presses the button.
+ * Challenge: the card face (name, matricule, QR), then ONE gesture drawn at
+ * random (finger on a zone of the card, or a tilt). Kept short on purpose
+ * (members found the longer sequence hard); each step is captured when the
+ * member presses the button, with an animated drawing of the gesture.
  */
 function card_login_new_challenge(): array
 {
+    $pool = card_login_gesture_pool();
+    $id = CARD_LOGIN_STEP2_POOL[random_int(0, count(CARD_LOGIN_STEP2_POOL) - 1)];
     return [
         ['id' => 'flat', 'instruction' => 'Montrez la face de la carte avec votre nom et le QR code, en entier dans le cadre'],
-        ['id' => 'thumb_qr', 'instruction' => 'Posez le pouce sur le QR code'],
+        ['id' => $id, 'instruction' => $pool[$id][1]],
     ];
 }
 
