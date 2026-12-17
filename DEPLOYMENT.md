@@ -147,7 +147,10 @@ Parcours :
    compte inactif), ou **envoyée à un admin** (doute, Gemini indisponible,
    3 refus en 24 h). Les admins sont notifiés (cloche + email) et valident
    dans l'onglet **Connexions carte**.
-6. L'ordinateur reçoit une session de **7 jours**.
+6. L'ordinateur reçoit une session normale du site : **déconnexion après
+   30 minutes d'inactivité**. Le membre voit ses ordinateurs connectés dans
+   l'application (page « Connecter un ordinateur ») et peut les déconnecter
+   (table `card_login_sessions`, jeton `sid`).
 
 Configuration (super-admin) : **Espace adhérents → Paramètres → Connexion
 par carte adhérent**.
@@ -173,6 +176,21 @@ Onglet admin **Connexions carte** :
 - **Cartes des membres** : « Carte perdue » (refuse la carte et déconnecte
   le membre partout), « Déconnecter partout », « Validité » (années de la
   carte en cours, pour refuser les anciennes cartes après réémission).
+
+- **Statistiques** : validations automatiques / par un admin, refus,
+  Gemini indisponible, points non validés les plus fréquents, taux d'échec de
+  chaque geste de l'étape 2.
+
+Alerte : après 3 analyses en échec d'affilée (clé, quota, modèle retiré…),
+les super-admins reçoivent une notification et un e-mail (au plus toutes les
+6 h), puis un message « rétablie » à la première analyse réussie.
+
+Renouvellement des cartes (Paramètres → Connexion par carte adhérent) :
+- **Nouvelles cartes émises** : enregistre la validité (ex. `2028-2029`) pour
+  tous les membres actifs, ou ceux d'une validité donnée ; leur ancienne
+  carte est alors refusée.
+- **Prolongation provisoire** : les cartes valables jusqu'à l'année choisie
+  restent acceptées (même expirées ou remplacées) jusqu'à la date choisie.
 
 Limite connue : une carte imprimée ne contient aucun secret. L'analyse vidéo
 avec geste demandé rend la fraude difficile (il faut une reproduction

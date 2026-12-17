@@ -41,7 +41,8 @@ function handle_card_login(string $method, array $rest): void
         json_response([
             'enabled'           => $cfg['enabled'],
             'requiredForMembers'=> $cfg['enabled'] && $cfg['require_for_members'],
-            'sessionDays'       => $cfg['session_days'],
+            // Computer sessions follow the site rule: 30 min of inactivity.
+            'sessionIdleMinutes'=> (int)round(session_web_idle_seconds() / 60),
         ]);
     }
 
@@ -65,6 +66,8 @@ function handle_card_login(string $method, array $rest): void
     if ($sub === 'retry' && $method === 'POST') { card_retry(); return; }
     if ($sub === 'app-approve' && $method === 'POST') { card_app_approve(); return; }
     if ($sub === 'app-state' && $method === 'GET') { json_response(card_login_app_approval_state()); }
+    if ($sub === 'sessions' && $method === 'GET') { card_sessions_list(); return; }
+    if ($sub === 'sessions' && $method === 'POST' && ($rest[1] ?? '') === 'revoke') { card_sessions_revoke(); return; }
 
     json_error('not_found', 'Endpoint carte inconnu.', 404);
 }
@@ -234,7 +237,7 @@ function card_status(): void
             throw $e;
         }
 
-        card_login_open_session($user, $sameAppAsid);
+        card_login_open_session($user, $sameAppAsid, $row);
 
         $byApp = ($row['ai_verdict'] ?? '') === 'app';
         create_notification((string)$user['uid'], [
@@ -250,7 +253,7 @@ function card_status(): void
             'message'     => card_status_message('consumed'),
             'user'        => user_profile_view($user),
             'role'        => load_role_for_user($user),
-            'sessionDays' => card_login_config()['session_days'],
+            'sessionIdleMinutes' => (int)round(session_web_idle_seconds() / 60),
         ]);
     }
 
@@ -520,6 +523,8 @@ function card_verify(): void
         $id,
     ]);
 
+    card_login_ai_health_after($ai);
+
     if ($decision['decision'] === 'approved') {
         // Card checked from the member's own app: this phone is re-validated
         // for the next 6 months too.
@@ -573,6 +578,34 @@ function card_phone_status(): void
 }
 
 const CARD_LOGIN_MAX_ATTEMPTS = 3;
+
+/** « Mes ordinateurs connectés » : computers logged in with the card / the app. */
+function card_sessions_list(): void
+{
+    $user = current_user();
+    if (!$user) json_error('unauthenticated', 'Connexion requise.', 401);
+    $payload = $GLOBALS['auth_token_payload'] ?? [];
+    $current = (string)($payload['sid'] ?? '');
+    json_response(['items' => array_map(fn($r) => [
+        'id'       => (string)$r['sid'],
+        'via'      => (string)$r['via'],
+        'device'   => (string)($r['device'] ?? ''),
+        'since'    => iso_datetime((string)$r['created_at']),
+        'lastSeen' => iso_datetime((string)$r['last_seen_at']),
+        'current'  => $current !== '' && hash_equals((string)$r['sid'], $current),
+    ], card_login_sessions_active((string)$user['uid']))]);
+}
+
+function card_sessions_revoke(): void
+{
+    $user = current_user();
+    if (!$user) json_error('unauthenticated', 'Connexion requise.', 401);
+    $body = read_json_body();
+    $sid = !empty($body['all']) ? null : (string)($body['id'] ?? '');
+    if ($sid !== null && !preg_match('/^[a-f0-9]{32}$/', $sid)) json_error('invalid_input', 'Session inconnue.', 400);
+    $n = card_login_session_revoke((string)$user['uid'], $sid);
+    json_response(['ok' => true, 'revoked' => $n]);
+}
 
 /**
  * The member approves the computer from the AAJ app (phone whose card was
@@ -710,7 +743,9 @@ function card_admin_route(string $method, array $rest): void
         }
         if (!isset($rest[1]) && $method === 'GET') { card_settings_view(); return; }
         if (!isset($rest[1]) && $method === 'POST') { card_settings_save($actor); return; }
+        if (($rest[1] ?? '') === 'renew-cards' && $method === 'POST') { card_settings_renew_cards(); return; }
     }
+    if ($sub === 'stats' && $method === 'GET') { card_admin_stats(); return; }
 
     json_error('not_found', 'Endpoint admin carte inconnu.', 404);
 }
@@ -1015,7 +1050,59 @@ function card_settings_view(): void
         'keyHint'           => $key !== '' ? '…' . substr($key, -4) : null,
         'keySource'         => $cfg['gemini']['key_source'], // admin | config | none
         'keyUnreadable'     => !empty($db['gemini_api_key_enc']) && $cfg['gemini']['key_source'] !== 'admin',
+        'grace'             => [
+            'endYear' => $cfg['grace_end_year'] ?: null,
+            'until'   => $cfg['grace_until'] !== '' ? $cfg['grace_until'] : null,
+            'active'  => $cfg['grace_end_year'] > 0 && card_login_grace_covers($cfg['grace_end_year']),
+        ],
+        'cardValidities'    => card_validity_counts(),
+        'aiAlert'           => (function () {
+            $a = card_login_alert_state();
+            return !empty($a['down']) ? ['since' => gmdate('c', (int)($a['alerted_at'] ?? time())), 'error' => (string)($a['error'] ?? '')] : null;
+        })(),
     ]);
+}
+
+/** Members per card validity (« 2026-2027 » → 120, « » → 4…), active members with a matricule. */
+function card_validity_counts(): array
+{
+    try {
+        $rows = db()->query(
+            "SELECT COALESCE(NULLIF(card_validity, ''), '') AS v, COUNT(*) AS n FROM users
+              WHERE status = 'active' AND license_number IS NOT NULL AND license_number <> ''
+              GROUP BY v ORDER BY v"
+        )->fetchAll();
+    } catch (Throwable $e) {
+        return [];
+    }
+    return array_map(fn($r) => ['validity' => (string)$r['v'], 'members' => (int)$r['n']], $rows);
+}
+
+/**
+ * Card renewal: new cards were issued with validity `validity` — record it
+ * for the members (all, or those still on `from`). Their previous card is
+ * then refused, unless the provisional extension covers it.
+ */
+function card_settings_renew_cards(): void
+{
+    $body = read_json_body();
+    $v = card_login_parse_validity((string)($body['validity'] ?? ''));
+    if (!$v) json_error('invalid_input', 'Format attendu : 2028-2029.', 400);
+    $sql = "UPDATE users SET card_validity = ?
+             WHERE status = 'active' AND license_number IS NOT NULL AND license_number <> ''";
+    $args = [$v[0] . '-' . $v[1]];
+    $from = trim((string)($body['from'] ?? ''));
+    if ($from === 'none') {
+        $sql .= " AND (card_validity IS NULL OR card_validity = '')";
+    } elseif ($from !== '' && $from !== 'all') {
+        $f = card_login_parse_validity($from);
+        if (!$f) json_error('invalid_input', 'Validité de départ invalide.', 400);
+        $sql .= ' AND card_validity = ?';
+        $args[] = $f[0] . '-' . $f[1];
+    }
+    $st = db()->prepare($sql);
+    $st->execute($args);
+    json_response(['ok' => true, 'updated' => $st->rowCount(), 'cardValidities' => card_validity_counts()]);
 }
 
 function card_settings_save(array $actor): void
@@ -1045,7 +1132,103 @@ function card_settings_save(array $actor): void
     if (array_key_exists('enabled', $body)) $db['enabled'] = (bool)$body['enabled'];
     if (array_key_exists('requireForMembers', $body)) $db['require_for_members'] = (bool)$body['requireForMembers'];
     if (array_key_exists('requireForAdmins', $body)) $db['require_for_admins'] = (bool)$body['requireForAdmins'];
+    if (array_key_exists('grace', $body)) {
+        $g = $body['grace'];
+        if ($g === null) {
+            unset($db['grace_end_year'], $db['grace_until']);
+        } else {
+            $year = (int)($g['endYear'] ?? 0);
+            $until = (string)($g['until'] ?? '');
+            $d = DateTimeImmutable::createFromFormat('!Y-m-d', $until);
+            if ($year < 2000 || $year > 2100 || !$d || $d->format('Y-m-d') !== $until) {
+                json_error('invalid_input', 'Prolongation : année et date (AAAA-MM-JJ) requises.', 400);
+            }
+            $db['grace_end_year'] = $year;
+            $db['grace_until'] = $until;
+        }
+    }
 
     card_login_save_db_settings($db, (string)$actor['uid']);
     card_settings_view();
+}
+
+// ----------------------------------------------------------------------
+// Statistics (admin tab)
+// ----------------------------------------------------------------------
+
+function card_admin_stats(): void
+{
+    $days = max(1, min(365, (int)($_GET['days'] ?? 30)));
+    $since = gmdate('Y-m-d H:i:s', time() - $days * 86400);
+    $st = db()->prepare(
+        'SELECT id, status, uid, ai_verdict, ai_result, challenge, decision_reason, reviewed_by, attempts
+           FROM card_login_requests
+          WHERE submitted_at IS NOT NULL AND submitted_at >= ?'
+    );
+    $st->execute([$since]);
+    $rows = $st->fetchAll();
+
+    $c = ['total' => 0, 'auto' => 0, 'app' => 0, 'admin_ok' => 0, 'admin_ko' => 0,
+          'refused' => 0, 'pending' => 0, 'ai_errors' => 0, 'retried' => 0, 'other' => 0];
+    $hints = [];
+    $gestures = [];
+    $pool = card_login_gesture_pool();
+    foreach ($rows as $r) {
+        $c['total']++;
+        $status = (string)$r['status'];
+        $ok = in_array($status, ['approved', 'consumed', 'device_conflict', 'release_requested'], true);
+        if ((int)($r['attempts'] ?? 0) > 1) $c['retried']++;
+        if (($r['ai_verdict'] ?? '') === 'error') $c['ai_errors']++;
+        if (($r['ai_verdict'] ?? '') === 'app') { $c['app']++; continue; }
+        if ($status === 'review') $c['pending']++;
+        elseif ($ok && !empty($r['reviewed_by'])) $c['admin_ok']++;
+        elseif ($ok) $c['auto']++;
+        elseif ($status === 'rejected' && !empty($r['reviewed_by'])) $c['admin_ko']++;
+        elseif ($status === 'rejected') $c['refused']++;
+        else $c['other']++;
+
+        // Second-step gesture: how often it was recognised.
+        $challenge = json_decode((string)($r['challenge'] ?? ''), true) ?: [];
+        $ai = json_decode((string)($r['ai_result'] ?? ''), true);
+        $gid = (string)($challenge[1]['id'] ?? '');
+        if ($gid !== '' && is_array($ai) && !isset($ai['error'])) {
+            $gestures[$gid] ??= ['id' => $gid, 'label' => $pool[$gid][1] ?? $gid, 'total' => 0, 'missed' => 0];
+            $gestures[$gid]['total']++;
+        }
+        if (!$ok) {
+            foreach (card_login_member_hint_items($r) as [$key, $text]) {
+                if (str_starts_with($key, 'gesture:')) {
+                    $g = substr($key, 8);
+                    if (isset($gestures[$g])) $gestures[$g]['missed']++;
+                    $key = 'gesture';
+                    $text = 'Geste demandé non reconnu';
+                }
+                $hints[$key] ??= ['key' => $key, 'label' => card_stats_hint_label($key, $text), 'count' => 0];
+                $hints[$key]['count']++;
+            }
+        }
+    }
+    usort($hints, fn($a, $b) => $b['count'] <=> $a['count']);
+    $gestures = array_values($gestures);
+    usort($gestures, fn($a, $b) => ($b['missed'] / max(1, $b['total'])) <=> ($a['missed'] / max(1, $a['total'])));
+    json_response(['days' => $days, 'counts' => $c, 'hints' => $hints, 'gestures' => $gestures]);
+}
+
+function card_stats_hint_label(string $key, string $text): string
+{
+    return [
+        'ai_error'             => 'Analyse automatique indisponible (Gemini)',
+        'many_refusals'        => 'Plusieurs refus en 24 h',
+        'card_not_seen'        => 'Carte mal cadrée ou trop loin',
+        'template'             => 'Modèle de carte non reconnu',
+        'not_physical'         => 'Pas reconnue comme vraie carte (écran, copie, reflets)',
+        'card_changed'         => 'Carte pas visible pendant toute la capture',
+        'matricule_unreadable' => 'Matricule illisible',
+        'matricule_unknown'    => 'Matricule inconnu',
+        'validity_unreadable'  => 'Validité illisible',
+        'name_mismatch'        => 'Nom différent du compte',
+        'gesture'              => 'Geste demandé non reconnu',
+        'unclear'              => 'Images pas assez nettes',
+        'low_confidence'       => 'Analyse pas assez sûre',
+    ][$key] ?? $text;
 }

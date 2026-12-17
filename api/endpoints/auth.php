@@ -95,6 +95,9 @@ function auth_logout(): void
     if ($user && ($payload['kind'] ?? '') === 'app' && !empty($payload['asid'])) {
         auth_release_app_device((string)$user['uid'], (string)$payload['asid']);
     }
+    if ($user && !empty($payload['sid'])) {
+        card_login_session_revoke((string)$user['uid'], (string)$payload['sid']);
+    }
     jwt_cookie_clear();
     json_response(['ok' => true]);
 }
@@ -118,6 +121,10 @@ function auth_refresh(): void
     $payload = $GLOBALS['auth_token_payload'] ?? [];
     $claims = [];
     if (!empty($payload['amr'])) $claims['amr'] = $payload['amr'];
+    if (!empty($payload['sid']) && !is_app_request()) {
+        $claims['sid'] = $payload['sid'];
+        card_login_session_touch((string)$payload['sid']);
+    }
     $sameDevice = ($payload['kind'] ?? '') === 'app' && !empty($payload['asid']);
     if ($sameDevice) $claims['asid'] = $payload['asid'];
     auth_open_session($user, $claims, !$sameDevice);

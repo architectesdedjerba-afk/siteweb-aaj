@@ -152,11 +152,45 @@ export interface CardLoginSettings {
   keyHint: string | null;
   keySource: 'admin' | 'config' | 'none';
   keyUnreadable: boolean;
+  /** Provisional extension: cards ending in endYear accepted until `until` (YYYY-MM-DD). */
+  grace: { endYear: number | null; until: string | null; active: boolean };
+  /** Active members per recorded card validity ('' = not recorded). */
+  cardValidities: Array<{ validity: string; members: number }>;
+  /** Set while the automatic analysis keeps failing (super-admins alerted). */
+  aiAlert: { since: string; error: string } | null;
+}
+
+/** A computer logged in with the card or approved from the app. */
+export interface CardSession {
+  id: string;
+  via: 'card' | 'app';
+  device: string;
+  since: string | null;
+  lastSeen: string | null;
+  current: boolean;
+}
+
+export interface CardLoginStats {
+  days: number;
+  counts: {
+    total: number;
+    auto: number;
+    app: number;
+    admin_ok: number;
+    admin_ko: number;
+    refused: number;
+    pending: number;
+    ai_errors: number;
+    retried: number;
+    other: number;
+  };
+  hints: Array<{ key: string; label: string; count: number }>;
+  gestures: Array<{ id: string; label: string; total: number; missed: number }>;
 }
 
 export const cardLogin = {
   config: () =>
-    http<{ enabled: boolean; requiredForMembers: boolean; sessionDays: number }>(
+    http<{ enabled: boolean; requiredForMembers: boolean; sessionIdleMinutes: number }>(
       '/auth/card/config'
     ),
 
@@ -169,7 +203,7 @@ export const cardLogin = {
       reason?: string;
       user?: any;
       role?: any;
-      sessionDays?: number;
+      sessionIdleMinutes?: number;
     }>(`/auth/card/status?id=${encodeURIComponent(id)}`, { headers: pcHeaders(pcSecret) }),
   cancel: (id: string, pcSecret: string) =>
     http<{ ok: true }>('/auth/card/cancel', json({ id }, { 'X-Card-Login': pcSecret })),
@@ -245,6 +279,17 @@ export const cardLogin = {
     validity?: string
   ) => http<{ ok: true }>('/auth/card/admin/card', json({ uid, action, validity })),
 
+  // ---- member: computers logged in ----
+  sessions: () => http<{ items: CardSession[] }>('/auth/card/sessions'),
+  revokeSession: (id: string | 'all') =>
+    http<{ ok: true; revoked: number }>(
+      '/auth/card/sessions/revoke',
+      json(id === 'all' ? { all: true } : { id })
+    ),
+
+  // ---- admin statistics ----
+  stats: (days: number) => http<CardLoginStats>(`/auth/card/admin/stats?days=${days}`),
+
   // ---- super-admin settings ----
   settings: () => http<CardLoginSettings>('/auth/card/admin/settings'),
   saveSettings: (patch: {
@@ -254,7 +299,13 @@ export const cardLogin = {
     enabled?: boolean;
     requireForMembers?: boolean;
     requireForAdmins?: boolean;
+    grace?: { endYear: number; until: string } | null;
   }) => http<CardLoginSettings>('/auth/card/admin/settings', json(patch)),
+  renewCards: (validity: string, from: string) =>
+    http<{ ok: true; updated: number; cardValidities: CardLoginSettings['cardValidities'] }>(
+      '/auth/card/admin/settings/renew-cards',
+      json({ validity, from })
+    ),
   testSettings: () =>
     http<{ ok: boolean; message: string; models?: string[] }>('/auth/card/admin/settings/test', json({})),
 };

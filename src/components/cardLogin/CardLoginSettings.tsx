@@ -86,6 +86,18 @@ export function CardLoginSettings() {
         </div>
       ) : (
         <div className="p-5 space-y-6">
+          {s.aiAlert && (
+            <div className="rounded border border-red-200 bg-aaj-error-soft p-4 text-sm">
+              <p className="font-bold text-aaj-error">
+                Analyse automatique en panne depuis le{' '}
+                {new Date(s.aiAlert.since).toLocaleString('fr-FR')}
+              </p>
+              <p className="text-aaj-gray mt-1">
+                {s.aiAlert.error} — les connexions attendent une validation manuelle. Cliquez sur
+                « Tester la clé » ; l&apos;alerte disparaît à la prochaine analyse réussie.
+              </p>
+            </div>
+          )}
           {/* État de la clé */}
           <div className="text-sm">
             {s.hasKey ? (
@@ -295,8 +307,153 @@ export function CardLoginSettings() {
               </div>
             </div>
           )}
+          <CardsRenewal s={s} onChange={setS} />
         </div>
       )}
     </section>
+  );
+}
+
+/**
+ * Card renewal: record the validity of newly issued cards (the old ones are
+ * then refused) and, during the hand-over, a provisional extension that keeps
+ * the old cards accepted until a date.
+ */
+function CardsRenewal({ s, onChange }: { s: Settings; onChange: (s: Settings) => void }) {
+  const year = new Date().getFullYear();
+  const [validity, setValidity] = useState(`${year + 1}-${year + 2}`);
+  const [from, setFrom] = useState('all');
+  const [graceYear, setGraceYear] = useState(String(s.grace.endYear ?? year + 1));
+  const [graceUntil, setGraceUntil] = useState(s.grace.until ?? `${year + 2}-03-31`);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const counts = s.cardValidities;
+  const total = counts.reduce((n, c) => n + c.members, 0);
+  const affected =
+    from === 'all' ? total : counts.find((c) => (from === 'none' ? c.validity === '' : c.validity === from))?.members ?? 0;
+
+  const renew = async () => {
+    if (!/^\d{4}-\d{4}$/.test(validity)) {
+      setMsg({ ok: false, text: 'Format attendu : 2028-2029.' });
+      return;
+    }
+    if (
+      !window.confirm(
+        `Enregistrer la validité ${validity} pour ${affected} membre(s) ?\n\n` +
+          'Leur carte actuelle sera refusée à la connexion, sauf prolongation provisoire.'
+      )
+    )
+      return;
+    setBusy('renew');
+    setMsg(null);
+    try {
+      const r = await cardLogin.renewCards(validity, from);
+      onChange({ ...s, cardValidities: r.cardValidities });
+      setMsg({ ok: true, text: `${r.updated} membre(s) mis à jour.` });
+    } catch (e: any) {
+      setMsg({ ok: false, text: e?.message || 'Enregistrement impossible.' });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const saveGrace = async (clear: boolean) => {
+    setBusy('grace');
+    setMsg(null);
+    try {
+      const r = await cardLogin.saveSettings({
+        grace: clear ? null : { endYear: Number(graceYear), until: graceUntil },
+      });
+      onChange(r);
+      setMsg({
+        ok: true,
+        text: clear
+          ? 'Prolongation provisoire supprimée.'
+          : `Cartes valables jusqu'à ${graceYear} acceptées jusqu'au ${new Date(graceUntil).toLocaleDateString('fr-FR')}.`,
+      });
+    } catch (e: any) {
+      setMsg({ ok: false, text: e?.message || 'Enregistrement impossible.' });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const label = 'text-[10px] uppercase font-black tracking-[2px] text-aaj-gray';
+  const input = 'border border-aaj-border rounded px-3 py-2 text-sm';
+  const btn =
+    'px-4 py-2 border border-aaj-border rounded text-[10px] font-black uppercase tracking-[2px] hover:bg-slate-50 disabled:opacity-50 flex items-center gap-2';
+
+  return (
+    <div className="border-t border-aaj-border pt-6 space-y-6">
+      <div>
+        <h4 className="text-xs font-black uppercase tracking-widest text-aaj-dark">Renouvellement des cartes</h4>
+        <p className="text-xs text-aaj-gray mt-1">
+          Cartes enregistrées :{' '}
+          {counts.length === 0
+            ? 'aucune'
+            : counts.map((c) => `${c.validity || 'non renseignée'} (${c.members})`).join(', ')}
+          . Une carte dont la validité ne correspond pas à celle enregistrée pour le membre est
+          refusée.
+        </p>
+      </div>
+
+      <div className="space-y-2">
+        <p className={label}>Nouvelles cartes émises</p>
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <span>Validité</span>
+          <input className={`${input} w-32`} value={validity} onChange={(e) => setValidity(e.target.value.trim())} />
+          <span>pour</span>
+          <select className={input} value={from} onChange={(e) => setFrom(e.target.value)}>
+            <option value="all">tous les membres actifs</option>
+            {counts.map((c) => (
+              <option key={c.validity || 'none'} value={c.validity || 'none'}>
+                les membres {c.validity ? `en ${c.validity}` : 'sans validité enregistrée'}
+              </option>
+            ))}
+          </select>
+          <button type="button" className={btn} disabled={busy !== null} onClick={renew}>
+            {busy === 'renew' && <Loader2 size={12} className="animate-spin" />}
+            Enregistrer ({affected})
+          </button>
+        </div>
+      </div>
+
+      <div className="space-y-2">
+        <p className={label}>Prolongation provisoire</p>
+        <p className="text-xs text-aaj-gray">
+          Pendant la distribution des nouvelles cartes : les cartes valables jusqu&apos;à l&apos;année
+          choisie restent acceptées (même expirées ou remplacées) jusqu&apos;à la date choisie.
+        </p>
+        <div className="flex flex-wrap items-center gap-2 text-sm">
+          <span>Cartes valables jusqu&apos;à</span>
+          <input
+            className={`${input} w-24`}
+            inputMode="numeric"
+            value={graceYear}
+            onChange={(e) => setGraceYear(e.target.value.replace(/\D/g, '').slice(0, 4))}
+          />
+          <span>acceptées jusqu&apos;au</span>
+          <input type="date" className={input} value={graceUntil} onChange={(e) => setGraceUntil(e.target.value)} />
+          <button type="button" className={btn} disabled={busy !== null} onClick={() => saveGrace(false)}>
+            {busy === 'grace' && <Loader2 size={12} className="animate-spin" />}
+            Enregistrer
+          </button>
+          {s.grace.endYear && (
+            <button type="button" className={`${btn} text-aaj-error`} disabled={busy !== null} onClick={() => saveGrace(true)}>
+              Supprimer
+            </button>
+          )}
+        </div>
+        {s.grace.endYear && s.grace.until && (
+          <p className={`text-xs font-bold ${s.grace.active ? 'text-emerald-700' : 'text-aaj-gray'}`}>
+            {s.grace.active ? 'En cours' : 'Terminée'} : cartes {s.grace.endYear} acceptées jusqu&apos;au{' '}
+            {new Date(s.grace.until).toLocaleDateString('fr-FR')}.
+          </p>
+        )}
+      </div>
+
+      {msg && <p className={`text-sm ${msg.ok ? 'text-emerald-700' : 'text-aaj-error'}`}>{msg.text}</p>}
+    </div>
   );
 }

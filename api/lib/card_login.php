@@ -108,6 +108,10 @@ function card_login_config(): array
         'auto_reject_min_confidence'  => (float)($c['auto_reject_min_confidence'] ?? 0.9),
         'frames_retention_days'       => max(1, (int)($c['frames_retention_days'] ?? 30)),
         'max_starts_per_ip_per_hour'  => max(1, (int)($c['max_starts_per_ip_per_hour'] ?? 30)),
+        // Provisional extension: cards whose validity ends in `grace_end_year`
+        // stay accepted until `grace_until` (Y-m-d, included).
+        'grace_end_year'              => (int)($db['grace_end_year'] ?? 0),
+        'grace_until'                 => (string)($db['grace_until'] ?? ''),
         'gemini' => [
             'api_key'    => $apiKey,
             'key_source' => $keySource,
@@ -748,6 +752,9 @@ function card_login_decide(array $ai, int $stepCount): array
     $year = (int)gmdate('Y');
     if (!$validity) {
         $problems[] = 'validité illisible';
+    } elseif (card_login_grace_covers($validity[1])) {
+        // Provisional extension (cards being renewed): accepted even if
+        // expired or replaced by a newer card in the member's record.
     } elseif ($year < $validity[0] || $year > $validity[1]) {
         $out['decision'] = 'rejected';
         $out['reason'] = sprintf('Carte expirée ou pas encore valide (validité %d-%d).', $validity[0], $validity[1]);
@@ -796,41 +803,41 @@ function card_login_decide(array $ai, int $stepCount): array
  * result; never contains anything the member could not see themselves.
  * @return string[]
  */
-function card_login_member_hints(array $row): array
+function card_login_member_hint_items(array $row): array
 {
     $ai = json_decode((string)($row['ai_result'] ?? ''), true);
     if (!is_array($ai)) return [];
     if (isset($ai['error'])) {
-        return ['L\'analyse automatique n\'a pas fonctionné (problème technique du site, pas de votre fait). Un administrateur va vérifier les images.'];
+        return [['ai_error', 'L\'analyse automatique n\'a pas fonctionné (problème technique du site, pas de votre fait). Un administrateur va vérifier les images.']];
     }
     $hints = [];
     $reason = (string)($row['decision_reason'] ?? '');
     if (str_starts_with($reason, 'Plusieurs refus récents')) {
-        $hints[] = 'Plusieurs tentatives refusées ces dernières 24 h : une validation par un administrateur est obligatoire.';
+        $hints[] = ['many_refusals', 'Plusieurs tentatives refusées ces dernières 24 h : une validation par un administrateur est obligatoire.'];
     }
     if (empty($ai['card_detected'])) {
-        $hints[] = 'La carte n\'a pas été bien vue : placez-la en entier dans le cadre, à 15-20 cm du téléphone.';
+        $hints[] = ['card_not_seen', 'La carte n\'a pas été bien vue : placez-la en entier dans le cadre, à 15-20 cm du téléphone.'];
     } elseif (empty($ai['matches_aaj_template'])) {
-        $hints[] = 'Le modèle de carte AAJ n\'a pas été reconnu : montrez bien le recto (nom, matricule, validité, QR code).';
+        $hints[] = ['template', 'Le modèle de carte AAJ n\'a pas été reconnu : montrez bien le recto (nom, matricule, validité, QR code).'];
     }
     if (!empty($ai['screen_detected']) || !empty($ai['paper_copy_detected']) || empty($ai['physical_card'])) {
-        $hints[] = 'La carte n\'a pas été reconnue comme une carte plastique réelle : filmez la carte elle-même (pas une photo ou une copie), dans une pièce bien éclairée.';
+        $hints[] = ['not_physical', 'La carte n\'a pas été reconnue comme une carte plastique réelle : filmez la carte elle-même (pas une photo ou une copie), dans une pièce bien éclairée.'];
     }
     if (empty($ai['same_card_all_frames'])) {
-        $hints[] = 'La carte doit rester visible du début à la fin de la capture.';
+        $hints[] = ['card_changed', 'La carte doit rester visible du début à la fin de la capture.'];
     }
 
     $matricule = card_login_normalize_matricule((string)($ai['matricule'] ?? ''));
     if ($matricule === '' || !preg_match('/^AAJ\d{6}[A-Z]$/', $matricule)) {
-        $hints[] = 'Le matricule n\'a pas pu être lu : évitez les reflets et le flou, tenez la carte immobile.';
+        $hints[] = ['matricule_unreadable', 'Le matricule n\'a pas pu être lu : évitez les reflets et le flou, tenez la carte immobile.'];
     } elseif (empty($row['uid'])) {
-        $hints[] = 'Le matricule lu (' . $matricule . ') ne correspond à aucun compte : vérifiez qu\'il est bien lisible ; sinon contactez l\'administration.';
+        $hints[] = ['matricule_unknown', 'Le matricule lu (' . $matricule . ') ne correspond à aucun compte : vérifiez qu\'il est bien lisible ; sinon contactez l\'administration.'];
     }
     if (!card_login_parse_validity((string)($ai['validity'] ?? ''))) {
-        $hints[] = 'Les années de validité n\'ont pas pu être lues.';
+        $hints[] = ['validity_unreadable', 'Les années de validité n\'ont pas pu être lues.'];
     }
     if (str_contains($reason, 'nom lu')) {
-        $hints[] = 'Le nom lu sur la carte ne correspond pas exactement à votre compte.';
+        $hints[] = ['name_mismatch', 'Le nom lu sur la carte ne correspond pas exactement à votre compte.'];
     }
 
     // Gestures: steps_followed has one entry per frame (or per step).
@@ -852,29 +859,39 @@ function card_login_member_hints(array $row): array
         sort($missed);
         foreach (array_unique($missed) as $k) {
             if (isset($challenge[$k]['instruction'])) {
-                $hints[] = 'Consigne non reconnue : « ' . $challenge[$k]['instruction'] . ' ». Faites le geste franchement et gardez-le jusqu\'au signal.';
+                $hints[] = ['gesture:' . (string)($challenge[$k]['id'] ?? ''), 'Consigne non reconnue : « ' . $challenge[$k]['instruction'] . ' ». Faites le geste franchement et gardez-le jusqu\'au signal.'];
             }
         }
     }
 
     $confidence = (float)($ai['confidence'] ?? 0);
     if (!$hints && ($ai['verdict'] ?? '') !== 'genuine') {
-        $hints[] = 'Images jugées pas assez nettes pour conclure : meilleure lumière, sans contre-jour, carte immobile.';
+        $hints[] = ['unclear', 'Images jugées pas assez nettes pour conclure : meilleure lumière, sans contre-jour, carte immobile.'];
     } elseif (!$hints && $confidence < card_login_config()['auto_approve_min_confidence']) {
-        $hints[] = sprintf('L\'analyse n\'était pas assez sûre (%.0f %%) : meilleure lumière, sans contre-jour, carte immobile.', $confidence * 100);
+        $hints[] = ['low_confidence', sprintf('L\'analyse n\'était pas assez sûre (%.0f %%) : meilleure lumière, sans contre-jour, carte immobile.', $confidence * 100)];
     }
     return $hints;
+}
+
+/** @return string[] texts of card_login_member_hint_items() */
+function card_login_member_hints(array $row): array
+{
+    return array_map(fn($h) => $h[1], card_login_member_hint_items($row));
 }
 
 /**
  * Session for a card login: same rules as a password login (PC: 30 min of
  * inactivity; mobile app: long session, one phone at a time).
  */
-function card_login_open_session(array $user, ?string $sameAppAsid = null): void
+function card_login_open_session(array $user, ?string $sameAppAsid = null, ?array $request = null): void
 {
     if ($sameAppAsid !== null) {
         // The phone already holds this member's app session: keep it.
         auth_open_session($user, ['amr' => 'card', 'asid' => $sameAppAsid], false);
+    } elseif (!is_app_request()) {
+        // A computer: registered, so the member can see and disconnect it.
+        $sid = card_login_session_create($user, $request);
+        auth_open_session($user, $sid !== null ? ['amr' => 'card', 'sid' => $sid] : ['amr' => 'card']);
     } else {
         auth_open_session($user, ['amr' => 'card']);
     }
@@ -949,4 +966,229 @@ function card_login_app_approval_state(): array
     $out['ok'] = true;
     $out['code'] = 'ok';
     return $out;
+}
+
+// ----------------------------------------------------------------------
+// Computers logged in with the card / from the app ("Mes ordinateurs")
+// ----------------------------------------------------------------------
+
+function card_login_session_create(array $user, ?array $request): ?string
+{
+    try {
+        $sid = bin2hex(random_bytes(16));
+        $now = time();
+        db()->prepare(
+            'INSERT INTO card_login_sessions
+                (sid, uid, request_id, via, device, ip, created_at, last_seen_at, expires_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+        )->execute([
+            $sid,
+            (string)$user['uid'],
+            $request['id'] ?? null,
+            (($request['ai_verdict'] ?? '') === 'app') ? 'app' : 'card',
+            mb_substr(card_login_describe_device($request['pc_user_agent'] ?? card_login_user_agent()), 0, 200),
+            $request['pc_ip'] ?? card_login_client_ip(),
+            gmdate('Y-m-d H:i:s', $now),
+            gmdate('Y-m-d H:i:s', $now),
+            gmdate('Y-m-d H:i:s', $now + session_web_idle_seconds()),
+        ]);
+        return $sid;
+    } catch (Throwable $e) {
+        // Table not created yet: the login still works, without the list.
+        error_log('[card-login] session create: ' . $e->getMessage());
+        return null;
+    }
+}
+
+/** Activity on the computer (auth/refresh): the session lasts 30 more minutes. */
+function card_login_session_touch(string $sid): void
+{
+    try {
+        db()->prepare(
+            'UPDATE card_login_sessions SET last_seen_at = UTC_TIMESTAMP(), expires_at = ?
+              WHERE sid = ? AND revoked_at IS NULL'
+        )->execute([gmdate('Y-m-d H:i:s', time() + session_web_idle_seconds()), $sid]);
+    } catch (Throwable $e) {
+        error_log('[card-login] session touch: ' . $e->getMessage());
+    }
+}
+
+/** Disconnected by the member (or unknown sid): the token is refused. */
+function card_login_session_revoked(string $sid, string $uid): bool
+{
+    static $cache = [];
+    if (isset($cache[$sid])) return $cache[$sid];
+    try {
+        $st = db()->prepare('SELECT uid, revoked_at FROM card_login_sessions WHERE sid = ? LIMIT 1');
+        $st->execute([$sid]);
+        $r = $st->fetch();
+        return $cache[$sid] = (!$r || (string)$r['uid'] !== $uid || !empty($r['revoked_at']));
+    } catch (Throwable $e) {
+        return $cache[$sid] = false; // table missing: don't lock members out
+    }
+}
+
+/** @param string|null $sid null = every computer of the member */
+function card_login_session_revoke(string $uid, ?string $sid): int
+{
+    try {
+        $sql = 'UPDATE card_login_sessions SET revoked_at = UTC_TIMESTAMP() WHERE uid = ? AND revoked_at IS NULL';
+        $args = [$uid];
+        if ($sid !== null) { $sql .= ' AND sid = ?'; $args[] = $sid; }
+        $st = db()->prepare($sql);
+        $st->execute($args);
+        return $st->rowCount();
+    } catch (Throwable $e) {
+        error_log('[card-login] session revoke: ' . $e->getMessage());
+        return 0;
+    }
+}
+
+/** Computers currently logged in for this member. */
+function card_login_sessions_active(string $uid): array
+{
+    try {
+        $st = db()->prepare(
+            'SELECT sid, via, device, ip, created_at, last_seen_at, expires_at FROM card_login_sessions
+              WHERE uid = ? AND revoked_at IS NULL AND expires_at > UTC_TIMESTAMP()
+              ORDER BY last_seen_at DESC LIMIT 20'
+        );
+        $st->execute([$uid]);
+        return $st->fetchAll();
+    } catch (Throwable $e) {
+        return [];
+    }
+}
+
+// ----------------------------------------------------------------------
+// Alert the super-admins when the automatic analysis keeps failing
+// ----------------------------------------------------------------------
+
+const CARD_LOGIN_ALERT_AFTER_FAILURES = 3;
+const CARD_LOGIN_ALERT_EVERY_SECONDS = 6 * 3600;
+
+function card_login_alert_state(): array
+{
+    try {
+        $st = db()->prepare("SELECT value FROM app_secrets WHERE id = 'card_login_alert' LIMIT 1");
+        $st->execute();
+        $v = $st->fetchColumn();
+        $a = is_string($v) ? json_decode($v, true) : null;
+        return is_array($a) ? $a : [];
+    } catch (Throwable $e) {
+        return [];
+    }
+}
+
+function card_login_alert_save(array $state): void
+{
+    try {
+        db()->prepare(
+            "INSERT INTO app_secrets (id, value, updated_by) VALUES ('card_login_alert', ?, 'system')
+             ON DUPLICATE KEY UPDATE value = VALUES(value), updated_by = VALUES(updated_by)"
+        )->execute([json_encode($state, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES)]);
+    } catch (Throwable $e) {
+        error_log('[card-login] alert state: ' . $e->getMessage());
+    }
+}
+
+/** @return array<int, array{uid: string, email: string}> */
+function card_login_super_admins(): array
+{
+    try {
+        $rows = db()->query("SELECT * FROM users WHERE status = 'active'")->fetchAll();
+    } catch (Throwable $e) {
+        return [];
+    }
+    $out = [];
+    foreach ($rows as $u) {
+        if (is_super_admin($u)) $out[] = ['uid' => (string)$u['uid'], 'email' => (string)($u['email'] ?? '')];
+    }
+    return $out;
+}
+
+/** Called after each analysis: alert on repeated failures, then on recovery. */
+function card_login_ai_health_after(array $ai): void
+{
+    $state = card_login_alert_state();
+    if (!isset($ai['error'])) {
+        if (!empty($state['down'])) {
+            $state['down'] = false;
+            card_login_alert_save($state);
+            card_login_alert_send(
+                'Connexion par carte : analyse automatique rétablie',
+                'Gemini répond à nouveau : les cartes sont de nouveau vérifiées automatiquement.'
+            );
+        }
+        return;
+    }
+    try {
+        $rows = db()->query(
+            "SELECT ai_verdict FROM card_login_requests
+              WHERE submitted_at IS NOT NULL AND ai_verdict IS NOT NULL AND ai_verdict <> 'app'
+              ORDER BY submitted_at DESC LIMIT " . CARD_LOGIN_ALERT_AFTER_FAILURES
+        )->fetchAll(PDO::FETCH_COLUMN);
+    } catch (Throwable $e) {
+        return;
+    }
+    if (count($rows) < CARD_LOGIN_ALERT_AFTER_FAILURES) return;
+    foreach ($rows as $v) if ($v !== 'error') return;
+    $last = (int)($state['alerted_at'] ?? 0);
+    if (!empty($state['down']) && time() - $last < CARD_LOGIN_ALERT_EVERY_SECONDS) return;
+
+    $detail = trim((string)($ai['error'] ?? '') . (!empty($ai['detail']) ? ' : ' . $ai['detail'] : ''));
+    card_login_alert_save(['down' => true, 'alerted_at' => time(), 'error' => $detail]);
+    card_login_alert_send(
+        'Connexion par carte : analyse automatique en panne',
+        'Les ' . CARD_LOGIN_ALERT_AFTER_FAILURES . ' dernières vérifications de carte ont échoué ('
+            . $detail . '). Les connexions attendent une validation manuelle. '
+            . 'Vérifiez la clé et le modèle Gemini : Paramètres → Connexion par carte adhérent → « Tester la clé ».'
+    );
+}
+
+function card_login_alert_send(string $title, string $body): void
+{
+    global $CONFIG;
+    $link = '/espace-adherents?tab=admin-config';
+    $admins = card_login_super_admins();
+    try {
+        push_notifications_to_users(array_column($admins, 'uid'), [
+            'type'     => 'system',
+            'title'    => $title,
+            'body'     => $body,
+            'link'     => $link,
+            'icon'     => 'shield',
+            'priority' => 'high',
+        ]);
+    } catch (Throwable $e) {
+        error_log('[card-login] alert notify: ' . $e->getMessage());
+    }
+    $url = rtrim((string)($CONFIG['site']['url'] ?? ''), '/') . $link;
+    foreach ($admins as $a) {
+        if ($a['email'] === '') continue;
+        try {
+            send_mail(
+                $a['email'],
+                '',
+                'AAJ — ' . $title,
+                '<p>' . htmlspecialchars($body) . '</p><p><a href="' . htmlspecialchars($url) . '">Ouvrir les paramètres</a></p>'
+            );
+        } catch (Throwable $e) {
+            error_log('[card-login] alert mail: ' . $e->getMessage());
+        }
+    }
+}
+
+// ----------------------------------------------------------------------
+// Provisional extension of expiring cards
+// ----------------------------------------------------------------------
+
+/** Is a card ending in $endYear accepted today by the provisional extension? */
+function card_login_grace_covers(int $endYear): bool
+{
+    $cfg = card_login_config();
+    if ($cfg['grace_end_year'] <= 0 || $cfg['grace_until'] === '') return false;
+    if ($endYear !== $cfg['grace_end_year']) return false;
+    $today = (new DateTimeImmutable('now', new DateTimeZone('Africa/Tunis')))->format('Y-m-d');
+    return $today <= $cfg['grace_until'];
 }

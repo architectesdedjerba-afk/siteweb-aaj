@@ -54,6 +54,14 @@ function current_user(): ?array
         $cache = false;
         return null;
     }
+    // Ordinateur connecté par la carte / l'application : le membre peut le
+    // déconnecter lui-même (« Mes ordinateurs connectés »).
+    if (!empty($payload['sid']) && function_exists('card_login_session_revoked')
+        && card_login_session_revoked((string)$payload['sid'], (string)$user['uid'])) {
+        $GLOBALS['auth_reject_reason'] = 'device_released';
+        $cache = false;
+        return null;
+    }
     $GLOBALS['auth_token_payload'] = $payload;
     // Essai 24h — démarrage du compteur côté serveur, dès la première requête
     // authentifiée après le changement du mot de passe temporaire. Le client

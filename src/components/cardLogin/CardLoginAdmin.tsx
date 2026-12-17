@@ -27,6 +27,7 @@ import { useToast } from '../../lib/toast';
 import {
   cardLogin,
   type CardLoginAdminItem,
+  type CardLoginStats,
   type CardMember,
 } from '../../lib/cardLogin';
 import { CardPrintGenerator, toBatchEntry, type BatchEntry } from './CardPrintGenerator';
@@ -362,14 +363,117 @@ function MemberCards() {
   );
 }
 
+function StatsView() {
+  const [days, setDays] = useState(30);
+  const [st, setSt] = useState<CardLoginStats | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    setSt(null);
+    setErr(null);
+    cardLogin.stats(days).then(setSt).catch((e) => setErr(e?.message || 'Chargement impossible.'));
+  }, [days]);
+
+  const pct = (n: number, t: number) => (t > 0 ? `${Math.round((n * 100) / t)} %` : '—');
+  const box = 'border border-aaj-border rounded p-4';
+  return (
+    <div className="space-y-6">
+      <div className="flex items-center gap-2 text-sm">
+        <span className="text-aaj-gray">Période :</span>
+        {[7, 30, 90, 365].map((d) => (
+          <button
+            key={d}
+            type="button"
+            onClick={() => setDays(d)}
+            className={`px-3 py-1 border rounded text-xs font-bold ${
+              days === d ? 'bg-aaj-dark text-white border-aaj-dark' : 'border-aaj-border hover:bg-slate-50'
+            }`}
+          >
+            {d} j
+          </button>
+        ))}
+      </div>
+      {err ? (
+        <p className="text-aaj-error text-sm">{err}</p>
+      ) : !st ? (
+        <div className="flex items-center gap-2 text-aaj-gray text-sm py-8 justify-center">
+          <Loader2 className="animate-spin" size={18} /> Chargement…
+        </div>
+      ) : st.counts.total === 0 ? (
+        <p className="text-aaj-gray text-sm py-8 text-center">Aucune connexion par carte sur la période.</p>
+      ) : (
+        (() => {
+          const c = st.counts;
+          const cardChecks = c.total - c.app;
+          const tiles: Array<[string, string, string]> = [
+            ['Connexions', String(c.total), `dont ${c.app} autorisée(s) depuis l’application`],
+            ['Validées automatiquement', String(c.auto), pct(c.auto, cardChecks) + ' des vérifications de carte'],
+            ['Validées par un admin', String(c.admin_ok), pct(c.admin_ok, cardChecks)],
+            ['Refusées', String(c.refused + c.admin_ko), `${c.refused} par l’analyse, ${c.admin_ko} par un admin`],
+            ['En attente', String(c.pending), 'à valider dans « À valider »'],
+            ['Gemini indisponible', String(c.ai_errors), pct(c.ai_errors, cardChecks)],
+            ['Avec « Refaire un essai »', String(c.retried), pct(c.retried, cardChecks)],
+          ];
+          return (
+            <>
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+                {tiles.map(([t, v, sub]) => (
+                  <div key={t} className={box}>
+                    <p className="text-[10px] uppercase font-black tracking-[2px] text-aaj-gray">{t}</p>
+                    <p className="text-2xl font-black mt-1">{v}</p>
+                    <p className="text-xs text-aaj-gray mt-1">{sub}</p>
+                  </div>
+                ))}
+              </div>
+              <div className="grid md:grid-cols-2 gap-4">
+                <div className={box}>
+                  <p className="text-xs font-black uppercase tracking-widest mb-3">Points non validés les plus fréquents</p>
+                  {st.hints.length === 0 ? (
+                    <p className="text-sm text-aaj-gray">Aucun.</p>
+                  ) : (
+                    <ul className="space-y-2 text-sm">
+                      {st.hints.map((h) => (
+                        <li key={h.key} className="flex justify-between gap-4">
+                          <span>{h.label}</span>
+                          <span className="font-bold">{h.count}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+                <div className={box}>
+                  <p className="text-xs font-black uppercase tracking-widest mb-3">Geste de l’étape 2 : non reconnu</p>
+                  {st.gestures.length === 0 ? (
+                    <p className="text-sm text-aaj-gray">Pas encore de données.</p>
+                  ) : (
+                    <ul className="space-y-2 text-sm">
+                      {st.gestures.map((g) => (
+                        <li key={g.id} className="flex justify-between gap-4">
+                          <span>{g.label}</span>
+                          <span className="font-bold">
+                            {g.missed} / {g.total} ({pct(g.missed, g.total)})
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </div>
+            </>
+          );
+        })()
+      )}
+    </div>
+  );
+}
+
 export function CardLoginAdmin() {
   const toastRef = useStableToast();
-  const [view, setView] = useState<'review' | 'all' | 'cards'>('review');
+  const [view, setView] = useState<'review' | 'all' | 'cards' | 'stats'>('review');
   const [items, setItems] = useState<CardLoginAdminItem[]>([]);
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
-    if (view === 'cards') return;
+    if (view === 'cards' || view === 'stats') return;
     try {
       setItems((await cardLogin.adminRequests(view)).items);
     } catch (err: any) {
@@ -416,7 +520,8 @@ export function CardLoginAdmin() {
         {tab('review', 'À valider')}
         {tab('all', 'Historique')}
         {tab('cards', 'Cartes des membres')}
-        {view !== 'cards' && (
+        {tab('stats', 'Statistiques')}
+        {view !== 'cards' && view !== 'stats' && (
           <button
             type="button"
             onClick={() => { setLoading(true); load(); }}
@@ -430,6 +535,8 @@ export function CardLoginAdmin() {
 
       {view === 'cards' ? (
         <MemberCards />
+      ) : view === 'stats' ? (
+        <StatsView />
       ) : loading ? (
         <div className="flex items-center gap-2 text-aaj-gray text-sm py-12 justify-center">
           <Loader2 className="animate-spin" size={18} /> Chargement…
