@@ -681,18 +681,6 @@ export const MemberSpacePage = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [notifOpenId, activeTab, commissionPVs.length]);
 
-  // Connexion au Portail Djerba UNESCO avec le compte AAJ : le portail envoie
-  // l'adhérent sur /api/sso/unesco-portal, qui le renvoie ici s'il n'est pas
-  // connecté (?sso=unesco-portal&state=…). Une fois la session ouverte (et le
-  // mot de passe provisoire remplacé), on repart vers l'API qui signe le jeton.
-  const ssoTarget = searchParams.get('sso') === 'unesco-portal' ? searchParams.get('state') : null;
-  useEffect(() => {
-    if (!ssoTarget || !user || !userProfile || mustChangePassword) return;
-    window.location.replace(
-      `/api/sso/unesco-portal?state=${encodeURIComponent(ssoTarget)}&retry=1`
-    );
-  }, [ssoTarget, user, userProfile, mustChangePassword]);
-
   // Lit ?tab=... au chargement (ex: lien depuis le drawer cloche).
   useEffect(() => {
     let tab = searchParams.get('tab');
@@ -4304,13 +4292,6 @@ export const MemberSpacePage = () => {
           <div className="mb-8 p-4 bg-red-50 text-red-600 rounded border border-red-100 text-[11px] font-bold uppercase tracking-wider flex items-center gap-3">
             <Shield size={16} />
             {error}
-          </div>
-        )}
-
-        {ssoTarget && (
-          <div className="mb-8 p-4 bg-aaj-soft text-aaj-dark rounded border border-aaj-border text-xs leading-relaxed">
-            Connectez-vous à votre espace adhérent pour accéder au{' '}
-            <strong>Portail Djerba UNESCO</strong> : vous y serez redirigé automatiquement.
           </div>
         )}
 
