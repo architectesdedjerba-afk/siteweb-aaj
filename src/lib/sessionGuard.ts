@@ -17,7 +17,7 @@
 
 import { useEffect } from 'react';
 import { http } from './api';
-import { auth, signOut, type User } from './firebase';
+import { auth, LAST_ACTIVITY_KEY, signOut, type User } from './firebase';
 
 type RefreshResponse = {
   user: true | null;
@@ -26,7 +26,6 @@ type RefreshResponse = {
   reason?: string;
 };
 
-const LAST_ACTIVITY_KEY = 'aaj_last_activity';
 const LAST_REFRESH_KEY = 'aaj_last_refresh';
 const LOGOUT_REASON_KEY = 'aaj_logout_reason';
 const REFRESH_EVERY_MS = 60_000;
