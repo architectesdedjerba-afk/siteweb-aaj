@@ -1199,6 +1199,11 @@ function run_auto_migrations(): void
     } catch (Throwable $e) {
         error_log('[migrations] ' . $e->getMessage());
     }
+    try {
+        migration_031_card_login_sessions();
+    } catch (Throwable $e) {
+        error_log('[migrations] ' . $e->getMessage());
+    }
 }
 
 /**
@@ -1212,6 +1217,32 @@ function migration_028_calls_attachments(): void
     if (!column_exists('calls', 'attachments')) {
         db()->exec('ALTER TABLE `calls` ADD COLUMN `attachments` MEDIUMTEXT NULL AFTER `attachment_file_name`');
     }
+}
+
+/**
+ * Migration 031 — ordinateurs connectés par la carte ou depuis l'application :
+ * une ligne par session (jeton `sid`), pour que le membre voie ses
+ * ordinateurs connectés et puisse les déconnecter lui-même.
+ */
+function migration_031_card_login_sessions(): void
+{
+    if (table_exists('card_login_sessions')) return;
+    db()->exec(<<<'SQL'
+CREATE TABLE IF NOT EXISTS card_login_sessions (
+  sid          CHAR(32)     NOT NULL,
+  uid          VARCHAR(64)  NOT NULL,
+  request_id   VARCHAR(32)  NULL,
+  via          VARCHAR(8)   NOT NULL DEFAULT 'card',
+  device       VARCHAR(200) NULL,
+  ip           VARCHAR(64)  NULL,
+  created_at   DATETIME     NOT NULL,
+  last_seen_at DATETIME     NOT NULL,
+  expires_at   DATETIME     NOT NULL,
+  revoked_at   DATETIME     NULL,
+  PRIMARY KEY (sid),
+  KEY idx_cls_uid (uid, expires_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+SQL);
 }
 
 /**
