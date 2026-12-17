@@ -8,18 +8,80 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
-import { CheckCircle2, Loader2, RefreshCw, ShieldAlert, Smartphone } from 'lucide-react';
+import { CheckCircle2, CreditCard, Loader2, RefreshCw, ShieldAlert, Smartphone } from 'lucide-react';
+import { isAndroidAppShell } from '../../lib/appMode';
 import { auth } from '../../lib/firebase';
 import {
   cardLogin,
   cardLoginScanUrl,
+  cardSelfLogin,
   type CardLoginStart,
   type CardLoginStatus,
 } from '../../lib/cardLogin';
 
 const FINAL: CardLoginStatus[] = ['consumed', 'rejected', 'cancelled', 'expired'];
 
+/**
+ * In the AAJ Android app there is no computer: the phone checks the card
+ * itself (the QR would be shown on the phone that has to scan it).
+ */
+function CardLoginSelfStart({ onCancel }: { onCancel?: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const go = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const s = await cardLogin.start();
+      cardSelfLogin.save({ id: s.id, pcSecret: s.pcSecret, pairCode: s.pairCode });
+      const u = new URL(cardLoginScanUrl(s));
+      window.location.assign(u.pathname + u.search);
+    } catch (err: any) {
+      setError(
+        err?.code === 'rate_limited'
+          ? 'Trop de tentatives. Réessayez dans un moment.'
+          : 'Impossible de lancer la vérification de la carte.'
+      );
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="rounded border border-aaj-border bg-slate-50 p-6 text-center flex flex-col items-center gap-4">
+      <CreditCard className="text-aaj-royal" size={36} />
+      <p className="text-aaj-dark font-bold max-w-sm">Connexion avec votre carte adhérent</p>
+      <p className="text-aaj-gray text-sm max-w-sm">
+        Préparez votre carte : ce téléphone va la photographier en 2 étapes. Ensuite, l’application
+        pourra autoriser vos connexions sur ordinateur sans la carte pendant 6 mois.
+      </p>
+      {error && <p className="text-aaj-error text-sm">{error}</p>}
+      <button
+        type="button"
+        onClick={go}
+        disabled={busy}
+        className="bg-aaj-dark text-white px-6 py-3 rounded font-black uppercase tracking-[2px] text-[11px] hover:bg-aaj-royal transition-colors flex items-center gap-2 disabled:opacity-50"
+      >
+        {busy ? <Loader2 size={14} className="animate-spin" /> : <CreditCard size={14} />}
+        Vérifier ma carte
+      </button>
+      {onCancel && (
+        <button
+          type="button"
+          onClick={onCancel}
+          className="text-aaj-gray hover:text-aaj-royal text-[10px] font-black uppercase tracking-[2.5px]"
+        >
+          Annuler
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function CardLoginPanel({ onCancel }: { onCancel?: () => void }) {
+  if (isAndroidAppShell()) return <CardLoginSelfStart onCancel={onCancel} />;
+  return <CardLoginQrPanel onCancel={onCancel} />;
+}
+
+function CardLoginQrPanel({ onCancel }: { onCancel?: () => void }) {
   const [start, setStart] = useState<CardLoginStart | null>(null);
   const [qr, setQr] = useState<string | null>(null);
   const [status, setStatus] = useState<CardLoginStatus | 'starting' | 'error'>('starting');
@@ -48,7 +110,9 @@ export function CardLoginPanel({ onCancel }: { onCancel?: () => void }) {
         })
       );
       setStatus('pending');
-      setMessage('Scannez ce QR code avec l’appareil photo de votre téléphone.');
+      setMessage(
+        'Scannez ce QR code avec l’application AAJ (« Connecter un ordinateur ») ou avec l’appareil photo de votre téléphone.'
+      );
     } catch (err: any) {
       setStatus('error');
       setMessage(

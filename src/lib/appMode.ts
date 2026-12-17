@@ -15,6 +15,15 @@ export function isMobileApp(): boolean {
   return Boolean(standalone);
 }
 
+/**
+ * L'application Android « AAJ Adhérents » (WebView, user-agent « AAJApp »).
+ * C'est la seule que le serveur reconnaît comme application (session d'un
+ * seul téléphone) : elle seule peut autoriser un ordinateur sans la carte.
+ */
+export function isAndroidAppShell(): boolean {
+  return typeof navigator !== 'undefined' && /AAJApp/i.test(navigator.userAgent);
+}
+
 export function isAndroidDevice(): boolean {
   return typeof navigator !== 'undefined' && /Android/i.test(navigator.userAgent);
 }

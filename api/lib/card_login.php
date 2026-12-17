@@ -870,7 +870,83 @@ function card_login_member_hints(array $row): array
  * Session for a card login: same rules as a password login (PC: 30 min of
  * inactivity; mobile app: long session, one phone at a time).
  */
-function card_login_open_session(array $user): void
+function card_login_open_session(array $user, ?string $sameAppAsid = null): void
 {
-    auth_open_session($user, ['amr' => 'card']);
+    if ($sameAppAsid !== null) {
+        // The phone already holds this member's app session: keep it.
+        auth_open_session($user, ['amr' => 'card', 'asid' => $sameAppAsid], false);
+    } else {
+        auth_open_session($user, ['amr' => 'card']);
+    }
+    // In the app, the card was checked on this phone: it may now approve
+    // computer logins for `app_card_days` days.
+    if (is_app_request()) card_login_mark_app_verified((string)$user['uid']);
+}
+
+/** Days a card check done in the app lets the phone approve computers. */
+const CARD_LOGIN_APP_CARD_DAYS = 180;
+
+/** The app session of this phone (current request) is the member's, card-checked now. */
+function card_login_mark_app_verified(string $uid): void
+{
+    try {
+        db()->prepare(
+            'UPDATE users SET app_card_asid = app_session_id, app_card_verified_at = UTC_TIMESTAMP()
+              WHERE uid = ? AND app_session_id IS NOT NULL AND app_session_id <> \'\''
+        )->execute([$uid]);
+    } catch (PDOException $e) {
+        error_log('[card-login] app card mark: ' . $e->getMessage());
+    }
+}
+
+/**
+ * App session of the current request, when it belongs to the logged-in
+ * member: [user, asid]. Null when the request does not come from the app
+ * or the app is not logged in.
+ */
+function card_login_current_app_session(): ?array
+{
+    if (!is_app_request()) return null;
+    $user = current_user();
+    $payload = $GLOBALS['auth_token_payload'] ?? [];
+    if (!$user || ($payload['kind'] ?? '') !== 'app') return null;
+    $asid = (string)($payload['asid'] ?? '');
+    if ($asid === '' || !hash_equals((string)($user['app_session_id'] ?? ''), $asid)) return null;
+    return [$user, $asid];
+}
+
+/**
+ * Can this phone approve a computer login without the card?
+ * @return array{ok: bool, code: string, verifiedAt: ?string, expiresAt: ?string, name: string}
+ *   code ∈ ok | not_app | not_logged_in | card_required | card_expired | card_revoked
+ */
+function card_login_app_approval_state(): array
+{
+    $out = ['ok' => false, 'code' => 'not_app', 'verifiedAt' => null, 'expiresAt' => null, 'name' => ''];
+    if (!is_app_request()) return $out;
+    $s = card_login_current_app_session();
+    if (!$s) { $out['code'] = 'not_logged_in'; return $out; }
+    [$user, $asid] = $s;
+    $out['name'] = trim((string)($user['first_name'] ?? '') . ' ' . (string)($user['last_name'] ?? ''))
+        ?: (string)($user['display_name'] ?? '');
+    if (($user['status'] ?? '') !== 'active' || !empty($user['card_revoked_at'])) {
+        $out['code'] = 'card_revoked';
+        return $out;
+    }
+    $at = (string)($user['app_card_verified_at'] ?? '');
+    if ($at === '' || !hash_equals((string)($user['app_card_asid'] ?? ''), $asid)) {
+        $out['code'] = 'card_required';
+        return $out;
+    }
+    $t = strtotime($at . ' UTC');
+    $exp = $t + CARD_LOGIN_APP_CARD_DAYS * 86400;
+    $out['verifiedAt'] = gmdate('c', $t);
+    $out['expiresAt'] = gmdate('c', $exp);
+    if ($exp <= time()) {
+        $out['code'] = 'card_expired';
+        return $out;
+    }
+    $out['ok'] = true;
+    $out['code'] = 'ok';
+    return $out;
 }
