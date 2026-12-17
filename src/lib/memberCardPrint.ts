@@ -41,7 +41,8 @@ export const SAFE_MARGIN = 2.5;
 
 export type CardOrientation = 'portrait' | 'landscape';
 export type CardFont = 'helvetica' | 'times' | 'courier' | 'montserrat' | 'oswald' | 'playfair';
-export type CardWeight = 'normal' | 'bold' | 'extrabold';
+export type CardWeight = 'normal' | 'medium' | 'semibold' | 'bold' | 'extrabold';
+export const CARD_WEIGHTS: readonly CardWeight[] = ['normal', 'medium', 'semibold', 'bold', 'extrabold'];
 export type CardAlign = 'left' | 'center' | 'right';
 
 export const FONT_LABELS: Record<CardFont, string> = {
@@ -98,7 +99,13 @@ export interface QrEl {
   color: string | null;
   modules: 'dots' | 'squares';
   finders: 'round' | 'square';
+  /** Contenu encodé : {matricule}, {nom} et {validite} sont remplacés. */
+  content: string;
+  /** Version minimale (densité : 21 + 4 × (v − 1) modules de côté) ; null = la plus petite possible. */
+  version: number | null;
 }
+
+export const QR_DEFAULT_CONTENT = '{matricule}';
 
 export interface CardTemplate {
   version: 2;
@@ -179,7 +186,7 @@ export const DEFAULT_TEMPLATE: CardTemplate = {
   mat: text(37, 14, 0.3, 'bold'),
   valLabel: text(46, 6.5, 0.6, 'normal'),
   val: text(52.5, 12, 0.3, 'bold'),
-  qr: { show: true, x: CR80_SHORT / 2, y: 58, size: 22, color: null, modules: 'dots', finders: 'round' },
+  qr: { show: true, x: CR80_SHORT / 2, y: 58, size: 22, color: null, modules: 'dots', finders: 'round', content: QR_DEFAULT_CONTENT, version: null },
   matLabelText: 'MATRICULE',
   valLabelText: 'VALIDITÉ',
   extras: [],
@@ -235,7 +242,7 @@ function sanitizeText(raw: any, def: TextEl): TextEl {
     size: Math.max(2, num(raw.size, def.size)),
     spacing: num(raw.spacing, def.spacing),
     font: raw.font === null ? null : oneOf(raw.font, FONTS, def.font ?? 'helvetica'),
-    weight: oneOf(raw.weight, ['normal', 'bold', 'extrabold'] as const, def.weight),
+    weight: oneOf(raw.weight, CARD_WEIGHTS, def.weight),
     color: color(raw.color, def.color),
     align: oneOf(raw.align, ['left', 'center', 'right'] as const, def.align),
     ...(raw.inBackground ? { inBackground: true } : {}),
@@ -301,6 +308,8 @@ export function sanitizeTemplate(raw: Record<string, any> | null | undefined): C
       color: color(q.color, null),
       modules: oneOf(q.modules, ['dots', 'squares'] as const, d.qr.modules),
       finders: oneOf(q.finders, ['round', 'square'] as const, d.qr.finders),
+      content: typeof q.content === 'string' && q.content.trim() ? q.content.slice(0, 500) : d.qr.content,
+      version: typeof q.version === 'number' && q.version >= 1 && q.version <= 40 ? Math.round(q.version) : null,
     },
     matLabelText: typeof raw.matLabelText === 'string' && raw.matLabelText.trim() ? raw.matLabelText : d.matLabelText,
     valLabelText: typeof raw.valLabelText === 'string' && raw.valLabelText.trim() ? raw.valLabelText : d.valLabelText,
@@ -349,8 +358,11 @@ export async function saveCardTemplate(t: CardTemplate): Promise<CardTemplate> {
 // ---------------------------------------------------------------------------
 
 const FONT_FILES: Partial<Record<CardFont, Partial<Record<CardWeight, string>>>> = {
-  montserrat: { normal: 'Montserrat-400.ttf', bold: 'Montserrat-700.ttf', extrabold: 'Montserrat-800.ttf' },
-  oswald: { normal: 'Oswald-400.ttf', bold: 'Oswald-700.ttf' },
+  montserrat: {
+    normal: 'Montserrat-400.ttf', medium: 'Montserrat-500.ttf', semibold: 'Montserrat-600.ttf',
+    bold: 'Montserrat-700.ttf', extrabold: 'Montserrat-800.ttf',
+  },
+  oswald: { normal: 'Oswald-400.ttf', medium: 'Oswald-500.ttf', semibold: 'Oswald-600.ttf', bold: 'Oswald-700.ttf' },
   playfair: { normal: 'PlayfairDisplay-400.ttf', bold: 'PlayfairDisplay-700.ttf' },
 };
 
@@ -367,19 +379,28 @@ const CSS_FACE: Partial<Record<CardFont, string>> = {
   oswald: 'AAJCard Oswald',
   playfair: 'AAJCard Playfair',
 };
-const WEIGHT_NUM: Record<CardWeight, number> = { normal: 400, bold: 700, extrabold: 800 };
+const WEIGHT_NUM: Record<CardWeight, number> = { normal: 400, medium: 500, semibold: 600, bold: 700, extrabold: 800 };
+/** Graisse la plus proche parmi celles disponibles (ordre de repli). */
+const WEIGHT_FALLBACK: Record<CardWeight, CardWeight[]> = {
+  normal: ['normal'], medium: ['medium', 'normal'], semibold: ['semibold', 'bold', 'normal'],
+  bold: ['bold', 'normal'], extrabold: ['extrabold', 'bold', 'normal'],
+};
+const availWeight = (font: CardFont, w: CardWeight): CardWeight => {
+  const files = FONT_FILES[font];
+  if (!files) return w === 'normal' || w === 'medium' ? 'normal' : 'bold';
+  return WEIGHT_FALLBACK[w].find((x) => files[x]) ?? 'normal';
+};
 
 /** Fichier TTF utilisé pour une police et une graisse (la plus proche disponible). */
 function fontFile(font: CardFont, weight: CardWeight): string | null {
   const files = FONT_FILES[font];
   if (!files) return null;
-  return files[weight] ?? (weight === 'extrabold' ? files.bold : null) ?? files.normal ?? null;
+  return files[availWeight(font, weight)] ?? null;
 }
 
 export const cssFontFamily = (f: CardFont) => CSS_FAMILY[f];
 export const cssFontWeight = (font: CardFont, w: CardWeight) => {
-  if (FONT_FILES[font] && !FONT_FILES[font]![w]) return w === 'extrabold' ? 700 : 400;
-  return WEIGHT_NUM[w];
+  return WEIGHT_NUM[availWeight(font, w)];
 };
 
 const fontDataCache = new Map<string, Promise<ArrayBuffer>>();
@@ -429,9 +450,20 @@ export interface QrShape {
   finders: Array<{ x: number; y: number }>;
 }
 
+/** Contenu du QR d'une carte (modèle de contenu avec ses champs remplacés). */
+export function qrContent(t: CardTemplate, card: PrintCard): string {
+  const out = (t.qr.content || QR_DEFAULT_CONTENT)
+    .replace(/\{matricule\}/gi, card.matricule.toUpperCase())
+    .replace(/\{nom\}/gi, printedName(card.name))
+    .replace(/\{validit[eé]\}/gi, card.validity);
+  return out.trim() || card.matricule.toUpperCase();
+}
+
 /** QR dans un carré de `size` mm dont le coin haut-gauche est (left, top). */
-export function qrShape(content: string, size: number, left: number, top: number): QrShape {
-  const qr = QRCode.create(content, { errorCorrectionLevel: 'M' });
+export function qrShape(content: string, size: number, left: number, top: number, minVersion: number | null = null): QrShape {
+  let qr = QRCode.create(content, { errorCorrectionLevel: 'M' });
+  // Densité imposée (pour ressembler à la carte existante) : version supérieure.
+  if (minVersion && minVersion > qr.version) qr = QRCode.create(content, { errorCorrectionLevel: 'M', version: Math.min(40, minVersion) });
   const n = qr.modules.size;
   const cell = size / n;
   const inFinder = (r: number, c: number) =>
@@ -542,7 +574,7 @@ export function layoutCard(t: CardTemplate, card: PrintCard, measure: Measure): 
 
   const mat = card.matricule.toUpperCase();
   const qr = t.qr.show && mat
-    ? { ...qrShape(mat, t.qr.size, t.qr.x - t.qr.size / 2, t.qr.y), color: t.qr.color ?? t.textColor, modules_: t.qr.modules, finders_: t.qr.finders }
+    ? { ...qrShape(qrContent(t, card), t.qr.size, t.qr.x - t.qr.size / 2, t.qr.y, t.qr.version), color: t.qr.color ?? t.textColor, modules_: t.qr.modules, finders_: t.qr.finders }
     : null;
   return { w, h, texts, qr };
 }
@@ -601,7 +633,7 @@ const arrayBufferToBase64 = (buf: ArrayBuffer) => {
 function pdfFont(font: CardFont, weight: CardWeight): [string, string] {
   const file = fontFile(font, weight);
   if (file) return [file.replace(/\.ttf$/, ''), 'normal'];
-  return [font, weight === 'normal' ? 'normal' : 'bold'];
+  return [font, availWeight(font, weight)];
 }
 
 async function registerFonts(pdf: Pdf, fonts: Array<[CardFont, CardWeight]>) {
@@ -756,12 +788,12 @@ export async function buildProofSheetPdf(cards: PrintCard[], t: CardTemplate = D
 }
 
 /** Données variables pour un imprimeur qui compose lui-même (CSV UTF-8, « ; »). */
-export function buildCsv(cards: PrintCard[]): Blob {
+export function buildCsv(cards: PrintCard[], t?: CardTemplate): Blob {
   const esc = (s: string) => (/[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
   const lines = [
     'NOM;MATRICULE;VALIDITE;QR',
     ...cards.map((c) =>
-      [printedName(c.name), c.matricule.toUpperCase(), c.validity, c.matricule.toUpperCase()].map(esc).join(';')
+      [printedName(c.name), c.matricule.toUpperCase(), c.validity, t ? qrContent(t, c) : c.matricule.toUpperCase()].map(esc).join(';')
     ),
   ];
   return new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });

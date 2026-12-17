@@ -28,6 +28,8 @@ import {
   canvasMeasure,
   cardSize,
   cloneTemplate,
+  cssFontFamily,
+  cssFontWeight,
   ensureCssFonts,
   type CardAlign,
   type CardFont,
@@ -332,6 +334,8 @@ interface InkAnalysis {
   ink: RGB;
   /** Pixels (indices globaux) des signes de l'élément, à effacer. */
   pixels: number[];
+  /** QR : côté (px) des repères de position (7 modules), s'ils sont repérés. */
+  finder?: number;
 }
 
 /**
@@ -341,7 +345,14 @@ interface InkAnalysis {
  * taille compatible : un logo ou un filet qui traverse la zone, ou un texte
  * fixe voisin (`avoid`), n'est pas pris pour l'élément.
  */
-export function analyzeElement(im: Img, core: Rect, cardBg: RGB, avoid: Rect[], kind: 'text' | 'qr'): InkAnalysis | null {
+export function analyzeElement(
+  im: Img,
+  core: Rect,
+  avoid: Rect[],
+  kind: 'text' | 'qr',
+  /** Texte attendu : sans accent ni minuscule, la ligne est bornée au plus près. */
+  text = ''
+): InkAnalysis | null {
   const gh = Math.max(4, core.y1 - core.y0);
   const gw = Math.max(4, core.x1 - core.x0);
   const padY = kind === 'qr' ? 0.08 * gh : 0.35 * gh;
@@ -354,36 +365,74 @@ export function analyzeElement(im: Img, core: Rect, cardBg: RGB, avoid: Rect[], 
   const rh = r.y1 - r.y0;
   if (rw < 4 || rh < 4) return null;
 
-  // 1. Encre / fond.
+  // 1. Encre / fond. Sur une photo, l'éclairage (reflets, ombre) fait varier
+  // le fond d'un bout à l'autre : l'encre est ce qui se détache du fond LOCAL,
+  // dans la direction fond → encre.
   const pts: RGB[] = [];
   const step = Math.max(1, Math.round(Math.sqrt((rw * rh) / 8000)));
   for (let y = r.y0; y < r.y1; y += step) for (let x = r.x0; x < r.x1; x += step) pts.push(px(im, x, y));
   if (pts.length < 20) return null;
-  const lum = (c: RGB) => 0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2];
-  let c1 = pts.reduce((a, b) => (lum(b) < lum(a) ? b : a));
-  let c2 = pts.reduce((a, b) => (lum(b) > lum(a) ? b : a));
-  for (let it = 0; it < 10; it++) {
-    const s1: RGB = [0, 0, 0]; const s2: RGB = [0, 0, 0];
-    let n1 = 0; let n2 = 0;
-    for (const p of pts) {
-      if (rgbDist(p, c1) <= rgbDist(p, c2)) { s1[0] += p[0]; s1[1] += p[1]; s1[2] += p[2]; n1++; }
-      else { s2[0] += p[0]; s2[1] += p[1]; s2[2] += p[2]; n2++; }
-    }
-    if (n1) c1 = [s1[0] / n1, s1[1] / n1, s1[2] / n1];
-    if (n2) c2 = [s2[0] / n2, s2[1] / n2, s2[2] / n2];
+  const pct = (a: ArrayLike<number>, q: number) => {
+    const v = Float64Array.from(a).sort();
+    return v[Math.min(v.length - 1, Math.max(0, Math.floor(q * (v.length - 1))))];
+  };
+  const paper0: RGB = [0, 1, 2].map((k) => pct(pts.map((c) => c[k]), 0.5)) as RGB;
+  // Encre provisoire : les pixels les plus éloignés du fond, dans la boîte de Gemini.
+  const corePts: RGB[] = [];
+  const cstep = Math.max(1, Math.round(Math.sqrt(((core.x1 - core.x0) * (core.y1 - core.y0)) / 6000)));
+  for (let y = Math.max(0, core.y0); y < Math.min(im.h, core.y1); y += cstep) {
+    for (let x = Math.max(0, core.x0); x < Math.min(im.w, core.x1); x += cstep) corePts.push(px(im, x, y));
   }
-  const [ink, paper] = rgbDist(c1, cardBg) > rgbDist(c2, cardBg) ? [c1, c2] : [c2, c1];
-  const contrast = rgbDist(ink, paper);
-  if (contrast < 35) return null;
+  if (corePts.length < 20) return null;
+  const dists = corePts.map((c) => rgbDist(c, paper0));
+  const dCut = pct(dists, 0.92);
+  const far = corePts.filter((_, i) => dists[i] >= dCut);
+  const ink0: RGB = [0, 1, 2].map((k) => far.reduce((s2, c) => s2 + c[k], 0) / far.length) as RGB;
+  const len = rgbDist(ink0, paper0);
+  if (len < 35) return null;
+  const dir = [(ink0[0] - paper0[0]) / len, (ink0[1] - paper0[1]) / len, (ink0[2] - paper0[2]) / len];
+  const P = new Float32Array(rw * rh);
+  for (let y = 0; y < rh; y++) {
+    for (let x = 0; x < rw; x++) {
+      const i = ((r.y0 + y) * im.w + r.x0 + x) * 4;
+      P[y * rw + x] = (im.d[i] - paper0[0]) * dir[0] + (im.d[i + 1] - paper0[1]) * dir[1] + (im.d[i + 2] - paper0[2]) * dir[2];
+    }
+  }
+  // Fond local : bas centile par cases (l'encre n'occupe qu'une part de chaque case).
+  const win = Math.max(6, Math.round(kind === 'qr' ? 0.12 * gh : 1.5 * gh));
+  const gx = Math.ceil(rw / win);
+  const gy = Math.ceil(rh / win);
+  const cell = new Float32Array(gx * gy);
+  for (let cy = 0; cy < gy; cy++) {
+    for (let cx = 0; cx < gx; cx++) {
+      const v: number[] = [];
+      const s2 = Math.max(1, Math.floor(win / 12));
+      for (let y = cy * win; y < Math.min(rh, (cy + 1) * win); y += s2) {
+        for (let x = cx * win; x < Math.min(rw, (cx + 1) * win); x += s2) v.push(P[y * rw + x]);
+      }
+      cell[cy * gx + cx] = pct(v, 0.12);
+    }
+  }
+  const bgAt = (x: number, y: number) => {
+    const fx = Math.min(gx - 1, Math.max(0, x / win - 0.5));
+    const fy = Math.min(gy - 1, Math.max(0, y / win - 0.5));
+    const x0 = Math.floor(fx); const y0 = Math.floor(fy);
+    const x1 = Math.min(gx - 1, x0 + 1); const y1 = Math.min(gy - 1, y0 + 1);
+    const ax = fx - x0; const ay = fy - y0;
+    return (cell[y0 * gx + x0] * (1 - ax) + cell[y0 * gx + x1] * ax) * (1 - ay) + (cell[y1 * gx + x0] * (1 - ax) + cell[y1 * gx + x1] * ax) * ay;
+  };
+  const D = new Float32Array(rw * rh);
+  for (let y = 0; y < rh; y++) for (let x = 0; x < rw; x++) D[y * rw + x] = P[y * rw + x] - bgAt(x, y);
+  const coreD: number[] = [];
+  for (let y = Math.max(0, core.y0 - r.y0); y < Math.min(rh, core.y1 - r.y0); y += cstep) {
+    for (let x = Math.max(0, core.x0 - r.x0); x < Math.min(rw, core.x1 - r.x0); x += cstep) coreD.push(D[y * rw + x]);
+  }
+  const inkLevel = pct(coreD, 0.95);
+  if (inkLevel < 30) return null;
 
   // 2. Masque d'encre et composantes connexes (8-voisinage).
   const m = new Uint8Array(rw * rh);
-  for (let y = 0; y < rh; y++) {
-    for (let x = 0; x < rw; x++) {
-      const c = px(im, r.x0 + x, r.y0 + y);
-      if (rgbDist(c, ink) < rgbDist(c, paper)) m[y * rw + x] = 1;
-    }
-  }
+  for (let i = 0; i < m.length; i++) if (D[i] > 0.5 * inkLevel) m[i] = 1;
   const label = new Int32Array(rw * rh).fill(-1);
   type Comp = { x0: number; y0: number; x1: number; y1: number; px: number[] };
   const comps: Comp[] = [];
@@ -432,36 +481,147 @@ export function analyzeElement(im: Img, core: Rect, cardBg: RGB, avoid: Rect[], 
 
   /** Pixels retenus (coordonnées locales) : composantes entières ou découpées. */
   const chosen: number[] = [];
+  let finder: number | undefined;
   if (kind === 'qr') {
-    for (const c of cands) {
-      if (c.y1 - c.y0 + 1 > 1.15 * gh || c.x1 - c.x0 + 1 > 1.15 * gw) continue;
-      chosen.push(...c.px);
+    const parts = cands.filter((c) => c.y1 - c.y0 + 1 <= 1.15 * gh && c.x1 - c.x0 + 1 <= 1.15 * gw);
+    // Grains isolés autour du QR (texture, poussière) : écartés par la densité
+    // d'encre des lignes et colonnes, nettement plus forte dans le QR.
+    const rows = new Float32Array(rh);
+    const cols = new Float32Array(rw);
+    for (const c of parts) for (const j of c.px) { rows[Math.floor(j / rw)]++; cols[j % rw]++; }
+    const span = (a: Float32Array) => {
+      const nz = Array.from(a).filter((v) => v > 0).sort((x, y) => x - y);
+      if (!nz.length) return [0, a.length - 1];
+      const cut = 0.2 * nz[Math.floor(nz.length * 0.75)];
+      // Plus longue suite (tolérant de petits creux) au-dessus du seuil.
+      let best: [number, number] = [0, a.length - 1];
+      let bestLen = -1;
+      let start = -1;
+      let gap = 0;
+      const maxGap = Math.max(3, Math.round(0.04 * a.length));
+      for (let i = 0; i <= a.length; i++) {
+        if (i < a.length && a[i] >= cut) {
+          if (start < 0) start = i;
+          gap = 0;
+        } else if (start >= 0 && (++gap > maxGap || i === a.length)) {
+          const end = i - gap;
+          if (end - start > bestLen) { bestLen = end - start; best = [start, end]; }
+          start = -1;
+          gap = 0;
+        }
+      }
+      return best;
+    };
+    const [ry0, ry1] = span(rows);
+    const [rx0, rx1] = span(cols);
+    const kept: Comp[] = [];
+    for (const c of parts) {
+      const cx = (c.x0 + c.x1) / 2;
+      const cy = (c.y0 + c.y1) / 2;
+      if (cx >= rx0 && cx <= rx1 && cy >= ry0 && cy <= ry1) { chosen.push(...c.px); kept.push(c); }
+    }
+    // Repères : les trois plus grands signes à peu près carrés (anneaux ou carrés).
+    const sq = kept
+      .filter((c) => { const a = (c.x1 - c.x0 + 1) / (c.y1 - c.y0 + 1); return a > 0.8 && a < 1.25; })
+      .sort((a, b) => (b.x1 - b.x0) - (a.x1 - a.x0))
+      .slice(0, 3);
+    if (sq.length === 3) {
+      const ws = sq.map((c) => (c.x1 - c.x0 + c.y1 - c.y0 + 2) / 2).sort((a, b) => a - b);
+      if (ws[2] < 1.25 * ws[0]) finder = ws[1];
     }
   } else {
     // Ligne de texte estimée sur les signes « normaux » (étroits, pas plus
     // hauts que la boîte) ; accents et points écartés par la hauteur médiane.
     const med = (a: number[]) => [...a].sort((x, y) => x - y)[Math.floor(a.length / 2)];
-    const glyphs = cands.filter((c) => c.y1 - c.y0 + 1 <= 1.2 * gh && c.x1 - c.x0 + 1 <= 0.6 * gw);
+    // Signes : pas plus hauts que la boîte (un logo voisin l'est), ni minuscules
+    // (grains de texture, poussière). Les lettres séparées servent de
+    // référence ; sur une photo floue elles peuvent toutes être soudées en blocs
+    // larges : ces blocs servent alors à leur place.
+    const sized = (c: Comp) => c.y1 - c.y0 + 1 <= 1.2 * gh && c.y1 - c.y0 + 1 >= 0.25 * gh;
+    const groupLines = (pool: Comp[]) => {
+      const ls: Comp[][] = [];
+      const sp: Array<[number, number]> = [];
+      for (const c of [...pool].sort((a2, b2) => (a2.y0 + a2.y1) - (b2.y0 + b2.y1))) {
+        const cy = (c.y0 + c.y1) / 2;
+        const i = sp.findIndex(([a2, b2]) => cy >= a2 && cy <= b2);
+        if (i >= 0) {
+          ls[i].push(c);
+          sp[i] = [Math.min(sp[i][0], c.y0), Math.max(sp[i][1], c.y1)];
+        } else {
+          ls.push([c]);
+          sp.push([c.y0, c.y1]);
+        }
+      }
+      return { ls, sp };
+    };
+    const narrow = cands.filter((c) => sized(c) && c.x1 - c.x0 + 1 <= 0.6 * gw);
+    let allGlyphs = narrow;
+    let { ls: lines, sp: lineSpan } = groupLines(narrow);
+    if (!lines.some((l) => l.length >= 2)) {
+      allGlyphs = cands.filter((c) => sized(c) && c.x1 - c.x0 + 1 <= 1.05 * gw);
+      ({ ls: lines, sp: lineSpan } = groupLines(allGlyphs));
+    }
+    let glyphs = allGlyphs;
+    const others = new Set<Comp>();
+    if (lines.length > 1) {
+      const cy0 = core.y0 - r.y0;
+      const cy1 = core.y1 - r.y0;
+      const score = (k: number) => {
+        // Recouvrement vertical avec la boîte de Gemini, pondéré par la largeur d'encre.
+        const [a, b] = lineSpan[k];
+        const ov = Math.max(0, Math.min(b, cy1) - Math.max(a, cy0));
+        const ink = lines[k].reduce((s, c) => s + c.px.length, 0);
+        return (ov / Math.max(1, b - a)) * Math.sqrt(ink);
+      };
+      let best = 0;
+      for (let k = 1; k < lines.length; k++) if (score(k) > score(best)) best = k;
+      glyphs = lines[best];
+      // Signes des autres lignes de texte (au moins 3 signes : pas un accent isolé).
+      lines.forEach((l, k) => { if (k !== best && l.length >= 3) l.forEach((c) => others.add(c)); });
+    }
     const hMed = glyphs.length ? med(glyphs.map((c) => c.y1 - c.y0 + 1)) : 0;
     const body = glyphs.filter((c) => c.y1 - c.y0 + 1 >= 0.6 * hMed);
     if (body.length) {
       const mt = med(body.map((c) => c.y0));
       const mb = med(body.map((c) => c.y1));
       const lh = mb - mt + 1;
-      const bandTop = mt - 0.45 * lh;
-      const bandBot = mb + 0.3 * lh;
+      const known = text.trim() !== '';
+      const tallTop = !known || /[a-zà-ÿ]/.test(text) || ACCENT_TOP.test(text);
+      const tallBot = !known || /[a-zà-ÿ]/.test(text) || DESCENDER.test(text);
+      const bandTop = mt - (tallTop ? 0.45 : 0.08) * lh;
+      const bandBot = mb + (tallBot ? 0.3 : 0.08) * lh;
+      // Morceaux de la ligne : signes entiers dans la bande, ou partie dans la
+      // ligne d'un signe soudé à un logo ou un filet qui la traverse.
+      // Grains (texture, poussière) écartés : trop petits, ou isolés.
+      const minArea = Math.max(6, 0.03 * hMed * hMed);
+      type Piece = { px: number[]; x0: number; x1: number };
+      const pieces: Piece[] = [];
       for (const c of cands) {
+        if (others.has(c) || c.px.length < minArea) continue;
         if (c.y0 >= bandTop && c.y1 <= bandBot) {
-          chosen.push(...c.px);
+          pieces.push({ px: c.px, x0: c.x0, x1: c.x1 });
         } else if (c.y0 < mt + 0.5 * lh && c.y1 > mt + 0.5 * lh) {
-          // Signe soudé à un logo ou un filet qui traverse la ligne : ne
-          // garder que sa partie dans la ligne de texte.
-          for (const j of c.px) {
-            const y = Math.floor(j / rw);
-            if (y >= mt && y <= mb) chosen.push(j);
-          }
+          const part = c.px.filter((j) => { const y = Math.floor(j / rw); return y >= mt && y <= mb; });
+          if (!part.length) continue;
+          const xs = part.map((j) => j % rw);
+          pieces.push({ px: part, x0: Math.min(...xs), x1: Math.max(...xs) });
         }
       }
+      // De proche en proche à partir des lettres de référence.
+      let ex0 = Math.min(...body.map((c) => c.x0));
+      let ex1 = Math.max(...body.map((c) => c.x1));
+      const taken = new Set<Piece>();
+      for (let grew = true; grew;) {
+        grew = false;
+        for (const pc of pieces) {
+          if (taken.has(pc) || pc.x1 < ex0 - 0.6 * lh || pc.x0 > ex1 + 0.6 * lh) continue;
+          taken.add(pc);
+          if (pc.x0 < ex0) ex0 = pc.x0;
+          if (pc.x1 > ex1) ex1 = pc.x1;
+          grew = true;
+        }
+      }
+      for (const pc of taken) chosen.push(...pc.px);
     } else {
       for (const c of cands) chosen.push(...c.px);
     }
@@ -480,11 +640,14 @@ export function analyzeElement(im: Img, core: Rect, cardBg: RGB, avoid: Rect[], 
     if (y < box.y0) box.y0 = y;
     if (y + 1 > box.y1) box.y1 = y + 1;
     pixels.push(y * im.w + x);
-    const col = px(im, x, y);
-    if (rgbDist(col, ink) < contrast * 0.35) { acc[0] += col[0]; acc[1] += col[1]; acc[2] += col[2]; n++; }
+    // Couleur : cœur des traits seulement (les bords sont mêlés au fond).
+    if (D[j] > 0.8 * inkLevel) {
+      const col = px(im, x, y);
+      acc[0] += col[0]; acc[1] += col[1]; acc[2] += col[2]; n++;
+    }
   }
 
-  return { box, ink: n ? [acc[0] / n, acc[1] / n, acc[2] / n] : ink, pixels };
+  return { box, ink: n ? [acc[0] / n, acc[1] / n, acc[2] / n] : ink0, pixels, finder };
 }
 
 // ---------------------------------------------------------------------------
@@ -599,7 +762,9 @@ function fitText(
   text: string,
   box: { left: number; right: number; top: number; bottom: number },
   font: CardFont,
-  weight: CardWeight
+  weight: CardWeight,
+  /** Faux si la boîte est approximative : sa largeur ne dit rien de l'interlettrage. */
+  allowSpacing = true
 ): { y: number; size: number; spacing: number } {
   const s = text.trim() || 'X';
   const cap = CAP_HEIGHT[font];
@@ -615,7 +780,7 @@ function fitText(
   const boxW = box.right - box.left;
   const w0 = canvasMeasure(s, font, weight, sizePt);
   let spacing = 0;
-  if (s.length > 1 && boxW > w0) {
+  if (s.length > 1 && boxW > w0 * 1.03 && allowSpacing) {
     spacing = Math.min(3, (boxW - w0) / (s.length - 1));
   } else if (w0 > boxW * 1.04) {
     // Police plus large que l'original : caler sur la largeur.
@@ -629,10 +794,134 @@ function fitText(
   };
 }
 
+// ---------------------------------------------------------------------------
+// Reconnaissance de la police par la forme des lettres
+// ---------------------------------------------------------------------------
+
+/** Polices et graisses candidates (celles que le générateur sait dessiner). */
+const FONT_CANDIDATES: Array<[CardFont, CardWeight[]]> = [
+  ['montserrat', ['normal', 'medium', 'semibold', 'bold', 'extrabold']],
+  ['helvetica', ['normal', 'bold']],
+  ['oswald', ['normal', 'medium', 'semibold', 'bold']],
+  ['times', ['normal', 'bold']],
+  ['playfair', ['normal', 'bold']],
+  ['courier', ['normal', 'bold']],
+];
+
+/** Échantillon d'encre relevé sur la carte : texte attendu et masque dans sa boîte. */
+interface InkSample { text: string; mask: Uint8Array; gw: number; gh: number; aspect: number }
+
+const GRID_H = 32;
+
+/** Réduit un masque binaire (largeur w) à une grille gw × gh (cases encrées à plus de 50 %). */
+function toGrid(inked: (x: number, y: number) => boolean, w: number, h: number, gw: number, gh: number): Uint8Array {
+  const cnt = new Float32Array(gw * gh);
+  for (let y = 0; y < h; y++) {
+    const gy = Math.min(gh - 1, Math.floor((y * gh) / h));
+    for (let x = 0; x < w; x++) if (inked(x, y)) cnt[gy * gw + Math.min(gw - 1, Math.floor((x * gw) / w))]++;
+  }
+  const area = (w / gw) * (h / gh);
+  const g = new Uint8Array(gw * gh);
+  for (let i = 0; i < g.length; i++) g[i] = cnt[i] >= 0.5 * area ? 1 : 0;
+  return g;
+}
+
+function inkSample(text: string, ink: InkAnalysis, imW: number): InkSample | null {
+  const { box } = ink;
+  const w = box.x1 - box.x0;
+  const h = box.y1 - box.y0;
+  if (w < 8 || h < 6 || !text.trim()) return null;
+  const local = new Uint8Array(w * h);
+  for (const j of ink.pixels) {
+    const x = (j % imW) - box.x0;
+    const y = Math.floor(j / imW) - box.y0;
+    if (x >= 0 && x < w && y >= 0 && y < h) local[y * w + x] = 1;
+  }
+  const gh = GRID_H;
+  const gw = Math.max(4, Math.min(640, Math.round((gh * w) / h)));
+  return { text: text.trim(), mask: toGrid((x, y) => local[y * w + x] === 1, w, h, gw, gh), gw, gh, aspect: w / h };
+}
+
+const renderCache = new Map<string, { a: Uint8Array; w: number; h: number } | null>();
+/** Rendu d'un texte (masque alpha recadré sur l'encre). */
+function renderText(text: string, font: CardFont, weight: CardWeight) {
+  const key = `${font}|${weight}|${text}`;
+  if (renderCache.has(key)) return renderCache.get(key)!;
+  const size = 80;
+  const [c, ctx] = newCanvas(Math.ceil(size * (text.length * 1.1 + 2)), size * 2);
+  ctx.font = `${cssFontWeight(font, weight)} ${size}px ${cssFontFamily(font)}`;
+  ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = '#000';
+  ctx.fillText(text, size * 0.5, size * 1.4);
+  const d = ctx.getImageData(0, 0, c.width, c.height).data;
+  let x0 = c.width; let y0 = c.height; let x1 = -1; let y1 = -1;
+  for (let y = 0; y < c.height; y++) {
+    for (let x = 0; x < c.width; x++) {
+      if (d[(y * c.width + x) * 4 + 3] < 128) continue;
+      if (x < x0) x0 = x; if (x > x1) x1 = x;
+      if (y < y0) y0 = y; if (y > y1) y1 = y;
+    }
+  }
+  let out: { a: Uint8Array; w: number; h: number } | null = null;
+  if (x1 >= x0) {
+    const w = x1 - x0 + 1;
+    const h = y1 - y0 + 1;
+    const a = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) a[y * w + x] = d[((y0 + y) * c.width + x0 + x) * 4 + 3] >= 128 ? 1 : 0;
+    out = { a, w, h };
+  }
+  renderCache.set(key, out);
+  return out;
+}
+
+/** Écart (0 = identique) entre l'encre relevée et le texte rendu dans une police. */
+function shapeScore(s: InkSample, font: CardFont, weight: CardWeight): number {
+  const r = renderText(s.text, font, weight);
+  if (!r) return 9;
+  const g = toGrid((x, y) => r.a[y * r.w + x] === 1, r.w, r.h, s.gw, s.gh);
+  let inter = 0; let uni = 0;
+  for (let i = 0; i < g.length; i++) { inter += g[i] & s.mask[i]; uni += g[i] | s.mask[i]; }
+  const iou = uni ? inter / uni : 0;
+  // Proportions : une police plus étroite ou plus large se trahit ici.
+  const aspectErr = Math.abs(Math.log((r.w / r.h) / s.aspect));
+  return 1 - iou + 1.2 * aspectErr;
+}
+
+/**
+ * Police et graisse les plus proches de l'encre relevée. Une seule famille
+ * pour l'ensemble des échantillons (une carte n'en mélange guère) ; la graisse
+ * peut varier d'un échantillon à l'autre si l'écart est net.
+ */
+async function matchFont(
+  samples: InkSample[],
+  hint: CardFont | null
+): Promise<{ font: CardFont; weights: CardWeight[]; score: number } | null> {
+  if (!samples.length) return null;
+  await ensureCssFonts(FONT_CANDIDATES.flatMap(([f, ws]) => ws.map((w) => [f, w] as [CardFont, CardWeight])));
+  let best: { font: CardFont; weights: CardWeight[]; score: number } | null = null;
+  for (const [font, ws] of FONT_CANDIDATES) {
+    const sc = samples.map((s) => ws.map((w) => shapeScore(s, font, w)));
+    // Graisse commune la meilleure, puis écart individuel s'il est net.
+    let gi = 0;
+    const tot = ws.map((_, i) => sc.reduce((a, row) => a + row[i], 0));
+    for (let i = 1; i < ws.length; i++) if (tot[i] < tot[gi]) gi = i;
+    const weights = sc.map((row) => {
+      let bi = gi;
+      for (let i = 0; i < ws.length; i++) if (row[i] < row[bi] - 0.08) bi = i;
+      return ws[bi];
+    });
+    const score = sc.reduce((a, row, k) => a + row[ws.indexOf(weights[k])], 0) / samples.length - (font === hint ? 0.02 : 0);
+    if (!best || score < best.score) best = { font, weights, score };
+  }
+  return best;
+}
+
 const FONT_NAMES: Record<CardFont, string> = {
   helvetica: 'Helvetica', times: 'Times', courier: 'Courier', montserrat: 'Montserrat', oswald: 'Oswald', playfair: 'Playfair Display',
 };
-const WEIGHT_NAMES: Record<CardWeight, string> = { normal: 'normal', bold: 'gras', extrabold: 'extra-gras' };
+const WEIGHT_NAMES: Record<CardWeight, string> = {
+  normal: 'normal', medium: 'medium', semibold: 'semi-gras', bold: 'gras', extrabold: 'extra-gras',
+};
 
 /** Adapte le modèle aux éléments repérés sur la carte redressée et efface les données d'exemple. */
 export async function adaptToCard(
@@ -691,11 +980,6 @@ export async function adaptToCard(
   };
   const otherRects = (self: LayoutEl) => els.filter((e) => e !== self && e.role !== 'logo' && e.role !== 'other').map(toRect);
 
-  // Police générale : celle du nom (ou du matricule).
-  const ref = byRole('name') || byRole('matricule');
-  if (ref) t.font = ref.font;
-  await ensureCssFonts(els.map((e) => [e.font, e.weight] as [CardFont, CardWeight]));
-
   const mask = new Uint8Array(im.w * im.h);
   const eraseRects: Rect[] = [];
   const colors: RGB[] = [];
@@ -707,25 +991,70 @@ export async function adaptToCard(
    * brouillent l'encre) on garde la boîte de Gemini.
    */
   const approx: string[] = [];
-  const measureText = (e: LayoutEl, label: string) => {
+  /** Boîte d'encre d'un texte, retenue si elle est cohérente avec celle de Gemini. */
+  const shown = (e: LayoutEl) => (e.uppercase ? e.text.toLocaleUpperCase('fr-FR') : e.text).trim();
+  const probes = new Map<LayoutEl, { box: Rect; ink: InkAnalysis | null }>();
+  const probe = (e: LayoutEl) => {
+    let p = probes.get(e);
+    if (p) return p;
     const gem = toRect(e);
-    const ink = analyzeElement(im, gem, cardBg, otherRects(e), 'text');
-    let box = gem;
-    let refined = false;
+    let ink = analyzeElement(im, gem, otherRects(e), 'text', shown(e));
     if (ink) {
       const gh = gem.y1 - gem.y0;
       const gw = gem.x1 - gem.x0;
       const hR = (ink.box.y1 - ink.box.y0) / gh;
       const wR = (ink.box.x1 - ink.box.x0) / gw;
       const dy = Math.abs((ink.box.y0 + ink.box.y1) / 2 - (gem.y0 + gem.y1) / 2) / gh;
-      if (hR >= 0.55 && hR <= 1.3 && wR >= 0.6 && wR <= 1.25 && dy < 0.5) {
-        box = ink.box;
-        refined = true;
+      if (!(hR >= 0.45 && hR <= 1.4 && wR >= 0.6 && wR <= 1.3 && dy < 0.6)) ink = null;
+    }
+    p = { box: ink ? ink.box : gem, ink };
+    probes.set(e, p);
+    return p;
+  };
+
+  // Police : reconnue sur la forme des lettres relevées (nom, matricule,
+  // intitulés, validité), plutôt que sur la seule estimation de Gemini.
+  const roleEls = (['name', 'matricule', 'matricule_label', 'validity_label', 'validity'] as Role[])
+    .map(byRole).filter((e): e is LayoutEl => !!e && !!e.text.trim());
+  const sampled = roleEls
+    .map((e) => ({ e, s: probe(e).ink ? inkSample(shown(e), probe(e).ink!, im.w) : null }))
+    .filter((x): x is { e: LayoutEl; s: InkSample } => !!x.s);
+  const match = await matchFont(sampled.map((x) => x.s), (byRole('name') || byRole('matricule'))?.font ?? null);
+  if (match) {
+    const geminiFont = (byRole('name') || byRole('matricule'))?.font;
+    sampled.forEach(({ e }, k) => { e.font = match.font; e.weight = match.weights[k]; });
+    // Éléments non mesurés : même famille, graisse la plus fréquente.
+    const freq = new Map<CardWeight, number>();
+    match.weights.forEach((w) => freq.set(w, (freq.get(w) || 0) + 1));
+    const mainW = [...freq.entries()].sort((a, b) => b[1] - a[1])[0][0];
+    for (const e of roleEls) if (!sampled.some((x) => x.e === e)) { e.font = match.font; e.weight = mainW; }
+    if (geminiFont && geminiFont !== match.font) {
+      notes.push(`Police reconnue d'après la forme des lettres : ${FONT_NAMES[match.font]} (estimation initiale : ${FONT_NAMES[geminiFont]}).`);
+    }
+  }
+  const ref = byRole('name') || byRole('matricule');
+  if (ref) t.font = ref.font;
+  await ensureCssFonts(els.map((e) => [e.font, e.weight] as [CardFont, CardWeight]));
+
+  const measureText = (e: LayoutEl, label: string, ownFont = false) => {
+    const { box, ink } = probe(e);
+    const refined = !!ink;
+    if (!refined) approx.push(label);
+    if (ownFont && ink) {
+      // Texte fixe : sa propre police (souvent différente des données).
+      const smp = inkSample(shown(e), ink, im.w);
+      if (smp) {
+        let bestScore = Infinity;
+        for (const [f, ws] of FONT_CANDIDATES) {
+          for (const w of ws) {
+            const sc = shapeScore(smp, f, w) - (f === t.font ? 0.03 : 0);
+            if (sc < bestScore) { bestScore = sc; e.font = f; e.weight = w; }
+          }
+        }
       }
     }
-    if (!refined) approx.push(label);
     const mm = { left: box.x0 / pxPerMm, right: box.x1 / pxPerMm, top: box.y0 / pxPerMm, bottom: box.y1 / pxPerMm };
-    const fit = fitText(e.uppercase ? e.text.toLocaleUpperCase('fr-FR') : e.text, mm, e.font, e.weight);
+    const fit = fitText(shown(e), mm, e.font, e.weight, refined);
     const cx = (mm.left + mm.right) / 2;
     const align: CardAlign = Math.abs(cx - Wmm / 2) < 1.5 ? 'center' : e.align;
     const color = refined && ink ? toHex(ink.ink) : (fromHex(e.color) ? e.color.toUpperCase() : null);
@@ -742,7 +1071,7 @@ export async function adaptToCard(
       color,
       align,
     };
-    return { el, ink: refined ? ink : null, box };
+    return { el, ink, box };
   };
 
   const textRole: Array<[Role, 'name' | 'mat' | 'val' | 'matLabel' | 'valLabel', string]> = [
@@ -782,7 +1111,7 @@ export async function adaptToCard(
       // Un bloc de plusieurs lignes : une entrée par ligne, réparties dans la boîte.
       const lines = e.text.split(/\n+/).map((l) => l.trim()).filter(Boolean);
       if (lines.length <= 1) {
-        const { el } = measureText(e, `« ${e.text.trim()} »`);
+        const { el } = measureText(e, `« ${e.text.trim()} »`, true);
         return [{ ...el, text: e.uppercase ? e.text.trim().toLocaleUpperCase('fr-FR') : e.text.trim(), inBackground: true }];
       }
       const [ymin, xmin, ymax, xmax] = e.box_2d;
@@ -798,7 +1127,7 @@ export async function adaptToCard(
   const q = byRole('qr_code');
   if (q && layout.qr_style !== 'none') {
     const gem = toRect(q);
-    let ink = analyzeElement(im, gem, cardBg, otherRects(q), 'qr');
+    let ink = analyzeElement(im, gem, otherRects(q), 'qr');
     if (ink) {
       const r = (ink.box.x1 - ink.box.x0) / (gem.x1 - gem.x0);
       const rh = (ink.box.y1 - ink.box.y0) / (gem.y1 - gem.y0);
@@ -814,7 +1143,19 @@ export async function adaptToCard(
       color: ink ? toHex(ink.ink) : (fromHex(q.color) ? q.color.toUpperCase() : null),
       modules: layout.qr_style === 'squares' ? 'squares' : 'dots',
       finders: layout.qr_style === 'dots_round_finders' ? 'round' : 'square',
+      content: base.qr.content,
+      version: null,
     };
+    // Densité : le repère fait 7 modules ; on en déduit la version du QR
+    // d'origine pour imprimer un QR aussi fin.
+    if (ink?.finder) {
+      const nMod = (7 * (box.x1 - box.x0)) / ink.finder;
+      const v = Math.round((nMod - 17) / 4);
+      if (v >= 2 && v <= 20) {
+        t.qr.version = v;
+        notes.push(`QR d'origine : environ ${17 + 4 * v} modules de côté (version ${v}) ; densité reproduite.`);
+      }
+    }
     // QR : toute sa surface (points serrés), légèrement élargie.
     const m = Math.round(0.4 * pxPerMm);
     const er: Rect = { x0: Math.max(0, box.x0 - m), x1: Math.min(im.w, box.x1 + m), y0: Math.max(0, box.y0 - m), y1: Math.min(im.h, box.y1 + m) };
@@ -838,8 +1179,16 @@ export async function adaptToCard(
       const c = fromHex(e.color || '');
       if (c && rgbDist(c, main) < 30) e.color = null;
     }
+    // Points du QR très fins : sur une photo leur couleur se mêle au fond.
+    // Si elle est entre le fond et l'encre du texte, c'est la même encre.
     const qc = fromHex(t.qr.color || '');
-    if (qc && rgbDist(qc, main) < 30) t.qr.color = null;
+    if (qc) {
+      const bg = fromHex(t.bgColor2 ? toHex([0, 1, 2].map((k) => (fromHex(t.bgColor)![k] + fromHex(t.bgColor2!)![k]) / 2) as RGB) : t.bgColor)!;
+      const L = rgbDist(main, bg);
+      const u = L ? ((qc[0] - bg[0]) * (main[0] - bg[0]) + (qc[1] - bg[1]) * (main[1] - bg[1]) + (qc[2] - bg[2]) * (main[2] - bg[2])) / (L * L) : 0;
+      const off = rgbDist(qc, [0, 1, 2].map((k) => bg[k] + u * (main[k] - bg[k])) as RGB);
+      if (rgbDist(qc, main) < 30 || (u > 0.3 && off < 40)) t.qr.color = null;
+    }
   }
 
   progress('Effacement des données d\'exemple…');

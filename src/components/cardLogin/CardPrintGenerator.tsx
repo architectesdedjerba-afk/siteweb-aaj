@@ -298,7 +298,8 @@ function TemplateEditor({
       </td>
       <td className="pr-2">
         <select value={el.weight} onChange={(e) => set({ weight: e.target.value as TextEl['weight'] })} className={cellInput}>
-          <option value="normal">Normal</option><option value="bold">Gras</option><option value="extrabold">Extra-gras</option>
+          <option value="normal">Normal</option><option value="medium">Medium</option><option value="semibold">Semi-gras</option>
+          <option value="bold">Gras</option><option value="extrabold">Extra-gras</option>
         </select>
       </td>
       <td className="pr-2">
@@ -486,6 +487,23 @@ function TemplateEditor({
           <button type="button" onClick={addExtra} className={`${btn} border border-aaj-border hover:bg-slate-50 mt-2`}>
             + Texte fixe
           </button>
+          <div className="flex flex-wrap items-center gap-2 mt-3 text-xs">
+            <label className="flex items-center gap-1 whitespace-nowrap">
+              Contenu du QR
+              <input value={t.qr.content} onChange={(e) => setQr({ content: e.target.value })}
+                className={`${cellInput} w-56`} placeholder="{matricule}"
+                title="Texte encodé ; {matricule}, {nom} et {validite} sont remplacés pour chaque membre" />
+            </label>
+            <label className="flex items-center gap-1 whitespace-nowrap" title="Plus la version est élevée, plus le QR est dense (21 + 4 × (v − 1) modules de côté)">
+              Densité
+              <select value={t.qr.version ?? ''} onChange={(e) => setQr({ version: e.target.value ? Number(e.target.value) : null })} className={cellInput}>
+                <option value="">Minimale</option>
+                {Array.from({ length: 15 }, (_, i) => i + 2).map((v) => (
+                  <option key={v} value={v}>Version {v} ({17 + 4 * v} modules)</option>
+                ))}
+              </select>
+            </label>
+          </div>
           <p className="text-[11px] text-aaj-gray mt-2">
             Textes fixes et intitulés : redessinés, sauf quand l&apos;image importée sert de fond (ils y figurent déjà).
             X : centre, bord gauche ou bord droit selon l&apos;alignement. Ligne de base : bas des capitales.
@@ -578,7 +596,7 @@ export function CardPrintGenerator({
       const stamp = new Date().toISOString().slice(0, 10);
       if (kind === 'pdf') downloadBlob(await buildPrinterPdf(cards, template), `cartes-aaj-${v}-imprimeur-${stamp}.pdf`);
       else if (kind === 'proof') downloadBlob(await buildProofSheetPdf(cards, template), `cartes-aaj-${v}-planche-A4-${stamp}.pdf`);
-      else downloadBlob(buildCsv(cards), `cartes-aaj-${v}-donnees-${stamp}.csv`);
+      else downloadBlob(buildCsv(cards, template), `cartes-aaj-${v}-donnees-${stamp}.csv`);
 
       if (kind === 'pdf' && saveValidity) {
         const results = await Promise.allSettled(batch.map((b) => cardLogin.adminCard(b.uid, 'validity', v)));
@@ -607,7 +625,7 @@ export function CardPrintGenerator({
           <p className="text-xs text-aaj-gray mt-1 max-w-2xl">
             Ajoutez des membres avec le bouton « Imprimer » de la liste. Le fichier imprimeur est au format CR80
             ({cw} × {ch} mm) avec {BLEED} mm de fond perdu : une page par carte, ou recto puis verso si un
-            verso est importé. Le texte et le QR code (matricule) sont en vectoriel.
+            verso est importé. Le texte et le QR code sont en vectoriel.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">

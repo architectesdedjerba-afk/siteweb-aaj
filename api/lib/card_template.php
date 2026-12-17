@@ -67,7 +67,7 @@ function card_template_layout_schema(): array
                         'box_2d'         => ['type' => 'ARRAY', 'items' => ['type' => 'INTEGER']],
                         'color'          => ['type' => 'STRING'],
                         'font'           => ['type' => 'STRING', 'enum' => CARD_TEMPLATE_FONTS],
-                        'weight'         => ['type' => 'STRING', 'enum' => ['normal', 'bold', 'extrabold']],
+                        'weight'         => ['type' => 'STRING', 'enum' => ['normal', 'medium', 'semibold', 'bold', 'extrabold']],
                         'uppercase'      => ['type' => 'BOOLEAN'],
                         'letter_spacing' => ['type' => 'STRING', 'enum' => ['none', 'slight', 'wide', 'very_wide']],
                         'align'          => ['type' => 'STRING', 'enum' => ['left', 'center', 'right']],
@@ -118,7 +118,7 @@ List every visible element in "elements", each with:
 - "box_2d": the TIGHT bounding box [ymin, xmin, ymax, xmax] normalized to 0–1000 over the image height (y) and width (x). For text, enclose exactly the glyphs (top of capitals to baseline, plus descenders if any), not the surrounding space. For the QR code, the outer edges of its three position markers.
 - "color": the dominant ink color of the element as "#RRGGBB" (for metallic/silver ink, the average visible color).
 - "font": the closest font among: {$fonts} (helvetica = neutral sans-serif like Arial; montserrat = geometric wide sans-serif; oswald = condensed sans-serif; times / playfair = serif; courier = monospace).
-- "weight": normal, bold or extrabold. "uppercase": true if written in capitals.
+- "weight": normal, medium, semibold, bold or extrabold. "uppercase": true if written in capitals.
 - "letter_spacing": extra spacing between letters (none, slight, wide, very_wide).
 - "align": horizontal alignment of the element on the card (left, center or right).
 
