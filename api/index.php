@@ -66,6 +66,8 @@ try {
     // Rappels de cotisation (fenêtre 24–31 décembre uniquement, idempotent).
     try {
         run_cotisation_reminders();
+        run_cotisation_grace_reminders();
+        run_election_notices();
     } catch (Throwable $e) {
         error_log('[cotisation_reminders] ' . $e->getMessage());
     }
@@ -98,13 +100,38 @@ try {
     }
 
     if ($root === 'unesco') {
+        require_module('unesco', 'Djerba UNESCO');
         require __DIR__ . '/endpoints/unesco.php';
         handle_unesco($method, array_slice($segments, 1));
+    }
+
+    if ($root === 'sso') {
+        require __DIR__ . '/endpoints/sso.php';
+        handle_sso($method, array_slice($segments, 1));
+    }
+
+    if ($root === 'map-key') {
+        handle_map_key($method);
     }
 
     if ($root === 'pau') {
         require __DIR__ . '/endpoints/pau.php';
         handle_pau($method, array_slice($segments, 1));
+    }
+
+    if ($root === 'members') {
+        require __DIR__ . '/endpoints/members.php';
+        handle_members($method, array_slice($segments, 1));
+    }
+
+    if ($root === 'elections') {
+        require __DIR__ . '/endpoints/elections.php';
+        handle_elections($method, array_slice($segments, 1));
+    }
+
+    if ($root === 'verify') {
+        require __DIR__ . '/endpoints/members.php';
+        handle_member_verify($method, array_slice($segments, 1));
     }
 
     if ($root === 'calls-ai') {

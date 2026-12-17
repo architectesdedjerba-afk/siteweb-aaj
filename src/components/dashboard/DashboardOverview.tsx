@@ -34,6 +34,7 @@ import {
   WIDGET_SIZE_CLASS_DESKTOP,
   type DashboardLayout,
   type WidgetId,
+  type WidgetPlacement,
 } from '../../lib/dashboardLayout';
 import type { NavItem } from '../memberspace/memberNav';
 import { AgendaWidget, toAgendaDate, type AgendaItem } from './AgendaWidget';
@@ -81,6 +82,11 @@ interface DashboardOverviewProps {
   preview?: boolean;
   /** Widget mis en évidence dans l'aperçu (survolé ou modifié). */
   highlightId?: WidgetId | null;
+  /**
+   * Aperçu modifiable : enveloppe chaque widget (contenu déjà inerte) avec
+   * les commandes d'édition fournies par le panneau de réglage.
+   */
+  decorateWidget?: (w: WidgetPlacement, node: ReactNode) => ReactNode;
 }
 
 const WidgetCard = ({
@@ -167,6 +173,7 @@ export const DashboardOverview = (props: DashboardOverviewProps) => {
     onCustomize,
     preview = false,
     highlightId = null,
+    decorateWidget,
   } = props;
 
   const available = new Set(
@@ -598,6 +605,16 @@ export const DashboardOverview = (props: DashboardOverviewProps) => {
               );
             }
             if (!node) return null;
+            if (preview) {
+              // Contenu non cliquable dans l'aperçu ; seules les commandes
+              // d'édition (decorateWidget) restent actives.
+              node = (
+                <div inert className="h-full pointer-events-none select-none">
+                  {node}
+                </div>
+              );
+              if (decorateWidget) node = decorateWidget(w, node);
+            }
             const highlighted = preview && highlightId === w.id;
             return (
               <div

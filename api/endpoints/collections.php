@@ -146,6 +146,18 @@ function build_specs(): array
             return false;
         },
         'canDelete' => fn(array $u, array $r) => is_admin($u) || user_has_permission($u, 'members_manage'),
+        // Numéro de reçu attribué par le serveur à chaque année payée.
+        'beforeUpdate' => fn(array $u, array $r, array $patch): array => receipts_assign_numbers($r, $patch),
+        // Journal « qui a fait quoi » (Gérer adhésions → Journal).
+        'afterUpdate' => function (array $u, array $old, array $new): void {
+            member_audit_on_update($u, $old, $new);
+        },
+        'beforeDelete' => function (array $u, array $r): void {
+            member_audit_log($u, (string)$r['uid'], 'deleted', [
+                'memberName' => (string)($r['display_name'] ?? '') ?: (string)($r['email'] ?? ''),
+                'email' => $r['email'] ?? null,
+            ]);
+        },
     ];
 
     // ---------------- roles ----------------

@@ -76,7 +76,7 @@ const Segmented = <T extends string>({
   label: string;
 }) => (
   <div
-    className="flex rounded border border-aaj-border overflow-hidden"
+    className="inline-flex flex-wrap max-w-full rounded border border-aaj-border overflow-hidden"
     role="group"
     aria-label={label}
   >
@@ -105,7 +105,7 @@ const Swatches = ({
   onChange: (c: string) => void;
   label: string;
 }) => (
-  <div className="flex items-center gap-1.5 flex-wrap">
+  <div className="flex items-center gap-1.5 flex-wrap flex-1 min-w-0">
     {colors.map((bg) => (
       <button
         key={bg}
@@ -148,7 +148,7 @@ const Slider = ({
   onChange: (v: number) => void;
 }) => (
   <label className="flex items-center gap-3 text-[9px] font-black uppercase tracking-widest text-aaj-gray">
-    <span className="w-20 shrink-0">{label}</span>
+    <span className="w-16 shrink-0">{label}</span>
     <input
       type="range"
       min={min}
@@ -156,7 +156,7 @@ const Slider = ({
       step={step}
       value={value}
       onChange={(e) => onChange(Number(e.target.value))}
-      className="flex-1 accent-[#0038a8]"
+      className="flex-1 min-w-0 accent-[#0038a8]"
     />
     <span className="w-10 text-right tabular-nums text-aaj-dark">
       {Math.round(value)}
@@ -431,7 +431,7 @@ export const AdPlacementsEditor = ({
 
                 {/* 2. Visuel & cadrage */}
                 <Group title="Visuel & cadrage">
-                  <div className="grid grid-cols-1 sm:grid-cols-[200px_1fr] gap-4 items-start">
+                  <div className="grid grid-cols-1 sm:grid-cols-[180px_minmax(0,1fr)] gap-4 items-start">
                     <div className="space-y-2">
                       <div className="relative">
                         <FramingPad
@@ -472,7 +472,7 @@ export const AdPlacementsEditor = ({
                         <p className="text-[9px] text-aaj-gray">Sinon : visuel principal</p>
                       )}
                     </div>
-                    <div className="space-y-3">
+                    <div className="space-y-3 min-w-0">
                       <Segmented<AdFit>
                         label="Cadrage"
                         value={c.fit}
@@ -515,8 +515,8 @@ export const AdPlacementsEditor = ({
                         onChange={(v) => patch(slot.id, { posY: v })}
                       />
                       {(c.fit === 'contain' || (c.zoom ?? 1) > 1 || fmt.aspect !== 1.6) && (
-                        <div className="flex items-center gap-3">
-                          <span className="w-20 shrink-0 text-[9px] font-black uppercase tracking-widest text-aaj-gray">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <span className="w-16 shrink-0 text-[9px] font-black uppercase tracking-widest text-aaj-gray">
                             Fond
                           </span>
                           <Swatches
@@ -551,8 +551,8 @@ export const AdPlacementsEditor = ({
                 {/* 3. Texte */}
                 {fmt.showText && (
                   <Group title="Bloc texte">
-                    <div className="flex items-center gap-3">
-                      <span className="w-20 shrink-0 text-[9px] font-black uppercase tracking-widest text-aaj-gray">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <span className="w-16 shrink-0 text-[9px] font-black uppercase tracking-widest text-aaj-gray">
                         Couleur
                       </span>
                       <Swatches
@@ -563,7 +563,7 @@ export const AdPlacementsEditor = ({
                       />
                     </div>
                     <div className="flex flex-wrap items-center gap-3">
-                      <span className="w-20 shrink-0 text-[9px] font-black uppercase tracking-widest text-aaj-gray">
+                      <span className="w-16 shrink-0 text-[9px] font-black uppercase tracking-widest text-aaj-gray">
                         Texte
                       </span>
                       <Segmented<'auto' | 'light' | 'dark'>

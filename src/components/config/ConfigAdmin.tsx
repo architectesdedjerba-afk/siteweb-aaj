@@ -31,6 +31,7 @@ import {
 import { CardLoginSettings } from '../cardLogin/CardLoginSettings';
 import { NotificationSettingsPanel } from '../NotificationSettingsPanel';
 import { CallCategoriesSettings } from '../calls/CallCategoriesSettings';
+import { ModulesSettings } from './ModulesSettings';
 
 interface ConfigAdminProps {
   villesList: string[];
@@ -508,6 +509,8 @@ export const ConfigAdmin = ({
           {configMessage.text}
         </div>
       )}
+
+      <ModulesSettings />
 
       {isSuperAdmin && <CardLoginSettings />}
 

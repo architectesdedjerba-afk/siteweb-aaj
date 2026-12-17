@@ -13,7 +13,8 @@ import { PauExplorer, type PauExplorerHandle } from './pau/PauExplorer';
 import type { PauCarte } from '../../lib/pau';
 
 const SECTIONS = [
-  { id: 'pau', label: "Plan d'Aménagement", icon: MapIcon },
+  { id: 'carte', label: 'Carte interactive', icon: MapIcon },
+  { id: 'pau', label: "Plans d'aménagement", icon: MapPin },
   { id: 'legal', label: 'Cadre Contractuel & Légal', icon: Scale },
 ] as const;
 
@@ -21,9 +22,8 @@ export const LibraryView = ({ docs: libraryDocs }: { docs: any[] }) => {
   const [libraryFilterCommune, setLibraryFilterCommune] = useState<string>('Toutes');
   const [libraryFilterLegal, setLibraryFilterLegal] = useState<string>('Tous');
   const [pauCartes, setPauCartes] = useState<PauCarte[]>([]);
-  const [section, setSection] = useState<'pau' | 'legal'>('pau');
+  const [section, setSection] = useState<'carte' | 'pau' | 'legal'>('carte');
   const explorerRef = useRef<PauExplorerHandle>(null);
-  const mapAnchorRef = useRef<HTMLDivElement>(null);
 
   // Document -> carte PAU interactive qui le référence (active et avec zones)
   const carteByDoc = useMemo(() => {
@@ -37,16 +37,17 @@ export const LibraryView = ({ docs: libraryDocs }: { docs: any[] }) => {
 
   const counts = useMemo(
     () => ({
+      carte: pauCartes.filter((c) => c.actif && (c.layers.zones || c.layers.image)).length,
       pau: libraryDocs.filter((d) => d.category === "Plan d'Aménagement" && !d.archived).length,
       legal: libraryDocs.filter((d) => d.category === 'Cadre Contractuel & Légal' && !d.archived).length,
     }),
-    [libraryDocs]
+    [libraryDocs, pauCartes]
   );
 
   const showOnMap = (carteId: string) => {
-    setSection('pau');
+    setSection('carte');
     explorerRef.current?.showCarte(carteId);
-    mapAnchorRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   return (
@@ -81,12 +82,18 @@ export const LibraryView = ({ docs: libraryDocs }: { docs: any[] }) => {
         ))}
       </div>
 
-      {/* Plan d'Aménagement : carte + documents (reste monté pour garder l'état de la carte) */}
-      <div className={section === 'pau' ? '' : 'hidden'} role="tabpanel">
-        <div ref={mapAnchorRef} className="scroll-mt-24">
-          <PauExplorer ref={explorerRef} docs={libraryDocs} onCartes={setPauCartes} />
-        </div>
+      {/* Carte interactive (reste montée pour garder l'état de la carte) */}
+      <div className={section === 'carte' ? '' : 'hidden'} role="tabpanel">
+        <PauExplorer
+          ref={explorerRef}
+          docs={libraryDocs}
+          onCartes={setPauCartes}
+          active={section === 'carte'}
+        />
+      </div>
 
+      {/* Plans d'aménagement : documents */}
+      <div className={section === 'pau' ? '' : 'hidden'} role="tabpanel">
         <div className="space-y-6">
           <div className="flex justify-between items-center bg-slate-50 p-4 border border-aaj-border rounded">
             <h3 className="text-[10px] uppercase font-black tracking-widest text-aaj-royal">

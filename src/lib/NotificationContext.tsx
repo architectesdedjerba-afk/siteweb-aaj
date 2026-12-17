@@ -20,6 +20,7 @@ import {
   ReactNode,
 } from 'react';
 import { api } from './api';
+import { MODULES, getModules } from './modules';
 import { useAuth } from './AuthContext';
 
 export type NotificationPriority = 'low' | 'normal' | 'high';
@@ -147,7 +148,11 @@ export const NotificationProvider = ({ children }: { children: ReactNode }) => {
     if (!isAuthed) return;
     setLoading(true);
     refresh();
-    const id = window.setInterval(refresh, POLL_INTERVAL_MS);
+    // Pas d'interrogation quand l'onglet est caché : `onVisible` ci-dessous
+    // rafraîchit dès le retour sur la page.
+    const id = window.setInterval(() => {
+      if (document.visibilityState === 'visible') refresh();
+    }, POLL_INTERVAL_MS);
     return () => window.clearInterval(id);
   }, [isAuthed, refresh]);
 
@@ -558,6 +563,12 @@ export const filterNotificationTypesForUser = (
   types: NotificationTypeMeta[],
   ctx: { isSuperAdmin?: boolean; can: (key: string) => boolean },
 ): NotificationTypeMeta[] => {
+  // Types rattachés à un module désactivé (Paramètres → Modules) : masqués.
+  const modules = getModules();
+  types = types.filter((t) => {
+    const m = MODULES.find((mod) => mod.notificationTypes.includes(t.type));
+    return !m || modules[m.key] !== false;
+  });
   if (ctx.isSuperAdmin) return types;
   return types.filter((t) => {
     if (!t.requiresAnyPermission || t.requiresAnyPermission.length === 0) return true;

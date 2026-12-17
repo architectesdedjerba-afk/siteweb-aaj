@@ -736,9 +736,12 @@ function RequestDetailDrawer({
     setErr(null);
   }, [permit?.id]);
 
+  // Appelé avant le `return null` : un hook doit être appelé à chaque rendu,
+  // sinon React plante quand le panneau passe de fermé à ouvert.
+  const statuses = usePermitStatuses();
+
   if (!permit && !loading) return null;
 
-  const statuses = usePermitStatuses();
   const nextChoices = permit ? permitNextStatuses(permit.status, statuses) : [];
 
   const zone =

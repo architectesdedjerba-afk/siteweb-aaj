@@ -7,6 +7,8 @@ import { createContext, useContext, useEffect, useState, ReactNode } from 'react
 import { auth, db, doc, onAuthStateChanged, onSnapshot, type User } from './firebase';
 import type { UserProfile, Role } from '../types';
 import { DEFAULT_ROLES } from './permissions';
+import { useSessionGuard } from './sessionGuard';
+import { permissionModuleEnabled, useModules } from './modules';
 
 interface AuthContextValue {
   user: User | null;
@@ -39,6 +41,9 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [role, setRole] = useState<Role | null>(null);
   const [loading, setLoading] = useState(true);
+
+  // PC : 30 min d'inactivité ; application : un seul téléphone connecté.
+  useSessionGuard(user);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (fbUser) => {
@@ -102,8 +107,13 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const isRepresentative = profile?.role === 'representative' || isAdmin;
   const isActive = profile?.status === 'active';
 
+  // Modules désactivables (Paramètres → Modules) : une permission rattachée
+  // à un module désactivé est refusée à tous, super-admin compris.
+  const modules = useModules(!!user);
+
   const permissions: Record<string, boolean> = role?.permissions || {};
   const can = (key: string): boolean => {
+    if (!permissionModuleEnabled(key, modules)) return false;
     if (isSuperAdmin) return true;
     return permissions[key] === true;
   };

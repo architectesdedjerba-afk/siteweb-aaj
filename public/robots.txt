@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /espace-adherents
+Disallow: /reset-password
+Disallow: /connexion-carte
+
+Sitemap: https://aaj-web.com/sitemap.xml

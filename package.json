@@ -13,7 +13,8 @@
     "lint:fix": "eslint \"src/**/*.{ts,tsx}\" --fix",
     "format": "prettier --write \"src/**/*.{ts,tsx,css,json}\"",
     "format:check": "prettier --check \"src/**/*.{ts,tsx,css,json}\"",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "smoke": "node scripts/smoke-test.mjs"
   },
   "dependencies": {
     "@tailwindcss/vite": "^4.1.14",
@@ -30,6 +31,7 @@
     "react-dom": "^19.0.0",
     "react-easy-crop": "^5.5.7",
     "react-router-dom": "^7.14.1",
+    "read-excel-file": "^9.3.26",
     "vite": "^6.2.0"
   },
   "devDependencies": {
