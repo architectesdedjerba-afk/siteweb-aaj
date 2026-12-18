@@ -183,6 +183,29 @@ Images : supprimées immédiatement après une validation automatique ; gardées
 admin ou refusés, dans `uploads-storage/card-login/` (accès HTTP interdit,
 consultables seulement par les admins via l'API).
 
+### Application Android : connecter un ordinateur sans la carte
+
+- **Connexion à l'application** : le téléphone vérifie la carte lui-même
+  (pas de QR, pas de code) ; la session de l'application est celle d'un seul
+  téléphone (`users.app_session_id`).
+- Une carte vérifiée **dans l'application** marque ce téléphone
+  (`users.app_card_asid` = sa session, `app_card_verified_at`).
+- **Ordinateur** : l'application (bouton « PC » en haut de l'espace
+  adhérents, page `/scanner-connexion`) scanne le QR de l'ordinateur ; le
+  membre tape le code à 2 chiffres puis « Autoriser » : l'ordinateur est
+  connecté sans la carte (`POST /api/auth/card/app-approve`).
+- Conditions : requête de l'application, session de l'application valide,
+  carte vérifiée sur CE téléphone depuis moins de **6 mois**
+  (`CARD_LOGIN_APP_CARD_DAYS`), compte actif, carte non désactivée. Une
+  session ouverte par mot de passe ne suffit jamais. Au-delà de 6 mois,
+  l'application redemande la carte (même téléphone, sans conflit).
+- « Carte perdue » efface aussi ce marquage ; « Déconnecter partout »
+  libère le téléphone.
+- La caméra dans l'application demande une version de l'APK ≥ celle qui
+  accorde la permission caméra à la WebView (fichier `MainActivity.java`).
+  L'iPhone (site ajouté à l'écran d'accueil) n'est pas concerné : il utilise
+  la vérification de la carte à chaque connexion.
+
 ## 6 ter. File d'attente des emails
 
 Les envois en nombre (ex. publication d'un appel à candidatures, qui

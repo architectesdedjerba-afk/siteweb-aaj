@@ -483,3 +483,44 @@ export const membersMissingFromFiles = (candidates: Candidate[], members: any[])
   const seen = new Set(candidates.filter((c) => c.member).map((c) => c.member.uid));
   return members.filter((m) => !seen.has(m.uid));
 };
+
+/* ------------------------------------------ Compléter les fiches existantes */
+
+/** GSM tunisien (commence par 2, 4, 5 ou 9) : les fixes (7x, 3x) sont écartés. */
+export const isMobileNumber = (v: string): boolean => /^[2459]\d{7}$/.test(v);
+
+/** Adresse et ville réunies, sans répéter la ville déjà écrite dans l'adresse. */
+export const joinAddress = (address: string, city: string): string => {
+  const a = address.trim();
+  const c = city.trim();
+  if (!a) return c;
+  if (!c || normText(a).includes(normText(c))) return a;
+  return `${a}, ${c}`;
+};
+
+export interface ProfileCompletion {
+  mobile?: string;
+  address?: string;
+  birthDate?: string;
+}
+
+/**
+ * Champs vides de la fiche du site que le fichier permet de remplir. Une
+ * valeur déjà saisie sur le site n'est jamais remplacée.
+ */
+export const profileCompletion = (c: Candidate): ProfileCompletion => {
+  const m = c.member;
+  if (!m) return {};
+  const empty = (v: unknown) => !String(v ?? '').trim();
+  const out: ProfileCompletion = {};
+  if (empty(m.mobile) && empty(m.phone)) {
+    const gsm = c.phones.find(isMobileNumber);
+    if (gsm) out.mobile = gsm;
+  }
+  if (empty(m.address)) {
+    const address = joinAddress(c.address, c.city);
+    if (address) out.address = address;
+  }
+  if (empty(m.birthDate) && c.birthDate) out.birthDate = c.birthDate;
+  return out;
+};

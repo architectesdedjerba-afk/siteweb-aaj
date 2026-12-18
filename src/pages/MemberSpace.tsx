@@ -30,6 +30,7 @@ import {
   PanelLeftOpen,
   Clock,
   Smartphone,
+  MonitorSmartphone,
   CreditCard,
   Lock,
 } from 'lucide-react';
@@ -237,7 +238,7 @@ const PartnersPageEditor = lazy(() =>
   import('../components/admin/PageContentEditors').then((m) => ({ default: m.PartnersPageEditor }))
 );
 import { api as apiClient } from '../lib/api';
-import { isMobileApp } from '../lib/appMode';
+import { isAndroidAppShell, isMobileApp } from '../lib/appMode';
 import { useNotifications } from '../lib/NotificationContext';
 import { useToast } from '../lib/toast';
 import { AdCarousel, AdShowcase, AdSidebarSlot } from '../components/ads/AdSpace';
@@ -681,18 +682,6 @@ export const MemberSpacePage = () => {
     return () => window.clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [notifOpenId, activeTab, commissionPVs.length]);
-
-  // Connexion au Portail Djerba UNESCO avec le compte AAJ : le portail envoie
-  // l'adhérent sur /api/sso/unesco-portal, qui le renvoie ici s'il n'est pas
-  // connecté (?sso=unesco-portal&state=…). Une fois la session ouverte (et le
-  // mot de passe provisoire remplacé), on repart vers l'API qui signe le jeton.
-  const ssoTarget = searchParams.get('sso') === 'unesco-portal' ? searchParams.get('state') : null;
-  useEffect(() => {
-    if (!ssoTarget || !user || !userProfile || mustChangePassword) return;
-    window.location.replace(
-      `/api/sso/unesco-portal?state=${encodeURIComponent(ssoTarget)}&retry=1`
-    );
-  }, [ssoTarget, user, userProfile, mustChangePassword]);
 
   // Lit ?tab=... au chargement (ex: lien depuis le drawer cloche).
   useEffect(() => {
@@ -2270,6 +2259,17 @@ export const MemberSpacePage = () => {
         >
           {membership.tone === 'neutral' ? roleLabel : membership.statusLabel}
         </span>
+        {isAndroidAppShell() && (
+          <Link
+            to="/scanner-connexion"
+            aria-label="Connecter un ordinateur"
+            title="Connecter un ordinateur"
+            className="h-9 px-3 rounded-lg border border-aaj-border flex items-center gap-2 text-aaj-dark hover:border-aaj-royal hover:text-aaj-royal text-[10px] font-black uppercase tracking-[1.5px]"
+          >
+            <MonitorSmartphone size={16} aria-hidden="true" />
+            PC
+          </Link>
+        )}
         {!isMobileApp() && (
           <Link
             to="/application"
@@ -4428,13 +4428,6 @@ export const MemberSpacePage = () => {
           <div className="mb-8 p-4 bg-red-50 text-red-600 rounded border border-red-100 text-[11px] font-bold uppercase tracking-wider flex items-center gap-3">
             <Shield size={16} />
             {error}
-          </div>
-        )}
-
-        {ssoTarget && (
-          <div className="mb-8 p-4 bg-aaj-soft text-aaj-dark rounded border border-aaj-border text-xs leading-relaxed">
-            Connectez-vous à votre espace adhérent pour accéder au{' '}
-            <strong>Portail Djerba UNESCO</strong> : vous y serez redirigé automatiquement.
           </div>
         )}
 

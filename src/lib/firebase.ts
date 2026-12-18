@@ -56,6 +56,9 @@ function isoToTimestamp(iso: string): Timestamp {
 
 type AuthListener = (user: User | null) => void;
 
+/** Horodatage de la dernière activité (partagé avec sessionGuard.ts). */
+export const LAST_ACTIVITY_KEY = 'aaj_last_activity';
+
 class AuthState {
   currentUser: User | null = null;
   private listeners = new Set<AuthListener>();
@@ -77,6 +80,17 @@ class AuthState {
   }
 
   setUser(profile: any | null) {
+    // Connexion (mot de passe, carte, changement de mot de passe) : c'est une
+    // activité de l'utilisateur. On remet à zéro l'horodatage d'inactivité,
+    // sinon celui d'une ancienne session (vieux de plus de 30 min) ferait
+    // déconnecter immédiatement le garde de session juste après la connexion.
+    // Déconnexion : on l'efface pour ne pas le réutiliser à la prochaine.
+    try {
+      if (profile) localStorage.setItem(LAST_ACTIVITY_KEY, String(Date.now()));
+      else localStorage.removeItem(LAST_ACTIVITY_KEY);
+    } catch {
+      /* stockage indisponible */
+    }
     this.currentUser = profile ? toUser(profile) : null;
     this.emit();
   }
