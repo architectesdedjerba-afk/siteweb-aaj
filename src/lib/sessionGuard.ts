@@ -3,8 +3,10 @@
  * SPDX-License-Identifier: Apache-2.0
  *
  * Garde de session :
- * - PC (navigateur) : déconnexion après 30 min sans activité de l'utilisateur
- *   (souris, clavier, toucher, défilement). Les requêtes automatiques
+ * - PC (navigateur) : mise en veille après 30 min sans activité de
+ *   l'utilisateur (souris, clavier, toucher, défilement). Pendant 8 h, le
+ *   membre reprend sa session en retapant seulement son mot de passe ; au-delà
+ *   (ou après une déconnexion volontaire), reconnexion complète. Les requêtes automatiques
  *   (notifications, compteurs) ne comptent pas comme de l'activité. Tant que
  *   le membre est actif, la session est prolongée côté serveur via
  *   POST /auth/refresh (au plus une fois par minute, partagé entre onglets).
@@ -66,16 +68,30 @@ function messageFor(reason: string): string {
   if (reason === 'device_released') {
     return 'Ce téléphone a été déconnecté de votre compte. Veuillez vous reconnecter.';
   }
-  return 'Votre session a expiré après 30 minutes d’inactivité. Veuillez vous reconnecter.';
+  return 'Votre session a été mise en veille après 30 minutes d’inactivité. Reconnectez-vous pour continuer.';
 }
 
+let loggingOut = false;
 async function forceLogout(reason: string) {
+  if (loggingOut) return;
+  loggingOut = true;
   try {
     sessionStorage.setItem(LOGOUT_REASON_KEY, messageFor(reason));
   } catch {
     /* ignore */
   }
-  await signOut(auth);
+  try {
+    localStorage.removeItem(LAST_ACTIVITY_KEY);
+  } catch {
+    /* ignore */
+  }
+  try {
+    // Inactivité : mise en veille (reprise par mot de passe). Téléphone
+    // libéré par un admin : déconnexion complète.
+    await signOut(auth, { keepResume: reason !== 'device_released' });
+  } finally {
+    loggingOut = false;
+  }
 }
 
 export function useSessionGuard(user: User | null) {
@@ -134,18 +150,14 @@ export function useSessionGuard(user: User | null) {
       else checkIdle();
     };
 
-    // Au démarrage : session déjà inactive depuis trop longtemps (onglet
-    // rouvert, ordinateur sorti de veille) → déconnexion immédiate.
-    void (async () => {
-      const last = readNumber(LAST_ACTIVITY_KEY);
-      await refresh();
-      if (disposed || kind !== 'web') return;
-      if (last && Date.now() - last >= idleMs) {
-        void forceLogout('expired');
-        return;
-      }
-      writeNumber(LAST_ACTIVITY_KEY, Date.now());
-    })();
+    // Au démarrage (connexion, onglet rouvert, ordinateur sorti de veille) :
+    // le serveur fait foi. Son cookie expire 30 min après la dernière
+    // activité, donc si /auth/refresh accepte la session, elle est encore
+    // valide et le compteur repart de maintenant. (Avant, une ancienne date
+    // d'activité restée dans le navigateur pouvait couper une session toute
+    // neuve juste après la connexion.)
+    writeNumber(LAST_ACTIVITY_KEY, Date.now());
+    void refresh();
 
     for (const ev of ACTIVITY_EVENTS) {
       window.addEventListener(ev, onActivity, { passive: true, capture: true });

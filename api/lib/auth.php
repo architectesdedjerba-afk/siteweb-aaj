@@ -104,6 +104,75 @@ function session_web_idle_seconds(): int
     return max(300, (int)($CONFIG['jwt']['web_idle_seconds'] ?? 1800));
 }
 
+/**
+ * Veille de session PC : après 30 min d'inactivité la session est fermée,
+ * mais pendant 8 h (depuis la dernière activité) le membre peut la reprendre
+ * en retapant seulement son mot de passe. Au-delà, reconnexion complète.
+ */
+function session_web_resume_seconds(): int
+{
+    global $CONFIG;
+    return max(session_web_idle_seconds(), (int)($CONFIG['jwt']['web_resume_seconds'] ?? 8 * 3600));
+}
+
+function resume_cookie_name(): string
+{
+    global $CONFIG;
+    return (string)$CONFIG['jwt']['cookie_name'] . '_resume';
+}
+
+/** Pose (ou prolonge) le cookie de reprise du PC. */
+function resume_cookie_set(array $user): void
+{
+    global $CONFIG;
+    $ttl = session_web_resume_seconds();
+    $token = jwt_sign([
+        'uid'  => $user['uid'],
+        'kind' => 'resume',
+        'ep'   => (int)($user['session_epoch'] ?? 0),
+        'iat'  => time(),
+        'exp'  => time() + $ttl,
+    ]);
+    setcookie(resume_cookie_name(), $token, [
+        'expires'  => time() + $ttl,
+        'path'     => '/',
+        'secure'   => (bool)$CONFIG['jwt']['cookie_secure'],
+        'httponly' => true,
+        'samesite' => 'Lax',
+    ]);
+}
+
+function resume_cookie_clear(): void
+{
+    global $CONFIG;
+    setcookie(resume_cookie_name(), '', [
+        'expires'  => time() - 3600,
+        'path'     => '/',
+        'secure'   => (bool)$CONFIG['jwt']['cookie_secure'],
+        'httponly' => true,
+        'samesite' => 'Lax',
+    ]);
+}
+
+/** Membre dont la session PC est en veille (cookie de reprise valide), sinon null. */
+function resume_cookie_user(): ?array
+{
+    $token = (string)($_COOKIE[resume_cookie_name()] ?? '');
+    if ($token === '') return null;
+    $payload = jwt_verify($token);
+    if (!$payload || ($payload['kind'] ?? '') !== 'resume' || empty($payload['uid'])) return null;
+    $stmt = db()->prepare('SELECT * FROM users WHERE uid = ? LIMIT 1');
+    $stmt->execute([$payload['uid']]);
+    $user = $stmt->fetch();
+    if (!$user) return null;
+    // Carte perdue / « Déconnecter partout » : la reprise n'est plus possible.
+    if (array_key_exists('session_epoch', $user)
+        && (int)$user['session_epoch'] !== (int)($payload['ep'] ?? 0)) {
+        return null;
+    }
+    return $user;
+}
+
 /** Durée d'une session de l'application, prolongée à chaque ouverture (1 an par défaut). */
 function session_app_ttl_seconds(): int
 {
@@ -163,6 +232,7 @@ function auth_open_session(array $user, array $claims = [], bool $newDevice = tr
         $ttl = session_web_idle_seconds();
         unset($claims['asid']);
         $claims['kind'] = 'web';
+        resume_cookie_set($user);
     }
     $token = jwt_sign(array_merge($base, $claims, ['iat' => time(), 'exp' => time() + $ttl]));
     jwt_cookie_set($token, $ttl);

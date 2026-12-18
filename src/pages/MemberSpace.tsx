@@ -31,10 +31,12 @@ import {
   Clock,
   Smartphone,
   CreditCard,
+  Lock,
 } from 'lucide-react';
 import {
   // auth API
   signInWithEmailAndPassword,
+  resumeSession,
   sendPasswordResetEmail,
   onAuthStateChanged,
   signOut,
@@ -1209,6 +1211,67 @@ export const MemberSpacePage = () => {
   // Form states
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+
+  // Session PC en veille (30 min d'inactivité, moins de 8 h) : reprise avec
+  // le seul mot de passe. null = rien à reprendre, connexion complète.
+  const [resumeUser, setResumeUser] = useState<{
+    email: string;
+    displayName: string;
+    firstName: string | null;
+  } | null>(null);
+  useEffect(() => {
+    if (user) {
+      setResumeUser(null);
+      return;
+    }
+    let cancelled = false;
+    apiClient
+      .resumeInfo()
+      .then((r) => {
+        if (!cancelled) setResumeUser(r.user);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [user]);
+
+  const handleResume = async (e: FormEvent) => {
+    e.preventDefault();
+    setAuthLoading(true);
+    setError(null);
+    try {
+      await resumeSession(password);
+      setPassword('');
+    } catch (err: any) {
+      if (err.code === 'rate_limited') {
+        setError('Trop de tentatives de connexion. Réessayez dans quelques minutes.');
+      } else if (err.code === 'resume_expired' || err.code === 'card_login_required') {
+        setResumeUser(null);
+        setError(
+          err.code === 'card_login_required'
+            ? 'La connexion se fait avec votre carte adhérent.'
+            : 'Votre session a expiré. Veuillez vous reconnecter.'
+        );
+      } else {
+        setError('Mot de passe incorrect.');
+      }
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  // « Ce n'est pas moi » : oublie la session en veille, connexion complète.
+  const handleForgetResume = async () => {
+    setError(null);
+    setPassword('');
+    try {
+      await apiClient.logout();
+    } catch {
+      /* ignore */
+    }
+    setResumeUser(null);
+  };
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
@@ -4265,6 +4328,79 @@ export const MemberSpacePage = () => {
             onClose={() => setPreviewState(null)}
           />
         )}
+      </div>
+    );
+  }
+
+  if (resumeUser && !isResetMode) {
+    const greeting = resumeUser.firstName || resumeUser.displayName || resumeUser.email;
+    return (
+      <div className="pt-16 min-h-[90vh] flex items-center justify-center bg-white px-4">
+        <motion.div
+          initial={{ opacity: 0, y: 20 }}
+          animate={{ opacity: 1, y: 0 }}
+          className="max-w-md w-full bg-white p-10 lg:p-14 border border-aaj-border"
+        >
+          <div className="text-center mb-10">
+            <div className="w-16 h-16 bg-aaj-soft rounded flex items-center justify-center text-aaj-royal mx-auto mb-6 border border-aaj-royal/10">
+              <Lock size={32} />
+            </div>
+            <h1 className="text-3xl font-black mb-2 uppercase tracking-tight">Session en veille</h1>
+            <p className="text-aaj-dark font-bold text-sm mt-4">Bonjour {greeting}</p>
+            <p className="text-aaj-gray text-xs mt-1">{resumeUser.email}</p>
+          </div>
+
+          {error && (
+            <div className="mb-8 p-4 bg-aaj-soft text-aaj-dark rounded border border-aaj-border text-[11px] font-bold uppercase tracking-wider flex items-center gap-3">
+              <Shield size={16} />
+              {error}
+            </div>
+          )}
+
+          <form className="space-y-6" onSubmit={handleResume}>
+            <input type="email" value={resumeUser.email} autoComplete="username" readOnly hidden />
+            <div className="space-y-2">
+              <label className="text-[10px] uppercase font-black tracking-[2px] text-aaj-gray ml-1">
+                Mot de passe
+              </label>
+              <PasswordInput
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                className="w-full bg-slate-50 border border-aaj-border rounded px-6 py-4 focus:outline-none focus:ring-1 focus:ring-aaj-royal focus:bg-white transition-all text-sm font-medium"
+                placeholder="••••••••"
+                autoFocus
+                required
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={authLoading}
+              className="w-full bg-aaj-dark text-white py-5 rounded font-black uppercase tracking-[3px] text-xs hover:bg-aaj-royal transition-all active:scale-[0.98] flex items-center justify-center gap-3"
+            >
+              {authLoading ? <Loader2 className="animate-spin" size={20} /> : 'Reprendre ma session'}
+            </button>
+          </form>
+
+          <div className="mt-8 flex flex-col items-center gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                setEmail(resumeUser.email);
+                handleToggleResetMode();
+              }}
+              className="text-[11px] text-aaj-royal font-black uppercase tracking-widest hover:underline"
+            >
+              Mot de passe oublié ?
+            </button>
+            <button
+              type="button"
+              onClick={handleForgetResume}
+              className="text-[10px] text-aaj-gray hover:text-aaj-royal font-black uppercase tracking-[2.5px] transition-colors"
+            >
+              Ce n&apos;est pas moi — changer de compte
+            </button>
+          </div>
+        </motion.div>
       </div>
     );
   }

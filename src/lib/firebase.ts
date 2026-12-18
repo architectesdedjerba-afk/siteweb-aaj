@@ -126,9 +126,20 @@ export async function signInWithEmailAndPassword(
   return { user: toUser(res.user) };
 }
 
-export async function signOut(_auth: AuthState): Promise<void> {
+/** Reprend une session PC mise en veille, avec le seul mot de passe. */
+export async function resumeSession(password: string): Promise<{ user: User }> {
+  const res = await api.resume(password);
+  auth.setUser(res.user);
+  return { user: toUser(res.user) };
+}
+
+/**
+ * keepResume : mise en veille après inactivité (le membre pourra reprendre
+ * avec son mot de passe pendant 8 h) plutôt que déconnexion complète.
+ */
+export async function signOut(_auth: AuthState, opts: { keepResume?: boolean } = {}): Promise<void> {
   try {
-    await api.logout();
+    await api.logout(Boolean(opts.keepResume));
   } catch {
     /* ignore */
   }
