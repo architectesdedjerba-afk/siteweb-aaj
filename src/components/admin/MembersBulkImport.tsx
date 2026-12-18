@@ -15,10 +15,12 @@ import {
   matchCandidates,
   membersMissingFromFiles,
   mergeSourceRows,
+  joinAddress,
   normText,
+  profileCompletion,
   readMemberSheet,
 } from '../../lib/memberImport';
-import type { Candidate, ImportColumn, SourceRow } from '../../lib/memberImport';
+import type { Candidate, ImportColumn, ProfileCompletion, SourceRow } from '../../lib/memberImport';
 import { buildPaidEntry, Modal } from './MembersAdminExtras';
 
 interface LoadedSheet {
@@ -40,7 +42,7 @@ interface RowEdit {
 
 type RowResult = { ok: true; matricule: string } | { ok: false; message: string };
 
-type Tab = 'new' | 'close' | 'found' | 'missing';
+type Tab = 'new' | 'close' | 'found' | 'complete' | 'missing';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[a-z]{2,}$/i;
 
@@ -118,6 +120,9 @@ export function MembersImportModal({
   const [recordPayment, setRecordPayment] = useState(true);
   const [creating, setCreating] = useState(false);
   const [results, setResults] = useState<Record<string, RowResult>>({});
+  const [completeChecked, setCompleteChecked] = useState<Record<string, boolean>>({});
+  const [completing, setCompleting] = useState(false);
+  const [completeResults, setCompleteResults] = useState<Record<string, RowResult>>({});
 
   /* ------------------------------------------------------------ Lecture */
 
@@ -192,6 +197,10 @@ export function MembersImportModal({
       found: candidates.filter(
         (c) => c.match === 'email' || c.match === 'name' || c.match === 'phone'
       ),
+      complete: candidates
+        .filter((c) => c.member)
+        .map((c) => ({ c, fields: profileCompletion(c) }))
+        .filter((x) => Object.keys(x.fields).length > 0),
       missing,
     };
   }, [candidates, members]);
@@ -235,7 +244,7 @@ export function MembersImportModal({
           mobile: e.phone.trim() || undefined,
           birthDate: e.birthDate || undefined,
           licenseNumber: matricule || undefined,
-          address: c.city || c.address || undefined,
+          address: joinAddress(c.address, c.city) || undefined,
           category: typeLabel,
           memberType: typeLabel,
           memberTypeLetter: typeLetter,
@@ -277,6 +286,50 @@ export function MembersImportModal({
     const ko = Object.values(out).length - ok;
     if (ok) onCreated();
     alert(`${ok} compte(s) créé(s).${ko ? `\n${ko} en échec (voir la colonne Résultat).` : ''}`);
+  };
+
+  /* ------------------------------------------- Compléter les fiches */
+
+  // Les rapprochements par nom proche restent à cocher à la main.
+  const isCompleteChecked = (c: Candidate) => completeChecked[c.key] ?? c.match !== 'close';
+  const toComplete = groups.complete.filter(
+    (x) => isCompleteChecked(x.c) && !completeResults[x.c.key]?.ok
+  );
+
+  const completeProfiles = async () => {
+    if (
+      !window.confirm(
+        `Compléter ${toComplete.length} fiche(s) ?\n\nSeuls les champs vides sur le site sont remplis (GSM, adresse, date de naissance) ; rien n'est remplacé.`
+      )
+    )
+      return;
+    setCompleting(true);
+    let ok = 0;
+    for (const { c, fields } of toComplete) {
+      let res: RowResult;
+      try {
+        await api.update('users', c.member.uid, fields as Record<string, string>);
+        Object.assign(c.member, fields);
+        res = { ok: true, matricule: '' };
+        ok++;
+      } catch (err: any) {
+        console.error('compléter fiche', c.fullName, err);
+        res = { ok: false, message: err?.message || 'Erreur' };
+      }
+      setCompleteResults((r) => ({ ...r, [c.key]: res }));
+    }
+    setCompleting(false);
+    if (ok) onCreated();
+    const ko = toComplete.length - ok;
+    alert(
+      `${ok} fiche(s) complétée(s).${ko ? `\n${ko} en échec (voir la colonne Résultat).` : ''}`
+    );
+  };
+
+  const FIELD_LABELS: Record<keyof ProfileCompletion, string> = {
+    mobile: 'GSM',
+    address: 'Adresse',
+    birthDate: 'Naissance',
   };
 
   /* ------------------------------------------------------------- Export */
@@ -357,6 +410,12 @@ export function MembersImportModal({
       cls: 'text-slate-600 bg-slate-50 border-slate-200',
     },
     {
+      key: 'complete',
+      label: 'Fiches à compléter',
+      n: groups.complete.length,
+      cls: 'text-violet-700 bg-violet-50 border-violet-200',
+    },
+    {
       key: 'missing',
       label: 'Sur le site, absents des fichiers',
       n: groups.missing.length,
@@ -400,9 +459,10 @@ export function MembersImportModal({
           Ajoutez un ou plusieurs fichiers Excel (.xlsx, tous les onglets sont lus) ou CSV. Colonnes
           reconnues : Nom et prénom (ou Nom + Prénom), E-mail, GSM, Date de naissance, Ville,
           Adresse, Montant, et « À importer » (seules les lignes cochées sont reprises, déjà cochées
-          ici). Les personnes présentes dans plusieurs onglets sont regroupées, puis comparées aux
-          comptes du site par e-mail, puis par nom (orthographes proches comprises). Rien n&apos;est
-          créé avant votre confirmation.
+          ici). L&apos;onglet « Fiches à compléter » remplit les champs vides des comptes existants.
+          Les personnes présentes dans plusieurs onglets sont regroupées, puis comparées aux comptes
+          du site par e-mail, puis par nom (orthographes proches comprises). Rien n&apos;est créé
+          avant votre confirmation.
         </p>
 
         <label className="flex items-center justify-center gap-3 border-2 border-dashed border-aaj-border rounded p-5 cursor-pointer hover:border-aaj-royal">
@@ -651,6 +711,91 @@ export function MembersImportModal({
               </div>
             )}
 
+            {tab === 'complete' && (
+              <>
+                <p className="text-[11px] font-bold text-violet-800 bg-violet-50 border border-violet-200 rounded p-2">
+                  Comptes du site dont certains champs sont vides alors que le fichier les
+                  renseigne. Seuls ces champs vides seront remplis ; une valeur déjà saisie sur le
+                  site n&apos;est jamais remplacée. Les rapprochements par nom proche ne sont pas
+                  cochés : vérifiez qu&apos;il s&apos;agit bien de la même personne.
+                </p>
+                <div className="border border-aaj-border rounded overflow-auto max-h-[45vh]">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 sticky top-0 z-10">
+                      <tr className="text-[9px] font-black uppercase tracking-widest text-aaj-gray">
+                        <th className="p-2">Compléter</th>
+                        <th className="p-2">Dans les fichiers</th>
+                        <th className="p-2">Compte du site</th>
+                        <th className="p-2">Rapproché par</th>
+                        <th className="p-2">Champs ajoutés</th>
+                        <th className="p-2">Résultat</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-aaj-border">
+                      {groups.complete
+                        .filter((x) => candidateMatches(x.c))
+                        .map(({ c, fields }) => {
+                          const r = completeResults[c.key];
+                          return (
+                            <tr key={c.key} className={r?.ok ? 'bg-green-50/60' : ''}>
+                              <td className="p-2">
+                                <input
+                                  type="checkbox"
+                                  disabled={!!r?.ok || completing}
+                                  checked={isCompleteChecked(c) && !r?.ok}
+                                  onChange={(ev) =>
+                                    setCompleteChecked((x) => ({
+                                      ...x,
+                                      [c.key]: ev.target.checked,
+                                    }))
+                                  }
+                                  aria-label={`Compléter la fiche de ${memberLabel(c.member)}`}
+                                />
+                              </td>
+                              <td className="p-2 font-bold">{c.fullName}</td>
+                              <td className="p-2">
+                                {memberLabel(c.member)}
+                                <div className="text-[10px] text-aaj-gray">{c.member.email}</div>
+                              </td>
+                              <td className="p-2">
+                                {c.match === 'email'
+                                  ? 'E-mail'
+                                  : c.match === 'phone'
+                                    ? 'GSM'
+                                    : c.match === 'close'
+                                      ? 'Nom proche'
+                                      : 'Nom'}
+                              </td>
+                              <td className="p-2">
+                                {(Object.keys(fields) as (keyof ProfileCompletion)[]).map((k) => (
+                                  <div key={k}>
+                                    <span className="text-[9px] font-black uppercase text-aaj-gray">
+                                      {FIELD_LABELS[k]} :
+                                    </span>{' '}
+                                    {fields[k]}
+                                  </div>
+                                ))}
+                              </td>
+                              <td className="p-2 min-w-[120px]">
+                                {r?.ok ? (
+                                  <span className="flex items-center gap-1 text-green-700 font-bold">
+                                    <CheckCircle2 size={12} /> Complétée
+                                  </span>
+                                ) : r && r.ok === false ? (
+                                  <span className="flex items-center gap-1 text-red-600 font-bold">
+                                    <XCircle size={12} /> {r.message}
+                                  </span>
+                                ) : null}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
+
             {tab === 'missing' && (
               <div className="border border-aaj-border rounded overflow-auto max-h-[45vh]">
                 <p className="p-2 text-[11px] font-bold text-aaj-gray">
@@ -731,14 +876,25 @@ export function MembersImportModal({
           >
             Fermer
           </button>
-          <button
-            disabled={toCreate.length === 0 || creating}
-            onClick={() => void createAccounts()}
-            className="px-4 py-2.5 rounded bg-green-600 text-white text-[10px] font-black uppercase tracking-widest hover:bg-green-700 disabled:opacity-50 flex items-center gap-2"
-          >
-            {creating && <Loader2 size={12} className="animate-spin" />}
-            Créer {toCreate.length} compte(s)
-          </button>
+          {tab === 'complete' ? (
+            <button
+              disabled={toComplete.length === 0 || completing}
+              onClick={() => void completeProfiles()}
+              className="px-4 py-2.5 rounded bg-violet-600 text-white text-[10px] font-black uppercase tracking-widest hover:bg-violet-700 disabled:opacity-50 flex items-center gap-2"
+            >
+              {completing && <Loader2 size={12} className="animate-spin" />}
+              Compléter {toComplete.length} fiche(s)
+            </button>
+          ) : (
+            <button
+              disabled={toCreate.length === 0 || creating}
+              onClick={() => void createAccounts()}
+              className="px-4 py-2.5 rounded bg-green-600 text-white text-[10px] font-black uppercase tracking-widest hover:bg-green-700 disabled:opacity-50 flex items-center gap-2"
+            >
+              {creating && <Loader2 size={12} className="animate-spin" />}
+              Créer {toCreate.length} compte(s)
+            </button>
+          )}
         </div>
       </div>
     </Modal>
