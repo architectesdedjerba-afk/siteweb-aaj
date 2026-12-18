@@ -84,16 +84,6 @@ return [
         ],
     ],
 
-    // ---- Portail Djerba UNESCO (site indépendant géré par l'INP) ----
-    // Permet aux adhérents de se connecter au portail avec leur compte AAJ.
-    // `shared_secret` (32 caractères minimum, `openssl rand -hex 32`) doit être
-    // identique à 'aaj_sso' => 'shared_secret' dans la config du portail.
-    'unesco_portal' => [
-        'enabled'       => false,
-        'url'           => 'https://unesco.votre-domaine.tn', // sans / final
-        'shared_secret' => '',
-    ],
-
     // ---- Uploads ----
     'uploads' => [
         // Storage path. Default is inside /api (protected by .htaccess).
