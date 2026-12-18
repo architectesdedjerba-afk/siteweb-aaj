@@ -451,10 +451,17 @@ function election_sign(array $admin, array $e): void
     $row = $stmt->fetch();
     if (!$row) json_error('not_on_list', "Cet adhérent n'est pas sur la liste électorale.", 400);
     if (!empty($p['undo'])) {
+        // Idempotent : un émargement déjà annulé (synchro hors ligne rejouée) n'est pas une erreur.
+        if (empty($row['voted_at'])) { $r = election_results($e); json_response(['ok' => true, 'voted' => $r['voted'], 'registered' => $r['registered'], 'quorum' => $r['quorum']]); }
         if ($row['channel'] !== 'hall') json_error('invalid', "Pas d'émargement en salle à annuler.", 400);
         db()->prepare('UPDATE election_voters SET voted_at = NULL, channel = NULL, signed_by = NULL WHERE election_id = ? AND uid = ?')
             ->execute([$e['id'], $uid]);
     } else {
+        if (!empty($row['voted_at']) && $row['channel'] === 'hall' && !empty($p['offline'])) {
+            // Rejeu d'un émargement fait hors ligne : déjà enregistré, on confirme.
+            $r = election_results($e);
+            json_response(['ok' => true, 'already' => true, 'voted' => $r['voted'], 'registered' => $r['registered'], 'quorum' => $r['quorum']]);
+        }
         if (!empty($row['voted_at'])) {
             json_error('already_voted', $row['channel'] === 'online' ? 'A déjà voté en ligne.' : 'Déjà émargé.', 400);
         }

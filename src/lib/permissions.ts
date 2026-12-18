@@ -65,6 +65,8 @@ export const PERMISSION_GROUPS: PermissionGroup[] = [
       { key: 'calls_manage', label: 'Publier les appels à candidatures et traiter les candidatures' },
       { key: 'ads_manage', label: 'Valider et gérer les publicités partenaires' },
       { key: 'elections_manage', label: 'Organiser les élections (candidatures, liste, dépouillement)' },
+      { key: 'events_manage', label: 'Gérer les évènements & formations (inscriptions, paiements)' },
+      { key: 'polls_manage', label: 'Créer des sondages et consultations' },
     ],
   },
   {
@@ -144,6 +146,8 @@ export const DEFAULT_ROLES: DefaultRole[] = [
       'calls_apply',
       'calls_manage',
       'elections_manage',
+      'events_manage',
+      'polls_manage',
       'ads_manage',
     ]),
   },

@@ -470,6 +470,9 @@ function election_send_notice(array $e, string $kind): void
             . ($site !== '' ? '<p><a href="' . $h($site . $link) . '">Accéder à l\'espace Élections</a></p>' : '')
             . "<p>L'équipe AAJ</p>";
         email_queue_add((string)($r['email'] ?? ''), $first, "AAJ — $nt", $html, 'election_' . $kind);
+        if (($kind === 'voting_open' || $kind === 'voting_last_day') && function_exists('sms_notify_user')) {
+            sms_notify_user((string)$r['uid'], 'AAJ - ' . $nt . ' : ' . $body . ($site !== '' ? ' ' . $site . '/espace-adherents?tab=elections' : ''), 'election_' . $kind);
+        }
     }
     email_queue_schedule_flush();
 }

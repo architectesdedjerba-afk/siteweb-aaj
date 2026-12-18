@@ -16,6 +16,7 @@ import {
   downloadMembershipAttestation,
 } from '../../lib/cotisationReceipt';
 import { PaymentDeclarationBox } from './PaymentDeclaration';
+import { DirectoryOptIn } from './DirectoryOptIn';
 
 interface ProfileTabProps {
   userProfile: any;
@@ -269,6 +270,9 @@ export const ProfileTab = ({
               </div>
             );
           })()}
+          <div className="mt-6">
+            <DirectoryOptIn />
+          </div>
         </div>
       </div>
     </>

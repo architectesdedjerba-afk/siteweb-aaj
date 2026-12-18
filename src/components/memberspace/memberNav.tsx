@@ -32,6 +32,10 @@ import {
   UserCircle,
   Users,
   Vote,
+  CalendarDays,
+  IdCard,
+  ListChecks,
+  Gauge,
 } from 'lucide-react';
 
 export interface NavItem {
@@ -67,6 +71,10 @@ interface NavContext {
   /** Adhérent (pas un compte partenaire) : accès à l'onglet Élections. */
   isMember?: boolean;
   canManageElections?: boolean;
+  canManageEvents?: boolean;
+  canManagePolls?: boolean;
+  /** Tableau de bord du bureau (admins, gestion des adhésions). */
+  canViewBoard?: boolean;
 }
 
 type Def = NavItem & { allowed: boolean };
@@ -143,14 +151,27 @@ export function buildMemberNav({ can, canManageAds, badges, isMember }: NavConte
         allowed: can('partners_view'),
       },
       {
+        id: 'events',
+        label: 'Évènements & formations',
+        icon: <CalendarDays size={s} />,
+        allowed: !!isMember,
+      },
+      {
         id: 'elections',
         label: 'Élections',
         icon: <Vote size={s} />,
         allowed: !!isMember,
       },
+      {
+        id: 'polls',
+        label: 'Sondages',
+        icon: <ListChecks size={s} />,
+        allowed: !!isMember,
+      },
     ]),
     group('account', 'Mon compte', [
       { id: 'settings', label: 'Mon profil', icon: <UserCircle size={s} />, allowed: true },
+      { id: 'my-card', label: 'Ma carte de membre', icon: <IdCard size={s} />, allowed: !!isMember },
       // « Mes publicités » est le portail des comptes partenaires ; les
       // gestionnaires passent par « Publicités partenaires ».
       {
@@ -163,7 +184,14 @@ export function buildMemberNav({ can, canManageAds, badges, isMember }: NavConte
   ]);
 }
 
-export function buildAdminNav({ can, badges, canManageElections }: NavContext): NavGroup[] {
+export function buildAdminNav({
+  can,
+  badges,
+  canManageElections,
+  canManageEvents,
+  canManagePolls,
+  canViewBoard,
+}: NavContext): NavGroup[] {
   const s = 18;
   return nonEmpty([
     group('members', 'Adhérents', [
@@ -175,10 +203,28 @@ export function buildAdminNav({ can, badges, canManageElections }: NavContext): 
         allowed: can('members_manage'),
       },
       {
+        id: 'admin-board',
+        label: 'Tableau de bord du bureau',
+        icon: <Gauge size={s} />,
+        allowed: !!canViewBoard,
+      },
+      {
         id: 'admin-elections',
         label: 'Gérer les élections',
         icon: <Vote size={s} />,
         allowed: !!canManageElections,
+      },
+      {
+        id: 'admin-events',
+        label: 'Gérer les évènements',
+        icon: <CalendarDays size={s} />,
+        allowed: !!canManageEvents,
+      },
+      {
+        id: 'admin-polls',
+        label: 'Gérer les sondages',
+        icon: <ListChecks size={s} />,
+        allowed: !!canManagePolls,
       },
       {
         id: 'admin-profile-requests',

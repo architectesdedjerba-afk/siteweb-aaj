@@ -337,8 +337,19 @@ function ElectionManage({ id, onBack }: { id: string; onBack: () => void }) {
     () =>
       electionsApi
         .admin(id)
-        .then((r) => setE(r.item))
-        .catch(errMsg),
+        .then((r) => {
+          setE(r.item);
+          hallCacheSave(r.item);
+        })
+        .catch((x) => {
+          // Hors ligne (salle sans réseau) : on garde la dernière liste connue
+          // au lieu d'afficher une alerte toutes les 10 secondes.
+          if (isNetworkError(x)) {
+            setE((cur) => cur || hallCacheLoad(id));
+            return;
+          }
+          errMsg(x);
+        }),
     [id]
   );
   useEffect(() => {
@@ -656,44 +667,240 @@ function VotersTab({ e, onChanged }: { e: ElectionAdmin; onChanged: () => void }
   );
 }
 
+/* ----------------------------------------------- Émargement hors ligne
+ * Le jour de l'AG la connexion de la salle peut être mauvaise : la liste
+ * électorale est gardée dans le navigateur et les émargements faits sans
+ * réseau sont mis en file d'attente puis envoyés dès que la connexion revient.
+ */
+type HallOp = { uid: string; undo: boolean; at: string };
+
+const isNetworkError = (x: any) => !x?.status;
+const hallCacheKey = (id: string) => `aaj_hall_election_${id}`;
+const hallQueueKey = (id: string) => `aaj_hall_queue_${id}`;
+
+function hallCacheSave(e: ElectionAdmin) {
+  if (e.mode === 'online' || e.phase !== 'voting') return;
+  try {
+    localStorage.setItem(hallCacheKey(e.id), JSON.stringify(e));
+  } catch {
+    /* stockage plein ou désactivé */
+  }
+}
+function hallCacheLoad(id: string): ElectionAdmin | null {
+  try {
+    const raw = localStorage.getItem(hallCacheKey(id));
+    return raw ? (JSON.parse(raw) as ElectionAdmin) : null;
+  } catch {
+    return null;
+  }
+}
+function hallQueueLoad(id: string): HallOp[] {
+  try {
+    const raw = localStorage.getItem(hallQueueKey(id));
+    const v = raw ? JSON.parse(raw) : [];
+    return Array.isArray(v) ? v : [];
+  } catch {
+    return [];
+  }
+}
+function hallQueueSave(id: string, ops: HallOp[]) {
+  try {
+    if (ops.length) localStorage.setItem(hallQueueKey(id), JSON.stringify(ops));
+    else localStorage.removeItem(hallQueueKey(id));
+  } catch {
+    /* ignore */
+  }
+}
+
 function HallTab({ e, onChanged }: { e: ElectionAdmin; onChanged: () => void }) {
   const [q, setQ] = useState('');
   const [busy, setBusy] = useState('');
+  const [queue, setQueue] = useState<HallOp[]>(() => hallQueueLoad(e.id));
+  const [online, setOnline] = useState(() => navigator.onLine);
+  const [syncing, setSyncing] = useState(false);
+  const [conflicts, setConflicts] = useState<string[]>([]);
   const open = e.phase === 'voting';
+
+  const updateQueue = useCallback(
+    (fn: (cur: HallOp[]) => HallOp[]) =>
+      setQueue((cur) => {
+        const next = fn(cur);
+        hallQueueSave(e.id, next);
+        return next;
+      }),
+    [e.id]
+  );
+
+  // État local = serveur + opérations en attente (la dernière l'emporte).
+  const pending = useMemo(() => {
+    const m = new Map<string, HallOp>();
+    for (const op of queue) m.set(op.uid, op);
+    return m;
+  }, [queue]);
+  const voters = useMemo(
+    () =>
+      e.voters.map((v) => {
+        const op = pending.get(v.uid);
+        if (!op) return { ...v, pendingSync: false };
+        return op.undo
+          ? { ...v, votedAt: null, channel: null, pendingSync: true }
+          : {
+              ...v,
+              votedAt: v.votedAt || op.at,
+              channel: v.channel || ('hall' as const),
+              pendingSync: true,
+            };
+      }),
+    [e.voters, pending]
+  );
   const list = useMemo(
     () =>
-      e.voters
+      voters
         .filter((v) => `${v.name} ${v.licenseNumber}`.toLowerCase().includes(q.toLowerCase()))
         .slice(0, 60),
-    [e.voters, q]
+    [voters, q]
   );
+
+  const sync = useCallback(async () => {
+    const ops = hallQueueLoad(e.id);
+    if (!ops.length || syncing) return;
+    setSyncing(true);
+    let done = 0;
+    const failed: string[] = [];
+    try {
+      for (const op of ops) {
+        try {
+          await electionsApi.sign(e.id, op.uid, op.undo, true);
+        } catch (x) {
+          if (isNetworkError(x)) break; // toujours hors ligne : on réessaiera
+          const v = e.voters.find((w) => w.uid === op.uid);
+          failed.push(`${v?.name || op.uid} : ${(x as any)?.message || 'refusé'}`);
+        }
+        done++;
+      }
+    } finally {
+      if (done) {
+        const sent = ops.slice(0, done);
+        updateQueue((cur) =>
+          cur.filter((op) => !sent.some((o) => o.uid === op.uid && o.at === op.at))
+        );
+        onChanged();
+      }
+      if (failed.length) setConflicts((c) => [...c, ...failed]);
+      setSyncing(false);
+    }
+  }, [e.id, e.voters, syncing, updateQueue, onChanged]);
+
+  useEffect(() => {
+    const on = () => {
+      setOnline(true);
+      void sync();
+    };
+    const off = () => setOnline(false);
+    window.addEventListener('online', on);
+    window.addEventListener('offline', off);
+    const t = window.setInterval(() => {
+      if (navigator.onLine) void sync();
+    }, 15_000);
+    return () => {
+      window.removeEventListener('online', on);
+      window.removeEventListener('offline', off);
+      window.clearInterval(t);
+    };
+  }, [sync]);
+
+  const enqueue = (uid: string, undo: boolean) =>
+    updateQueue((cur) => [
+      ...cur.filter((op) => op.uid !== uid),
+      { uid, undo, at: new Date().toISOString() },
+    ]);
+
   const sign = async (uid: string, undo = false) => {
+    if (!undo) setQ('');
+    // Une opération déjà en attente pour cet électeur : on reste en local.
+    if (!navigator.onLine || pending.has(uid)) {
+      const op = pending.get(uid);
+      if (op && op.undo !== undo && !op.undo) {
+        // Émargement hors ligne pas encore envoyé puis annulé : on l'oublie.
+        updateQueue((cur) => cur.filter((o) => o.uid !== uid));
+      } else enqueue(uid, undo);
+      return;
+    }
     setBusy(uid);
     try {
       await electionsApi.sign(e.id, uid, undo);
       onChanged();
-      if (!undo) setQ('');
     } catch (x) {
-      errMsg(x);
+      if (isNetworkError(x)) {
+        setOnline(false);
+        enqueue(uid, undo);
+      } else errMsg(x);
     } finally {
       setBusy('');
     }
   };
+
   const r = e.results;
+  const localVoted = voters.filter((v) => v.votedAt).length;
+  const shownVoted = queue.length ? localVoted : r.voted;
+  const quorumOk = shownVoted >= r.quorum;
   return (
     <div className="space-y-4">
+      {(!online || queue.length > 0) && (
+        <div
+          className={`border-2 rounded p-3 flex flex-wrap items-center justify-between gap-2 ${online ? 'border-blue-300 bg-blue-50' : 'border-amber-400 bg-amber-50'}`}
+        >
+          <p className="text-xs font-black uppercase tracking-widest">
+            {online ? 'Connexion rétablie' : 'Hors ligne'}
+            {queue.length > 0 &&
+              ` — ${queue.length} émargement${queue.length > 1 ? 's' : ''} en attente d’envoi`}
+          </p>
+          <p className="text-[11px] font-bold text-aaj-gray">
+            {online
+              ? syncing
+                ? 'Envoi en cours…'
+                : 'Envoi automatique.'
+              : 'Continuez à émarger : tout sera envoyé au retour de la connexion. Ne fermez pas cet onglet.'}
+          </p>
+          {online && queue.length > 0 && !syncing && (
+            <button className={btnDark} onClick={() => void sync()}>
+              Envoyer maintenant
+            </button>
+          )}
+        </div>
+      )}
+      {conflicts.length > 0 && (
+        <div className="border-2 border-red-300 bg-red-50 rounded p-3">
+          <p className="text-xs font-black uppercase tracking-widest text-red-700">
+            Émargements hors ligne refusés par le serveur
+          </p>
+          <ul className="text-xs font-bold text-red-700 mt-1 list-disc pl-5">
+            {conflicts.map((c, i) => (
+              <li key={i}>{c}</li>
+            ))}
+          </ul>
+          <button
+            className="text-[10px] font-black uppercase tracking-widest text-red-700 hover:underline mt-1"
+            onClick={() => setConflicts([])}
+          >
+            Fermer
+          </button>
+        </div>
+      )}
       <div
-        className={`border-2 rounded p-5 text-center ${r.quorumReached ? 'border-green-300 bg-green-50' : 'border-amber-300 bg-amber-50'}`}
+        className={`border-2 rounded p-5 text-center ${quorumOk ? 'border-green-300 bg-green-50' : 'border-amber-300 bg-amber-50'}`}
       >
         <p className="text-4xl font-black">
-          {r.voted} <span className="text-lg text-aaj-gray">/ {r.registered}</span>
+          {shownVoted} <span className="text-lg text-aaj-gray">/ {r.registered}</span>
         </p>
         <p className="text-[11px] font-black uppercase tracking-widest mt-1">
           Quorum {r.quorum} —{' '}
-          {r.quorumReached ? 'atteint' : `il manque ${Math.max(0, r.quorum - r.voted)} votant(s)`}
+          {quorumOk ? 'atteint' : `il manque ${Math.max(0, r.quorum - shownVoted)} votant(s)`}
         </p>
         <p className="text-[10px] font-bold text-aaj-gray mt-1">
-          Mise à jour automatique toutes les 10 secondes.
+          {online
+            ? 'Mise à jour automatique toutes les 10 secondes.'
+            : 'Décompte local (hors ligne) : les émargements des autres tablettes ne sont pas visibles.'}
         </p>
       </div>
       {!open && (
@@ -723,7 +930,9 @@ function HallTab({ e, onChanged }: { e: ElectionAdmin; onChanged: () => void }) 
                   <span className="text-[10px] font-black uppercase tracking-widest text-green-700">
                     {v.channel === 'online'
                       ? 'A voté en ligne'
-                      : `Émargé${v.signedBy ? ` (${v.signedBy})` : ''}`}
+                      : v.pendingSync
+                        ? 'Émargé (en attente d’envoi)'
+                        : `Émargé${v.signedBy ? ` (${v.signedBy})` : ''}`}
                   </span>
                   {v.channel === 'hall' && open && (
                     <button

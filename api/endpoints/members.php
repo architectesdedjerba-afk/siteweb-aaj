@@ -20,6 +20,7 @@ require_once __DIR__ . '/../lib/rate_limit.php';
  *   GET  /api/members/notes                 notes internes (gestion)
  *   PUT  /api/members/notes/{uid}  {note, remindAt}
  *   POST /api/members/email  {uids, subject, body}   e-mail groupé
+ *   GET  /api/members/board                 tableau de bord du bureau (agrégats)
  *   GET  /api/members/verify-link?uid=      lien de vérification (QR) — soi-même ou gestion
  *   (public) GET /api/verify/{uid}/{sig}    vérification d'adhésion
  */
@@ -48,6 +49,7 @@ function handle_members(string $method, array $rest): void
     if ($method === 'GET'  && $action === 'notes' && !isset($rest[1])) { members_notes_list(); return; }
     if ($method === 'PUT'  && $action === 'notes' && isset($rest[1]))  { members_note_save($u, (string)$rest[1]); return; }
     if ($method === 'POST' && $action === 'email')     { members_group_email($u);    return; }
+    if ($method === 'GET'  && $action === 'board')     { members_board();            return; }
     json_error('not_found', 'Endpoint members inconnu.', 404);
 }
 
@@ -529,5 +531,106 @@ function handle_member_verify(string $method, array $rest): void
         'upToDate'      => $upToDate,
         'lastPaidYear'  => $paidYears[0] ?? null,
         'checkedAt'     => gmdate('c'),
+    ]);
+}
+
+/* ============================================================ tableau de bord */
+
+function members_board(): void
+{
+    $tz = new DateTimeZone('Africa/Tunis');
+    $now = new DateTimeImmutable('now', $tz);
+    $year = (int)$now->format('Y');
+    $inGrace = (int)$now->format('n') <= 3;
+    $excluded = ELECTION_NON_MEMBER_ROLES;
+
+    $members = 0; $upToDate = 0; $paidYear = 0; $grace = 0; $newYear = 0;
+    $collected = 0.0; $dons = 0.0; $byCat = []; $byMonth = array_fill(1, 12, 0.0); $byMethod = [];
+    foreach (db()->query("SELECT role, status, category, cotisations, created_at FROM users WHERE status IN ('active','pending','suspended')") as $r) {
+        if (in_array((string)$r['role'], $excluded, true)) continue;
+        $members++;
+        $cot = member_cotisations_of($r);
+        $cy = $cot[(string)$year] ?? null;
+        $py = $cot[(string)($year - 1)] ?? null;
+        $paid = is_array($cy) && !empty($cy['paid']);
+        $isGrace = !$paid && $inGrace && is_array($py) && !empty($py['paid']);
+        if ($paid) $paidYear++;
+        if ($isGrace) $grace++;
+        if ($paid || $isGrace) $upToDate++;
+        if ($r['created_at'] && (int)substr((string)$r['created_at'], 0, 4) === $year) $newYear++;
+        $cat = (string)($r['category'] ?: 'Autre');
+        $byCat[$cat] ??= ['total' => 0, 'paid' => 0];
+        $byCat[$cat]['total']++;
+        if ($paid) $byCat[$cat]['paid']++;
+        if ($paid) {
+            $amt = (float)($cy['amount'] ?? 0);
+            $collected += $amt;
+            $m = !empty($cy['paidAt']) ? (int)date('n', (int)strtotime((string)$cy['paidAt'])) : 0;
+            $py2 = !empty($cy['paidAt']) ? (int)date('Y', (int)strtotime((string)$cy['paidAt'])) : 0;
+            if ($m && $py2 === $year) $byMonth[$m] += $amt;
+            $meth = (string)($cy['method'] ?? 'autre') ?: 'autre';
+            $byMethod[$meth] = ($byMethod[$meth] ?? 0) + $amt;
+        }
+        if (is_array($cy)) $dons += (float)($cy['don'] ?? 0);
+    }
+
+    $pendingDecl = 0;
+    if (table_exists('payment_declarations')) {
+        $pendingDecl = (int)db()->query("SELECT COUNT(*) FROM payment_declarations WHERE status = 'pending'")->fetchColumn();
+    }
+    $online = ['count' => 0, 'sum' => 0.0];
+    if (table_exists('online_payments')) {
+        $st = db()->prepare("SELECT COUNT(*) n, COALESCE(SUM(amount_millimes),0) s FROM online_payments WHERE status = 'paid' AND mode = 'prod' AND YEAR(paid_at) = ?");
+        $st->execute([$year]);
+        $o = $st->fetch();
+        $online = ['count' => (int)$o['n'], 'sum' => ((int)$o['s']) / 1000];
+    }
+    $events = ['upcoming' => 0, 'signups' => 0, 'collected' => 0.0];
+    if (table_exists('events') && table_exists('event_signups')) {
+        $events['upcoming'] = (int)db()->query("SELECT COUNT(*) FROM events WHERE status IN ('open','closed') AND starts_at > UTC_TIMESTAMP()")->fetchColumn();
+        // Inscriptions : évènements de l'année ; recettes : encaissées dans l'année.
+        $st = db()->prepare("SELECT COUNT(*) FROM event_signups s JOIN events e ON e.id = s.event_id WHERE s.status <> 'cancelled' AND YEAR(e.starts_at) = ?");
+        $st->execute([$year]);
+        $events['signups'] = (int)$st->fetchColumn();
+        $st = db()->prepare("SELECT COALESCE(SUM(price),0) FROM event_signups WHERE status = 'paid' AND YEAR(paid_at) = ?");
+        $st->execute([$year]);
+        $events['collected'] = (float)$st->fetchColumn();
+    }
+    $election = null;
+    if (table_exists('elections')) {
+        $e = db()->query("SELECT * FROM elections WHERE status = 'open' ORDER BY voting_start DESC LIMIT 1")->fetch();
+        if ($e) {
+            try {
+                $res = election_results($e);
+                $election = [
+                    'id' => $e['id'], 'title' => $e['title'], 'phase' => election_phase($e),
+                    'registered' => $res['registered'] ?? 0, 'voted' => $res['voted'] ?? 0,
+                    'quorum' => $res['quorum'] ?? 0, 'quorumReached' => $res['quorumReached'] ?? false,
+                ];
+            } catch (Throwable $ex) {
+                error_log('[board] election: ' . $ex->getMessage());
+            }
+        }
+    }
+    $polls = 0;
+    if (table_exists('polls')) {
+        $polls = (int)db()->query("SELECT COUNT(*) FROM polls WHERE status = 'open' AND (closes_at IS NULL OR closes_at > UTC_TIMESTAMP())")->fetchColumn();
+    }
+    ksort($byCat);
+    json_response([
+        'year' => $year,
+        'generatedAt' => gmdate('c'),
+        'members' => ['total' => $members, 'upToDate' => $upToDate, 'paid' => $paidYear, 'grace' => $grace, 'new' => $newYear],
+        'byCategory' => $byCat,
+        'treasury' => [
+            'cotisations' => round($collected, 3), 'dons' => round($dons, 3),
+            'online' => $online, 'events' => round($events['collected'], 3),
+            'byMonth' => array_values(array_map(fn($v) => round($v, 3), $byMonth)),
+            'byMethod' => $byMethod,
+            'pendingDeclarations' => $pendingDecl,
+        ],
+        'events' => $events,
+        'election' => $election,
+        'openPolls' => $polls,
     ]);
 }

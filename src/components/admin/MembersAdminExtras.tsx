@@ -331,7 +331,7 @@ const parseMethod = (v: unknown): string => {
 };
 
 /** Lit un CSV (séparateur « ; », « , » ou tabulation, guillemets gérés). */
-const parseCsv = (text: string): string[][] => {
+export const parseCsv = (text: string): string[][] => {
   const firstLine = text.split(/\r?\n/, 1)[0] || '';
   const sep = [';', '\t', ','].sort(
     (a, b) => firstLine.split(b).length - firstLine.split(a).length

@@ -63,6 +63,11 @@ try {
     run_auto_migrations();
     // Expédie un lot d'emails en attente une fois la réponse envoyée.
     email_queue_schedule_flush();
+    try {
+        if (sms_ready() && table_exists('sms_queue')) sms_queue_schedule_flush();
+    } catch (Throwable $e) {
+        error_log('[sms] ' . $e->getMessage());
+    }
     // Rappels de cotisation (fenêtre 24–31 décembre uniquement, idempotent).
     try {
         run_cotisation_reminders();
@@ -121,6 +126,26 @@ try {
     if ($root === 'elections') {
         require __DIR__ . '/endpoints/elections.php';
         handle_elections($method, array_slice($segments, 1));
+    }
+
+    if ($root === 'events') {
+        require __DIR__ . '/endpoints/events.php';
+        handle_events($method, array_slice($segments, 1));
+    }
+
+    if ($root === 'directory') {
+        require __DIR__ . '/endpoints/directory.php';
+        handle_directory($method, array_slice($segments, 1));
+    }
+
+    if ($root === 'polls') {
+        require __DIR__ . '/endpoints/polls.php';
+        handle_polls($method, array_slice($segments, 1));
+    }
+
+    if ($root === 'sms') {
+        require __DIR__ . '/endpoints/sms.php';
+        handle_sms($method, array_slice($segments, 1));
     }
 
     if ($root === 'payments') {

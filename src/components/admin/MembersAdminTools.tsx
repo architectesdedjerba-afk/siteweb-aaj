@@ -762,19 +762,19 @@ const TEMPLATE_DEFS: { key: TplKey; label: string; hint: string; vars: string }[
     key: 'reminder',
     label: 'Rappel de décembre (année suivante)',
     hint: 'Envoyé automatiquement en décembre, avant l’échéance du 1er janvier.',
-    vars: '{prenom} {nom} {annee} {lien} {contacts}',
+    vars: '{prenom} {nom} {annee} {lien} {contacts} {paiement}',
   },
   {
     key: 'overdue',
     label: 'Relance manuelle (cotisation échue)',
     hint: 'Envoyée par le bouton « Relancer ».',
-    vars: '{prenom} {nom} {annee} {lien} {contacts}',
+    vars: '{prenom} {nom} {annee} {lien} {contacts} {paiement}',
   },
   {
     key: 'grace',
     label: 'Dernier rappel de mars (fin du délai de grâce)',
     hint: 'Envoyé automatiquement une fois en mars.',
-    vars: '{prenom} {nom} {annee} {lien} {contacts}',
+    vars: '{prenom} {nom} {annee} {lien} {contacts} {paiement}',
   },
   {
     key: 'receipt',

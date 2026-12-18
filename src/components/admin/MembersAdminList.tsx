@@ -63,6 +63,7 @@ import type { PaymentInfo } from './MembersAdminTools';
 import type { MemberNote } from '../../lib/api';
 import { MembersImportModal } from './MembersBulkImport';
 import { OnlinePaymentsList } from '../payments/OnlinePaymentsList';
+import { ReconcilePanel } from './ReconcilePanel';
 import type { Role } from '../../types';
 
 export const NON_MEMBER_ROLES = ['super-admin', 'agent-administration'];
@@ -190,7 +191,7 @@ export function MembersAdminList({
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState<string | null>(null);
   const [view, setView] = useState<
-    'list' | 'history' | 'reports' | 'duplicates' | 'journal' | 'tarifs' | 'templates'
+    'list' | 'history' | 'reports' | 'reconcile' | 'duplicates' | 'journal' | 'tarifs' | 'templates'
   >('list');
   const [notes, setNotes] = useState<Map<string, MemberNote>>(new Map());
   const [noteTarget, setNoteTarget] = useState<any | null>(null);
@@ -1037,6 +1038,7 @@ export function MembersAdminList({
             ['list', 'Liste'],
             ['history', 'Historique annuel'],
             ['reports', 'Rapports'],
+            ['reconcile', 'Rapprochement bancaire'],
             ['duplicates', `Doublons (${duplicateGroups.length})`],
             ['journal', 'Journal'],
             ['tarifs', 'Tarifs'],
@@ -1087,6 +1089,32 @@ export function MembersAdminList({
         <div className="mt-6 border border-aaj-border rounded p-4">
           <OnlinePaymentsList title="Paiements en ligne (ClicToPay)" />
         </div>
+      )}
+      {view === 'reconcile' && (
+        <ReconcilePanel
+          members={allUsers.filter(
+            (m) => !NON_MEMBER_ROLES.includes(m.role) && m.status !== 'archived'
+          )}
+          year={year}
+          tarifs={tarifs}
+          onDeclarationApproved={(uid, user) => onPatched(uid, { cotisations: user?.cotisations })}
+          onApplyMembers={async (rows) => {
+            for (const r of rows) {
+              const cotisations = {
+                ...(r.member.cotisations || {}),
+                [year]: buildPaidEntry(r.member.cotisations?.[year], {
+                  amount: r.amount,
+                  paidAt: r.paidAt,
+                  method: 'virement',
+                  reference: r.reference,
+                  receivedBy: currentUserName || '',
+                }),
+              };
+              const { item } = await api.update('users', r.member.uid, { cotisations });
+              onPatched(r.member.uid, { cotisations: item?.cotisations || cotisations });
+            }
+          }}
+        />
       )}
       {view === 'templates' && <TemplatesPanel canEdit={canManageConfig} />}
       {view === 'tarifs' && (

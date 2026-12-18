@@ -5,6 +5,7 @@
  * Paiement en ligne de la cotisation par carte bancaire (ClicToPay).
  */
 import { http } from './api';
+import { loadLogo } from './cotisationReceipt';
 
 export type OnlinePaymentStatus =
   | 'created'
@@ -19,6 +20,9 @@ export type OnlinePaymentStatus =
 export interface OnlinePayment {
   id: number;
   orderNumber: string;
+  kind?: 'cotisation' | 'don' | 'event';
+  ref?: string | null;
+  payerEmail?: string | null;
   year: number;
   amount: number;
   status: OnlinePaymentStatus;
@@ -59,6 +63,11 @@ export const paymentsApi = {
     http<{ formUrl: string; orderNumber: string }>('/payments/cotisation', {
       method: 'POST',
       body: JSON.stringify({ year }),
+    }),
+  donate: (amount: number) =>
+    http<{ formUrl: string; orderNumber: string }>('/payments/don', {
+      method: 'POST',
+      body: JSON.stringify({ amount }),
     }),
   adminList: () => http<{ items: OnlinePayment[] }>('/payments/admin'),
   adminCheck: (id: number) =>
@@ -102,3 +111,70 @@ export const PAYMENT_STATUS_TONES: Record<OnlinePaymentStatus, string> = {
 
 export const fmtTnd = (n: number) =>
   `${n.toLocaleString('fr-FR', { minimumFractionDigits: 0, maximumFractionDigits: 3 })} DT`;
+
+export const PAYMENT_KIND_LABELS: Record<string, string> = {
+  cotisation: 'Cotisation',
+  don: 'Don',
+  event: 'Évènement',
+};
+
+/** Reçu de don (PDF A5). */
+export async function downloadDonationReceipt(d: OnlinePayment, donor: string): Promise<void> {
+  const { jsPDF } = await import('jspdf');
+  const pdf = new jsPDF({ unit: 'mm', format: 'a5', orientation: 'landscape' });
+  const W = pdf.internal.pageSize.getWidth();
+  const M = 14;
+  pdf.setDrawColor(15, 23, 42);
+  pdf.setLineWidth(0.6);
+  pdf.rect(8, 8, W - 16, pdf.internal.pageSize.getHeight() - 16);
+  const logo = await loadLogo();
+  if (logo) {
+    try {
+      pdf.addImage(logo, 'PNG', M, 13, 16, 16);
+    } catch {
+      /* sans logo */
+    }
+  }
+  const tx = logo ? M + 20 : M;
+  pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(13);
+  pdf.setTextColor(15, 23, 42);
+  pdf.text('Association des Architectes de Jerba', tx, 19);
+  pdf.setFont('helvetica', 'normal');
+  pdf.setFontSize(9);
+  pdf.setTextColor(100, 116, 139);
+  pdf.text('AAJ - aaj-web.com', tx, 25);
+  pdf.setFont('helvetica', 'bold');
+  pdf.setFontSize(16);
+  pdf.setTextColor(30, 64, 175);
+  pdf.text('REÇU DE DON', W - M, 19, { align: 'right' });
+  pdf.setFontSize(10);
+  pdf.setTextColor(15, 23, 42);
+  pdf.text(`N° ${d.receiptNo || '—'}`, W - M, 25, { align: 'right' });
+  pdf.setDrawColor(226, 232, 240);
+  pdf.setLineWidth(0.3);
+  pdf.line(M, 33, W - M, 33);
+  const rows: [string, string][] = [
+    ['Donateur', donor],
+    ['Montant', fmtTnd(d.amount).replace(/\s/g, ' ')],
+    ['Date', new Date(d.paidAt || d.createdAt).toLocaleDateString('fr-FR')],
+    ['Mode de paiement', 'Carte bancaire (ClicToPay)'],
+    ['Référence', d.orderNumber + (d.pan ? ` / ${d.pan}` : '')],
+  ];
+  let y = 45;
+  for (const [label, value] of rows) {
+    pdf.setFont('helvetica', 'normal');
+    pdf.setFontSize(10);
+    pdf.setTextColor(100, 116, 139);
+    pdf.text(label, M, y);
+    pdf.setFont('helvetica', 'bold');
+    pdf.setTextColor(15, 23, 42);
+    pdf.text(value, M + 45, y);
+    y += 9;
+  }
+  pdf.setFont('helvetica', 'italic');
+  pdf.setFontSize(10);
+  pdf.setTextColor(100, 116, 139);
+  pdf.text("L'association remercie chaleureusement le donateur pour son soutien.", M, y + 6);
+  pdf.save(`recu-don-${d.receiptNo || d.orderNumber}.pdf`);
+}

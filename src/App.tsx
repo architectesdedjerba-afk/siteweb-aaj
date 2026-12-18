@@ -32,6 +32,9 @@ const AboutPage = lazy(() => import("./pages/About").then((m) => ({ default: m.A
 const NewsPage = lazy(() => import("./pages/News").then((m) => ({ default: m.NewsPage })));
 const PartnersPage = lazy(() => import("./pages/Partners").then((m) => ({ default: m.PartnersPage })));
 const JobsPage = lazy(() => import("./pages/Jobs").then((m) => ({ default: m.JobsPage })));
+const PublicDirectoryPage = lazy(() =>
+  import("./pages/PublicDirectory").then((m) => ({ default: m.PublicDirectoryPage }))
+);
 const MemberSpacePage = lazy(() =>
   import("./pages/MemberSpace").then((m) => ({ default: m.MemberSpacePage }))
 );
@@ -107,6 +110,7 @@ function AnimatedRoutes() {
             <Route path="/evennements" element={<NewsPage />} />
             <Route path="/partenaires" element={<PartnersPage />} />
             <Route path="/emplois" element={<JobsPage />} />
+            <Route path="/annuaire" element={<PublicDirectoryPage />} />
             <Route path="/espace-adherents" element={<MemberSpacePage />} />
             <Route path="/inscription-evenement" element={<EventRegistrationPage />} />
             <Route path="/demander-adhesion" element={<MembershipApplicationPage />} />

@@ -6,7 +6,12 @@
 import { motion } from 'motion/react';
 import { ArrowLeft, CheckCircle2, Loader2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
+import { eventsApi } from '../lib/events';
+
+const EventsView = lazy(() =>
+  import('../components/events/EventsView').then((m) => ({ default: m.EventsView }))
+);
 import { addDoc, collection, serverTimestamp, db } from '../lib/firebase';
 import { useToast } from '../lib/toast';
 import {
@@ -42,6 +47,14 @@ export const EventRegistrationPage = () => {
     message: '',
   });
   const [errors, setErrors] = useState<ValidationErrors<FormState>>({});
+  // Évènements publiés depuis l'espace adhérent : inscription (et paiement) en ligne.
+  const [hasEvents, setHasEvents] = useState<boolean | null>(null);
+  useEffect(() => {
+    eventsApi
+      .list()
+      .then((r) => setHasEvents(r.items.length > 0))
+      .catch(() => setHasEvents(false));
+  }, []);
 
   const validate = (f: FormState): ValidationErrors<FormState> => ({
     fullName: first(required(f.fullName, 'Nom complet'), maxLength(f.fullName, 200)),
@@ -118,6 +131,12 @@ export const EventRegistrationPage = () => {
           </p>
         </header>
 
+        {hasEvents && (
+          <Suspense fallback={<Loader2 className="animate-spin text-aaj-gray" />}>
+            <EventsView publicMode />
+          </Suspense>
+        )}
+        {hasEvents === false && (
         <form onSubmit={handleSubmit} className="space-y-10" noValidate>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-10">
             <div className="space-y-2">
@@ -216,6 +235,7 @@ export const EventRegistrationPage = () => {
             Confirmer l'inscription
           </button>
         </form>
+        )}
       </div>
     </div>
   );

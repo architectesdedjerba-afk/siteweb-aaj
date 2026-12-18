@@ -25,6 +25,7 @@ function handle_payments(string $method, array $rest): void
 
     if ($action === 'options' && $method === 'GET') { payments_options($u); return; }
     if ($action === 'cotisation' && $method === 'POST') { payments_create($u); return; }
+    if ($action === 'don' && $method === 'POST') { payments_don($u); return; }
 
     if ($action === 'settings') {
         if (!is_super_admin($u)) json_error('forbidden', 'Réservé au super-administrateur.', 403);
@@ -105,46 +106,37 @@ function payments_create(array $u): void
     if ($tarif === null) json_error('no_tarif', "Le montant de votre cotisation n'est pas défini : contactez le trésorier.", 400);
     $millimes = (int)round($tarif * 1000);
 
-    global $CONFIG;
-    $site = rtrim((string)($CONFIG['site']['url'] ?? ''), '/');
-    if ($site === '') json_error('config', "Adresse du site non configurée.", 500);
-
-    $cfg = clictopay_config();
-    $order = 'AAJ' . $year . strtoupper(bin2hex(random_bytes(6)));
-    db()->prepare(
-        'INSERT INTO online_payments (order_number, uid, `year`, amount_millimes, mode, status, created_at)
-         VALUES (?, ?, ?, ?, ?, \'created\', UTC_TIMESTAMP())'
-    )->execute([$order, $u['uid'], $year, $millimes, $cfg['mode']]);
-    $id = (int)db()->lastInsertId();
-    rate_limit_record('payment_create', (string)$u['uid']);
-
-    $return = $site . '/api/payments/return?o=' . rawurlencode($order);
     $name = (string)($u['display_name'] ?? '') ?: trim(($u['first_name'] ?? '') . ' ' . ($u['last_name'] ?? ''));
-    [$r, $err] = clictopay_call('register.do', [
-        'orderNumber' => $order,
-        'amount'      => $millimes,
-        'currency'    => CLICTOPAY_CURRENCY_TND,
-        'returnUrl'   => $return,
-        'failUrl'     => $return,
-        'description' => mb_substr("Cotisation AAJ $year - $name", 0, 99),
-        'language'    => 'fr',
+    $r = online_payment_start([
+        'uid' => (string)$u['uid'], 'kind' => 'cotisation', 'year' => $year, 'amount' => $tarif,
+        'description' => "Cotisation AAJ $year - $name",
     ]);
-    $errCode = (string)($r['errorCode'] ?? '0');
-    if ($r === null || ($errCode !== '0' && $errCode !== '') || empty($r['orderId']) || empty($r['formUrl'])) {
-        $msg = $r === null ? $err : (string)($r['errorMessage'] ?? 'Erreur ClicToPay ' . $errCode);
-        db()->prepare("UPDATE online_payments SET status = 'error', message = ? WHERE id = ?")
-            ->execute([mb_substr($msg, 0, 255), $id]);
-        error_log('[clictopay] register ' . $order . ' : ' . $msg);
-        json_error('gateway_error', 'ClicToPay ne répond pas correctement pour le moment. Réessayez plus tard ou utilisez un autre mode de paiement.', 502);
+    rate_limit_record('payment_create', (string)$u['uid']);
+    json_response(['formUrl' => $r['formUrl'], 'orderNumber' => $r['orderNumber']]);
+}
+
+/** Don en ligne (adhérent connecté). */
+function payments_don(array $u): void
+{
+    if (!clictopay_available()) json_error('unavailable', "Le paiement en ligne n'est pas activé.", 400);
+    if (is_partner_account($u)) json_error('forbidden', 'Réservé aux adhérents.', 403);
+    if (clictopay_config()['mode'] === 'test' && !is_admin($u)) {
+        json_error('unavailable', 'Le paiement en ligne est en phase de test.', 400);
     }
-    $formUrl = (string)$r['formUrl'];
-    if (!preg_match('#^https://[a-z0-9.-]*clictopay\.com/#i', $formUrl)) {
-        db()->prepare("UPDATE online_payments SET status = 'error', message = 'URL de paiement inattendue' WHERE id = ?")->execute([$id]);
-        json_error('gateway_error', 'Réponse inattendue de ClicToPay.', 502);
+    rate_limit_check('payment_create', (string)$u['uid'], 10, 3600, 'Trop de tentatives de paiement : réessayez dans une heure.');
+    $p = read_json_body();
+    $amount = round((float)str_replace(',', '.', (string)($p['amount'] ?? '0')), 3);
+    if ($amount < ONLINE_DONATION_MIN || $amount > ONLINE_DONATION_MAX) {
+        json_error('invalid_input', 'Montant du don : entre ' . ONLINE_DONATION_MIN . ' et ' . ONLINE_DONATION_MAX . ' DT.', 400);
     }
-    db()->prepare("UPDATE online_payments SET gateway_order_id = ?, status = 'pending' WHERE id = ?")
-        ->execute([mb_substr((string)$r['orderId'], 0, 64), $id]);
-    json_response(['formUrl' => $formUrl, 'orderNumber' => $order]);
+    $year = (int)(new DateTimeImmutable('now', new DateTimeZone('Africa/Tunis')))->format('Y');
+    $name = (string)($u['display_name'] ?? '') ?: (string)$u['email'];
+    $r = online_payment_start([
+        'uid' => (string)$u['uid'], 'kind' => 'don', 'year' => $year, 'amount' => $amount,
+        'description' => "Don AAJ $year - $name",
+    ]);
+    rate_limit_record('payment_create', (string)$u['uid']);
+    json_response(['formUrl' => $r['formUrl'], 'orderNumber' => $r['orderNumber']]);
 }
 
 /** Retour de ClicToPay (succès comme échec) : on vérifie côté serveur puis on renvoie vers l'espace adhérent. */
@@ -152,7 +144,10 @@ function payments_return(): void
 {
     global $CONFIG;
     $site = rtrim((string)($CONFIG['site']['url'] ?? ''), '/');
-    $target = fn(string $state, string $order = '') => $site . '/espace-adherents?tab=settings&payment=' . $state
+    $path = '/espace-adherents?tab=settings';
+    // $path est passé en argument : une fonction fléchée capture les variables
+    // à sa création, les changements faits plus bas seraient ignorés.
+    $target = fn(string $path, string $state, string $order = '') => $site . $path . '&payment=' . $state
         . ($order !== '' ? '&order=' . rawurlencode($order) : '');
     $order = (string)($_GET['o'] ?? '');
     $state = 'unknown';
@@ -164,6 +159,16 @@ function payments_return(): void
             $id = (int)$stmt->fetchColumn();
             if ($id) {
                 $p = online_payment_refresh($id);
+                if (($p['kind'] ?? '') === 'don') $path = '/espace-adherents?tab=settings&kind=don';
+                if (($p['kind'] ?? '') === 'event') {
+                    // ref = n° d'inscription ; l'URL de retour porte l'évènement.
+                    $ev = db()->prepare('SELECT event_id FROM event_signups WHERE id = ? LIMIT 1');
+                    $ev->execute([(int)$p['ref']]);
+                    $p['ref'] = (string)$ev->fetchColumn();
+                    $path = (string)$p['uid'] !== ''
+                        ? '/espace-adherents?tab=events&event=' . rawurlencode((string)$p['ref'])
+                        : '/inscription-evenement?event=' . rawurlencode((string)$p['ref']);
+                }
                 $state = match ($p['status']) {
                     'paid'              => $p['mode'] === 'test' ? 'test' : 'ok',
                     'failed', 'expired' => 'failed',
@@ -177,7 +182,7 @@ function payments_return(): void
         }
     }
     header('Cache-Control: no-store');
-    header('Location: ' . $target($state, $order), true, 302);
+    header('Location: ' . $target($path, $state, $order), true, 302);
     exit;
 }
 

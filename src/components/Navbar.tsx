@@ -47,6 +47,7 @@ export const Navbar = () => {
     { name: t("nav.events"), path: "/evennements" },
     { name: t("nav.partners"), path: "/partenaires" },
     { name: t("nav.jobs"), path: "/emplois" },
+    { name: t("nav.directory"), path: "/annuaire" },
   ];
 
   // Application mobile : barre réduite au logo (+ notifications), sans les

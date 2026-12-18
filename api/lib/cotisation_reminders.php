@@ -150,10 +150,25 @@ function send_cotisation_reminder(array $u, int $year, bool $overdue = false, bo
             'annee'    => (string)$year,
             'lien'     => $link,
             'contacts' => cotisation_payment_contacts_html(),
+            'paiement' => online_payment_email_block($year),
         ],
         $subject,
         $html
     );
+    // Lien « Payer par carte » ajouté même si le modèle personnalisé ne le prévoit pas.
+    $pay = online_payment_email_block($year);
+    if ($pay !== '' && strpos($html, $pay) === false) {
+        $html = preg_replace('#(<p>L\'équipe AAJ</p>)#u', $pay . '$1', $html, 1, $n) ?? $html;
+        if (!$n) $html .= $pay;
+    }
+    if (!empty($u['uid'])) {
+        $site = rtrim((string)($CONFIG['site']['url'] ?? ''), '/');
+        $sms = $overdue
+            ? "AAJ : votre cotisation $year n'est pas encore reglee" . ($graceDeadline ? " (acces suspendu le 1er avril)" : '') . '.'
+            : "AAJ : votre cotisation $year arrive a echeance le 1er janvier.";
+        if (online_payment_email_block($year) !== '' && $site !== '') $sms .= " Payer en ligne : $site/espace-adherents?tab=settings";
+        sms_notify_user((string)$u['uid'], $sms, 'cotisation');
+    }
     return send_mail($email, $name, $subject, $html);
 }
 
@@ -164,7 +179,7 @@ function send_cotisation_reminder(array $u, int $year, bool $overdue = false, bo
  *     decemberEnabled, decemberStartDay, graceEnabled, graceStartDay, graceEndDay }
  *
  * Le corps est du texte : une ligne vide sépare les paragraphes. Variables :
- * {prenom} {nom} {annee} {montant} {recu} {lien} {contacts} {details}.
+ * {prenom} {nom} {annee} {montant} {recu} {lien} {contacts} {details} {paiement}.
  * Un modèle vide garde le texte par défaut.
  * --------------------------------------------------------------------- */
 

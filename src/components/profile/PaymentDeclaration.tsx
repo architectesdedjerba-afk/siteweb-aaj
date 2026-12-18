@@ -23,7 +23,14 @@ const labelCls = 'block text-[10px] font-black uppercase tracking-widest text-aa
 export function PaymentDeclarationBox(props: { userProfile: any; compact?: boolean }) {
   return (
     <>
-      <OnlinePaymentBox className={props.compact ? '' : 'mt-4'} />
+      <OnlinePaymentBox
+        className={props.compact ? '' : 'mt-4'}
+        donation={!props.compact}
+        donorName={
+          props.userProfile?.displayName ||
+          `${props.userProfile?.firstName || ''} ${props.userProfile?.lastName || ''}`.trim()
+        }
+      />
       <DeclarationForm {...props} />
     </>
   );

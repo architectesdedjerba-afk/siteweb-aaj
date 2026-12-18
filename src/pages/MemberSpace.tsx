@@ -100,6 +100,24 @@ import { TabLoader } from '../components/TabLoader';
 const ElectionsView = lazy(() =>
   import('../components/elections/ElectionsView').then((m) => ({ default: m.ElectionsView }))
 );
+const EventsView = lazy(() =>
+  import('../components/events/EventsView').then((m) => ({ default: m.EventsView }))
+);
+const EventsAdmin = lazy(() =>
+  import('../components/events/EventsAdmin').then((m) => ({ default: m.EventsAdmin }))
+);
+const PollsView = lazy(() =>
+  import('../components/polls/PollsView').then((m) => ({ default: m.PollsView }))
+);
+const PollsAdmin = lazy(() =>
+  import('../components/polls/PollsAdmin').then((m) => ({ default: m.PollsAdmin }))
+);
+const MemberCardView = lazy(() =>
+  import('../components/profile/MemberCardView').then((m) => ({ default: m.MemberCardView }))
+);
+const BoardDashboard = lazy(() =>
+  import('../components/admin/BoardDashboard').then((m) => ({ default: m.BoardDashboard }))
+);
 const ElectionsAdmin = lazy(() =>
   import('../components/elections/ElectionsAdmin').then((m) => ({ default: m.ElectionsAdmin }))
 );
@@ -471,6 +489,9 @@ export const MemberSpacePage = () => {
     return userRole?.permissions?.[key] === true;
   };
   const canManageElections = isAdmin || can('elections_manage');
+  const canManageEvents = isAdmin || can('events_manage');
+  const canManagePolls = isAdmin || can('polls_manage');
+  const canViewBoard = isAdmin || can('members_manage');
 
   // Appels à candidatures — le serveur filtre selon les droits (un adhérent
   // ne reçoit que les appels publiés et ses propres candidatures).
@@ -1918,6 +1939,9 @@ export const MemberSpacePage = () => {
       badges: navBadges,
       isMember: isElectionsMember,
       canManageElections,
+      canManageEvents,
+      canManagePolls,
+      canViewBoard,
     };
     const memberNav = buildMemberNav(navCtx);
     const adminNav = buildAdminNav(navCtx);
@@ -2868,6 +2892,78 @@ export const MemberSpacePage = () => {
                     className="space-y-8"
                   >
                     <ElectionsAdmin initialOpenId={notifOpenId} />
+                  </motion.div>
+                )}
+
+                {activeTab === 'events' && isElectionsMember && (
+                  <motion.div
+                    key="events"
+                    initial={{ opacity: 0, x: 10 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: -10 }}
+                    className="space-y-8"
+                  >
+                    <EventsView />
+                  </motion.div>
+                )}
+
+                {activeTab === 'admin-events' && canManageEvents && (
+                  <motion.div
+                    key="admin-events"
+                    initial={{ opacity: 0, x: 10 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: -10 }}
+                    className="space-y-8"
+                  >
+                    <EventsAdmin />
+                  </motion.div>
+                )}
+
+                {activeTab === 'polls' && isElectionsMember && (
+                  <motion.div
+                    key="polls"
+                    initial={{ opacity: 0, x: 10 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: -10 }}
+                    className="space-y-8"
+                  >
+                    <PollsView initialOpenId={notifOpenId} />
+                  </motion.div>
+                )}
+
+                {activeTab === 'admin-polls' && canManagePolls && (
+                  <motion.div
+                    key="admin-polls"
+                    initial={{ opacity: 0, x: 10 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: -10 }}
+                    className="space-y-8"
+                  >
+                    <PollsAdmin />
+                  </motion.div>
+                )}
+
+                {activeTab === 'my-card' && isElectionsMember && (
+                  <motion.div
+                    key="my-card"
+                    initial={{ opacity: 0, x: 10 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: -10 }}
+                    className="space-y-8"
+                  >
+                    <MemberCardView userProfile={userProfile} />
+                  </motion.div>
+                )}
+
+                {activeTab === 'admin-board' && canViewBoard && (
+                  <motion.div
+                    key="admin-board"
+                    initial={{ opacity: 0, x: 10 }}
+                    animate={{ opacity: 1, x: 0 }}
+                    exit={{ opacity: 0, x: -10 }}
+                    className="space-y-8"
+                  >
+                    <BoardDashboard />
                   </motion.div>
                 )}
 

@@ -9,6 +9,7 @@ import { Loader2, RefreshCw } from 'lucide-react';
 import {
   fmtTnd,
   paymentsApi,
+  PAYMENT_KIND_LABELS,
   PAYMENT_STATUS_LABELS,
   PAYMENT_STATUS_TONES,
   type OnlinePayment,
@@ -69,7 +70,7 @@ export function OnlinePaymentsList({ title = 'Transactions en ligne' }: { title?
               <tr>
                 <th className="text-left p-2">Date</th>
                 <th className="text-left p-2">Adhérent</th>
-                <th className="text-left p-2">Année</th>
+                <th className="text-left p-2">Objet</th>
                 <th className="text-right p-2">Montant</th>
                 <th className="text-left p-2">Statut</th>
                 <th className="text-left p-2">Détail</th>
@@ -83,7 +84,10 @@ export function OnlinePaymentsList({ title = 'Transactions en ligne' }: { title?
                     {new Date(p.createdAt).toLocaleString('fr-FR')}
                   </td>
                   <td className="p-2 font-bold">{p.memberName || p.uid}</td>
-                  <td className="p-2">{p.year}</td>
+                  <td className="p-2">
+                    {PAYMENT_KIND_LABELS[p.kind || 'cotisation']}{' '}
+                    {p.kind === 'event' ? '' : p.year}
+                  </td>
                   <td className="p-2 text-right whitespace-nowrap">{fmtTnd(p.amount)}</td>
                   <td className="p-2">
                     <span

@@ -30,6 +30,7 @@ import {
 } from '../../lib/memberConfig';
 import { CardLoginSettings } from '../cardLogin/CardLoginSettings';
 import { ClicToPaySettings } from '../payments/ClicToPaySettings';
+import { SmsSettings } from './SmsSettings';
 import { NotificationSettingsPanel } from '../NotificationSettingsPanel';
 import { CallCategoriesSettings } from '../calls/CallCategoriesSettings';
 
@@ -512,6 +513,7 @@ export const ConfigAdmin = ({
 
       {isSuperAdmin && <CardLoginSettings />}
       {isSuperAdmin && <ClicToPaySettings />}
+      {isSuperAdmin && <SmsSettings />}
 
       {/* SMTP diagnostic */}
       <section className="border border-aaj-border rounded overflow-hidden">

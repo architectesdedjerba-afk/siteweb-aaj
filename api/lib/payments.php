@@ -142,12 +142,29 @@ function clictopay_call(string $endpoint, array $params, ?string $mode = null): 
 
 function online_payments_ensure_table(): void
 {
-    if (table_exists('online_payments')) return;
+    if (table_exists('online_payments')) {
+        static $checked = false;
+        if (!$checked) {
+            $checked = true;
+            if (!column_exists('online_payments', 'kind')) {
+                db()->exec("ALTER TABLE online_payments
+                    ADD COLUMN `kind` VARCHAR(16) NOT NULL DEFAULT 'cotisation' AFTER `uid`,
+                    ADD COLUMN `ref` VARCHAR(64) NULL AFTER `kind`,
+                    ADD COLUMN `payer_name` VARCHAR(200) NULL AFTER `ref`,
+                    ADD COLUMN `payer_email` VARCHAR(255) NULL AFTER `payer_name`");
+            }
+        }
+        return;
+    }
     db()->exec(
         'CREATE TABLE IF NOT EXISTS online_payments (
             `id`               INT UNSIGNED  NOT NULL AUTO_INCREMENT PRIMARY KEY,
             `order_number`     VARCHAR(32)   NOT NULL,
             `uid`              VARCHAR(64)   NOT NULL,
+            `kind`             VARCHAR(16)   NOT NULL DEFAULT \'cotisation\',
+            `ref`              VARCHAR(64)   NULL,
+            `payer_name`       VARCHAR(200)  NULL,
+            `payer_email`      VARCHAR(255)  NULL,
             `year`             SMALLINT      NOT NULL,
             `amount_millimes`  INT UNSIGNED  NOT NULL,
             `provider`         VARCHAR(20)   NOT NULL DEFAULT \'clictopay\',
@@ -203,6 +220,8 @@ function online_payment_view(array $r, bool $admin = false): array
     $v = [
         'id'          => (int)$r['id'],
         'orderNumber' => $r['order_number'],
+        'kind'        => $r['kind'] ?? 'cotisation',
+        'ref'         => $r['ref'] ?? null,
         'year'        => (int)$r['year'],
         'amount'      => ((int)$r['amount_millimes']) / 1000,
         'status'      => $r['status'],
@@ -217,7 +236,8 @@ function online_payment_view(array $r, bool $admin = false): array
         $v['mode'] = $r['mode'];
         $v['approvalCode'] = $r['approval_code'];
         $v['gatewayOrderId'] = $r['gateway_order_id'];
-        $v['memberName'] = $r['member_name'] ?? null;
+        $v['memberName'] = ($r['member_name'] ?? null) ?: ($r['payer_name'] ?? null);
+        $v['payerEmail'] = $r['payer_email'] ?? null;
     }
     return $v;
 }
@@ -278,16 +298,25 @@ function online_payment_refresh(int $id): array
     $upd->execute([$status, $gs, $pan, $approval ?: null, $message ? mb_substr($message, 0, 255) : null, $now, $status, $now, $id]);
     $won = $upd->rowCount() === 1;
 
+    $kind = (string)($p['kind'] ?? 'cotisation');
     if ($won && $status === 'paid' && $p['mode'] === 'test') {
-        // Environnement de test : la cotisation n'est jamais modifiée.
-        $pdo->prepare("UPDATE online_payments SET message = 'Paiement TEST accepté (cotisation non modifiée)' WHERE id = ?")->execute([$id]);
+        // Environnement de test : aucune donnée réelle n'est modifiée.
+        $pdo->prepare("UPDATE online_payments SET message = 'Paiement TEST accepté (aucune donnée modifiée)' WHERE id = ?")->execute([$id]);
     } elseif ($won && $status === 'paid') {
-        $receiptNo = online_payment_mark_cotisation($p, $approval, $pan);
+        $receiptNo = match ($kind) {
+            'don'   => online_payment_mark_don($p, $approval),
+            'event' => function_exists('event_signup_mark_paid') ? event_signup_mark_paid($p, $approval) : null,
+            default => online_payment_mark_cotisation($p, $approval, $pan),
+        };
         if ($receiptNo) $pdo->prepare('UPDATE online_payments SET receipt_no = ? WHERE id = ?')->execute([$receiptNo, $id]);
     }
     $stmt->execute([$id]);
     $fresh = $stmt->fetch() ?: $p;
-    if ($won && $status === 'paid' && $fresh['receipt_no']) online_payment_after_paid($fresh);
+    if ($won && $status === 'paid' && $p['mode'] !== 'test') {
+        if ($kind === 'cotisation' && $fresh['receipt_no']) online_payment_after_paid($fresh);
+        if ($kind === 'don') online_payment_after_don($fresh);
+        if ($kind === 'event' && function_exists('event_signup_after_paid')) event_signup_after_paid($fresh);
+    }
     if ($won && $status === 'mismatch' && $p['status'] !== 'mismatch') {
         online_payment_alert_managers($fresh, 'Montant ClicToPay différent du tarif attendu.');
     }
@@ -396,4 +425,156 @@ function declarations_managers_list(): array
         if (is_admin($row) || user_has_permission($row, 'members_manage')) $out[] = (string)$row['uid'];
     }
     return $out;
+}
+
+/** Bloc HTML « Payer ma cotisation par carte » pour les e-mails (vide si indisponible). */
+function online_payment_email_block(int $year): string
+{
+    global $CONFIG;
+    if (!clictopay_available() || clictopay_config()['mode'] !== 'prod') return '';
+    $site = rtrim((string)($CONFIG['site']['url'] ?? ''), '/');
+    if ($site === '') return '';
+    $url = htmlspecialchars($site . '/espace-adherents?tab=settings&pay=' . $year, ENT_QUOTES, 'UTF-8');
+    return '<p style="margin:20px 0"><a href="' . $url . '" style="background:#0b3d91;color:#fff;padding:12px 20px;'
+        . 'border-radius:4px;text-decoration:none;font-weight:bold">Payer ma cotisation ' . $year
+        . ' par carte bancaire</a></p><p style="color:#64748b;font-size:12px">Paiement sécurisé ClicToPay '
+        . '(CIB, e-Dinar, Visa, Mastercard). Reçu envoyé automatiquement.</p>';
+}
+
+/* ------------------------------------------------------------ commandes */
+
+/**
+ * Crée une commande ClicToPay et renvoie l'URL de la page de paiement.
+ * $row : uid, kind, ref, year, amount (DT), payer_name, payer_email, description.
+ */
+function online_payment_start(array $row): array
+{
+    global $CONFIG;
+    $site = rtrim((string)($CONFIG['site']['url'] ?? ''), '/');
+    if ($site === '') json_error('config', 'Adresse du site non configurée.', 500);
+    online_payments_ensure_table();
+    $cfg = clictopay_config();
+    $millimes = (int)round(((float)$row['amount']) * 1000);
+    if ($millimes <= 0) json_error('invalid_input', 'Montant invalide.', 400);
+    $year = (int)($row['year'] ?? (int)gmdate('Y'));
+    $order = 'AAJ' . $year . strtoupper(bin2hex(random_bytes(6)));
+    db()->prepare(
+        'INSERT INTO online_payments (order_number, uid, kind, ref, payer_name, payer_email, `year`, amount_millimes, mode, status, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, \'created\', UTC_TIMESTAMP())'
+    )->execute([$order, (string)($row['uid'] ?? ''), (string)$row['kind'], $row['ref'] ?? null,
+        $row['payer_name'] ?? null, $row['payer_email'] ?? null, $year, $millimes, $cfg['mode']]);
+    $id = (int)db()->lastInsertId();
+
+    $return = $site . '/api/payments/return?o=' . rawurlencode($order);
+    [$r, $err] = clictopay_call('register.do', [
+        'orderNumber' => $order,
+        'amount'      => $millimes,
+        'currency'    => CLICTOPAY_CURRENCY_TND,
+        'returnUrl'   => $return,
+        'failUrl'     => $return,
+        'description' => mb_substr((string)($row['description'] ?? 'AAJ'), 0, 99),
+        'language'    => 'fr',
+    ]);
+    $errCode = (string)($r['errorCode'] ?? '0');
+    if ($r === null || ($errCode !== '0' && $errCode !== '') || empty($r['orderId']) || empty($r['formUrl'])) {
+        $msg = $r === null ? $err : (string)($r['errorMessage'] ?? 'Erreur ClicToPay ' . $errCode);
+        db()->prepare("UPDATE online_payments SET status = 'error', message = ? WHERE id = ?")
+            ->execute([mb_substr($msg, 0, 255), $id]);
+        error_log('[clictopay] register ' . $order . ' : ' . $msg);
+        json_error('gateway_error', 'ClicToPay ne répond pas correctement pour le moment. Réessayez plus tard ou utilisez un autre mode de paiement.', 502);
+    }
+    $formUrl = (string)$r['formUrl'];
+    if (!preg_match('#^https://[a-z0-9.-]*clictopay\.com/#i', $formUrl)) {
+        db()->prepare("UPDATE online_payments SET status = 'error', message = 'URL de paiement inattendue' WHERE id = ?")->execute([$id]);
+        json_error('gateway_error', 'Réponse inattendue de ClicToPay.', 502);
+    }
+    db()->prepare("UPDATE online_payments SET gateway_order_id = ?, status = 'pending' WHERE id = ?")
+        ->execute([mb_substr((string)$r['orderId'], 0, 64), $id]);
+    return ['formUrl' => $formUrl, 'orderNumber' => $order, 'id' => $id];
+}
+
+/* ------------------------------------------------------------------ dons */
+
+const ONLINE_DONATION_MIN = 5;
+const ONLINE_DONATION_MAX = 20000;
+
+function donation_next_number(int $year): string
+{
+    db()->exec(
+        'CREATE TABLE IF NOT EXISTS donation_counters (
+            `year` SMALLINT NOT NULL,
+            `last` INT      NOT NULL DEFAULT 0,
+            PRIMARY KEY (`year`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
+    );
+    db()->prepare(
+        'INSERT INTO donation_counters (`year`, `last`) VALUES (?, LAST_INSERT_ID(1))
+         ON DUPLICATE KEY UPDATE `last` = LAST_INSERT_ID(`last` + 1)'
+    )->execute([$year]);
+    $n = (int)db()->query('SELECT LAST_INSERT_ID()')->fetchColumn();
+    return sprintf('D%d-%04d', $year, $n);
+}
+
+/** Ajoute le don à cotisations[année].don ; retourne le numéro de reçu de don. */
+function online_payment_mark_don(array $p, string $approval): ?string
+{
+    $stmt = db()->prepare('SELECT * FROM users WHERE uid = ? LIMIT 1');
+    $stmt->execute([$p['uid']]);
+    $old = $stmt->fetch();
+    $no = donation_next_number((int)$p['year']);
+    if (!$old) return $no;
+    $year = (string)$p['year'];
+    $cot = member_cotisations_of($old);
+    $entry = is_array($cot[$year] ?? null) ? $cot[$year] : [];
+    $amount = ((int)$p['amount_millimes']) / 1000;
+    $entry['don'] = round((float)($entry['don'] ?? 0) + $amount, 3);
+    $cot[$year] = $entry;
+    db()->prepare('UPDATE users SET cotisations = ? WHERE uid = ?')
+        ->execute([json_encode($cot, JSON_UNESCAPED_UNICODE), $p['uid']]);
+    member_audit_log(ONLINE_PAYMENT_ACTOR, (string)$p['uid'], 'donation', [
+        'memberName' => (string)($old['display_name'] ?? ''), 'year' => $year, 'amount' => $amount,
+        'reference'  => 'ClicToPay ' . $p['order_number'] . ($approval !== '' ? ' / autor. ' . $approval : ''),
+        'receiptNo'  => $no,
+    ]);
+    return $no;
+}
+
+function online_payment_after_don(array $p): void
+{
+    try {
+        $stmt = db()->prepare('SELECT * FROM users WHERE uid = ? LIMIT 1');
+        $stmt->execute([$p['uid']]);
+        $u = $stmt->fetch();
+        $amount = number_format(((int)$p['amount_millimes']) / 1000, 3, ',', ' ') . ' DT';
+        if ($u) {
+            $h = fn($s) => htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8');
+            $name = (string)($u['display_name'] ?? '') ?: (string)$u['email'];
+            send_mail((string)$u['email'], $name, 'AAJ — Reçu de don n° ' . $p['receipt_no'],
+                '<p>Bonjour ' . $h($name) . ',</p>'
+                . "<p>Toute l'équipe de l'Association des Architectes de Jerba vous remercie chaleureusement pour votre don.</p>"
+                . '<table style="border-collapse:collapse;border:1px solid #e2e8f0">'
+                . '<tr><td style="padding:6px 12px;color:#64748b">Reçu de don n°</td><td style="padding:6px 12px;font-weight:bold">' . $h($p['receipt_no']) . '</td></tr>'
+                . '<tr><td style="padding:6px 12px;color:#64748b">Donateur</td><td style="padding:6px 12px;font-weight:bold">' . $h($name) . '</td></tr>'
+                . '<tr><td style="padding:6px 12px;color:#64748b">Montant</td><td style="padding:6px 12px;font-weight:bold">' . $h($amount) . '</td></tr>'
+                . '<tr><td style="padding:6px 12px;color:#64748b">Date</td><td style="padding:6px 12px;font-weight:bold">' . gmdate('d/m/Y') . '</td></tr>'
+                . '<tr><td style="padding:6px 12px;color:#64748b">Mode</td><td style="padding:6px 12px;font-weight:bold">Carte bancaire (ClicToPay) — ' . $h($p['order_number']) . '</td></tr>'
+                . '</table><p>Vous pouvez télécharger ce reçu depuis votre espace adhérent (Mon profil → Cotisations &amp; dons).</p>'
+                . "<p>L'équipe AAJ</p>");
+            create_notification((string)$p['uid'], [
+                'type' => 'payment_declaration', 'title' => 'Merci pour votre don !',
+                'body' => "Votre don de $amount est bien reçu. Reçu n° " . $p['receipt_no'] . '.',
+                'link' => '/espace-adherents?tab=settings', 'icon' => 'bell', 'priority' => 'normal',
+                'data' => ['year' => (int)$p['year']],
+            ]);
+        }
+        $who = $u ? ((string)($u['display_name'] ?? '') ?: (string)$u['email']) : (string)($p['payer_name'] ?? '');
+        push_notifications_to_users(declarations_managers_list(), [
+            'type' => 'payment_declaration', 'title' => "Don en ligne : $who",
+            'body' => "$amount par carte (ClicToPay), reçu " . $p['receipt_no'] . '.',
+            'link' => '/espace-adherents?tab=admin-members', 'icon' => 'bell', 'priority' => 'normal',
+            'data' => ['uid' => $p['uid']],
+        ]);
+    } catch (Throwable $e) {
+        error_log('[clictopay] after don: ' . $e->getMessage());
+    }
 }

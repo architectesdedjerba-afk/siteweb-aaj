@@ -188,10 +188,10 @@ export const electionsApi = {
       method: 'POST',
       ...j({ status, note }),
     }),
-  sign: (id: string, uid: string, undo = false) =>
+  sign: (id: string, uid: string, undo = false, offline = false) =>
     http<{ ok: true; voted: number; registered: number; quorum: number }>(`${base(id)}/sign`, {
       method: 'POST',
-      ...j({ uid, undo }),
+      ...j({ uid, undo, offline }),
     }),
   editVoters: (id: string, add: string[], remove: string[]) =>
     http<{ ok: true }>(`${base(id)}/voters`, { method: 'PUT', ...j({ add, remove }) }),
