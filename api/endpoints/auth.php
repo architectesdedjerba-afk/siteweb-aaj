@@ -19,6 +19,12 @@ function handle_auth(string $method, array $rest): void
     if ($sub === 'refresh' && $method === 'POST') {
         auth_refresh(); return;
     }
+    if ($sub === 'resume' && $method === 'GET') {
+        auth_resume_info(); return;
+    }
+    if ($sub === 'resume' && $method === 'POST') {
+        auth_resume(); return;
+    }
     if ($sub === 'me' && $method === 'GET') {
         auth_me(); return;
     }
@@ -96,7 +102,76 @@ function auth_logout(): void
         auth_release_app_device((string)$user['uid'], (string)$payload['asid']);
     }
     jwt_cookie_clear();
+    // Mise en veille après 30 min d'inactivité : on garde le cookie de
+    // reprise (mot de passe seul pendant 8 h). Déconnexion volontaire : on
+    // l'efface, la prochaine connexion sera complète.
+    $body = read_json_body();
+    if (empty($body['keepResume'])) resume_cookie_clear();
     json_response(['ok' => true]);
+}
+
+/**
+ * Session PC en veille : qui peut la reprendre avec son seul mot de passe ?
+ * Renvoie user = null s'il n'y a rien à reprendre (plus de 8 h d'inactivité,
+ * déconnexion volontaire, ou membre obligé de se connecter par carte).
+ */
+function auth_resume_info(): void
+{
+    $user = resume_cookie_user();
+    if (!$user || empty($user['password_hash']) || card_login_required_for($user)) {
+        json_response(['user' => null]);
+    }
+    $first = trim((string)($user['first_name'] ?? ''));
+    $name = trim((string)($user['display_name'] ?? ''));
+    if ($name === '') $name = trim($first . ' ' . (string)($user['last_name'] ?? ''));
+    json_response([
+        'user' => [
+            'email'       => $user['email'],
+            'displayName' => $name,
+            'firstName'   => $first !== '' ? $first : null,
+        ],
+    ]);
+}
+
+/** Reprend une session PC en veille avec le seul mot de passe. */
+function auth_resume(): void
+{
+    $user = resume_cookie_user();
+    if (!$user) {
+        json_error('resume_expired', 'Votre session a expiré. Veuillez vous reconnecter.', 401);
+    }
+    $email = strtolower((string)$user['email']);
+    $password = (string)(read_json_body()['password'] ?? '');
+
+    // Mêmes limites anti force brute que la connexion classique.
+    require_once __DIR__ . '/../lib/rate_limit.php';
+    $ip = rate_limit_client_ip();
+    $tooMany = 'Trop de tentatives de connexion. Réessayez dans quelques minutes.';
+    rate_limit_check('login_email', $email, 8, 900, $tooMany);
+    rate_limit_check('login_ip', $ip, 30, 900, $tooMany);
+
+    if ($password === '' || empty($user['password_hash'])
+        || !password_verify($password, (string)$user['password_hash'])) {
+        rate_limit_record('login_email', $email);
+        rate_limit_record('login_ip', $ip);
+        json_error('invalid_credentials', 'Mot de passe incorrect.', 401);
+    }
+    rate_limit_clear('login_email', $email);
+
+    if (card_login_required_for($user)) {
+        json_error(
+            'card_login_required',
+            'La connexion se fait désormais avec votre carte adhérent.',
+            403
+        );
+    }
+
+    auth_open_session($user);
+    json_response([
+        'ok'   => true,
+        'user' => user_profile_view($user),
+        'role' => load_role_for_user($user),
+    ]);
 }
 
 /**

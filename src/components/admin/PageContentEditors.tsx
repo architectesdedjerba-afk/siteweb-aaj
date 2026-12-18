@@ -54,6 +54,7 @@ import {
   mandateYears,
   mandateLabelFromYears,
 } from '../../lib/pageContent';
+import { COMITE_ARCHIVE, mergeComiteArchive } from '../../lib/comiteArchive';
 
 // ----------------------------------------------------------------------
 // shared building blocks
@@ -1381,6 +1382,23 @@ export const ComiteEditor = ({ members = [] }: { members?: any[] }) => {
     });
   };
 
+  const importArchive = () => {
+    if (!content) return;
+    const { content: next, added } = mergeComiteArchive(content);
+    if (added === 0) {
+      setBanner({ type: 'success', text: 'Les anciens comités (2010 – 2025) figurent déjà dans l\'historique.' });
+      return;
+    }
+    if (
+      !window.confirm(
+        `Ajouter ${added} ancien(s) comité(s) à l'historique (mandats ${COMITE_ARCHIVE[COMITE_ARCHIVE.length - 1].mandate} à ${COMITE_ARCHIVE[0].mandate}, d'après la page Facebook de l'AAJ) ?\n` +
+          'Les comités déjà présents ne sont pas modifiés. Vérifiez puis enregistrez.'
+      )
+    )
+      return;
+    setContent(next);
+    setBanner({ type: 'success', text: `${added} ancien(s) comité(s) ajouté(s). Vérifiez les noms puis cliquez sur « Enregistrer ».` });
+  };
   const treasurers = content.members.filter((m) => m.treasurer && m.phone.trim()).length;
   const addMember = () =>
     setContent({ ...content, members: [...content.members, { ...EMPTY_MEMBER }] });
@@ -1533,6 +1551,14 @@ export const ComiteEditor = ({ members = [] }: { members?: any[] }) => {
                   <div className="flex flex-wrap gap-2">
                     <button type="button" onClick={archiveCurrent} className={actionBtnCls}>
                       <Archive size={14} /> Archiver le comité actuel
+                    </button>
+                    <button
+                      type="button"
+                      onClick={importArchive}
+                      data-testid="comite-import-archive"
+                      className={actionBtnCls}
+                    >
+                      <History size={14} /> Importer les comités 2010 – 2025
                     </button>
                     <button
                       type="button"

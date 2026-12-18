@@ -8,6 +8,7 @@ import { auth, db, doc, onAuthStateChanged, onSnapshot, type User } from './fire
 import type { UserProfile, Role } from '../types';
 import { DEFAULT_ROLES } from './permissions';
 import { useSessionGuard } from './sessionGuard';
+import { permissionModuleEnabled, useModules } from './modules';
 
 interface AuthContextValue {
   user: User | null;
@@ -106,8 +107,13 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const isRepresentative = profile?.role === 'representative' || isAdmin;
   const isActive = profile?.status === 'active';
 
+  // Modules désactivables (Paramètres → Modules) : une permission rattachée
+  // à un module désactivé est refusée à tous, super-admin compris.
+  const modules = useModules(!!user);
+
   const permissions: Record<string, boolean> = role?.permissions || {};
   const can = (key: string): boolean => {
+    if (!permissionModuleEnabled(key, modules)) return false;
     if (isSuperAdmin) return true;
     return permissions[key] === true;
   };

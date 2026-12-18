@@ -45,3 +45,4 @@ require_once __DIR__ . '/payments.php';
 require_once __DIR__ . '/events.php';
 require_once __DIR__ . '/sms.php';
 require_once __DIR__ . '/map_guard.php';
+require_once __DIR__ . '/modules.php';

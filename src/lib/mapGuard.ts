@@ -12,6 +12,8 @@
 const API_BASE = '/api';
 const MAP_HEADERS = { 'X-AAJ-Map': '1' };
 const MAGIC = 'AAJM';
+/** Événement window émis quand une ressource cartographique ne peut être chargée. */
+export const MAP_ERROR_EVENT = 'aaj-map-error';
 
 const keys = new Map<string, Promise<CryptoKey>>();
 
@@ -82,8 +84,18 @@ async function decode(buf: ArrayBuffer): Promise<ArrayBuffer> {
 
 /** Charge une ressource cartographique protégée et renvoie ses octets en clair. */
 export async function fetchMapBytes(path: string): Promise<ArrayBuffer> {
-  const res = await guardedFetch(path);
-  return decode(await res.arrayBuffer());
+  try {
+    const res = await guardedFetch(path);
+    return await decode(await res.arrayBuffer());
+  } catch (e: any) {
+    // Signalé à l'interface (bandeau sur la carte) plutôt que seulement en console.
+    window.dispatchEvent(
+      new CustomEvent(MAP_ERROR_EVENT, {
+        detail: { path, status: e?.status ?? null, message: e?.message || String(e) },
+      })
+    );
+    throw e;
+  }
 }
 
 /** Charge une ressource cartographique protégée au format JSON. */

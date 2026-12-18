@@ -134,7 +134,9 @@ Parcours :
    l'envoi d'un QR piégé).
 3. Le téléphone photographie la carte en 2 étapes, chacune déclenchée par
    le membre (bouton « Capturer ») : la face avec le nom et le QR code, puis
-   le pouce posé sur le QR code. 3 images par étape, 6 au total. Si la
+   un geste tiré au hasard (doigt sur le nom, le matricule, la validité ou
+   le QR code, ou carte inclinée à gauche / à droite), montré par un petit
+   dessin animé et une zone surlignée dans le cadre. 3 images par étape, 6 au total. Si la
    carte part en validation admin, le membre voit les points non validés et
    peut « Refaire un essai » (3 essais par demande).
 4. Le serveur demande à **Gemini** si c'est une vraie carte AAJ tenue en main
@@ -180,6 +182,29 @@ Images : supprimées immédiatement après une validation automatique ; gardées
 `frames_retention_days` jours (30 par défaut) pour les cas validés par un
 admin ou refusés, dans `uploads-storage/card-login/` (accès HTTP interdit,
 consultables seulement par les admins via l'API).
+
+### Application Android : connecter un ordinateur sans la carte
+
+- **Connexion à l'application** : le téléphone vérifie la carte lui-même
+  (pas de QR, pas de code) ; la session de l'application est celle d'un seul
+  téléphone (`users.app_session_id`).
+- Une carte vérifiée **dans l'application** marque ce téléphone
+  (`users.app_card_asid` = sa session, `app_card_verified_at`).
+- **Ordinateur** : l'application (bouton « PC » en haut de l'espace
+  adhérents, page `/scanner-connexion`) scanne le QR de l'ordinateur ; le
+  membre tape le code à 2 chiffres puis « Autoriser » : l'ordinateur est
+  connecté sans la carte (`POST /api/auth/card/app-approve`).
+- Conditions : requête de l'application, session de l'application valide,
+  carte vérifiée sur CE téléphone depuis moins de **6 mois**
+  (`CARD_LOGIN_APP_CARD_DAYS`), compte actif, carte non désactivée. Une
+  session ouverte par mot de passe ne suffit jamais. Au-delà de 6 mois,
+  l'application redemande la carte (même téléphone, sans conflit).
+- « Carte perdue » efface aussi ce marquage ; « Déconnecter partout »
+  libère le téléphone.
+- La caméra dans l'application demande une version de l'APK ≥ celle qui
+  accorde la permission caméra à la WebView (fichier `MainActivity.java`).
+  L'iPhone (site ajouté à l'écran d'accueil) n'est pas concerné : il utilise
+  la vérification de la carte à chaque connexion.
 
 ## 6 ter. File d'attente des emails
 

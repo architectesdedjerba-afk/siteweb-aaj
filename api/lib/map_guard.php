@@ -114,13 +114,14 @@ function map_guard_send(array $user, string $data): void
     $plain = gzencode($data, 5);
     $ct = openssl_encrypt($plain, 'aes-128-ctr', map_guard_key((string)$user['uid'], $kid), OPENSSL_RAW_DATA, $iv);
     if ($ct === false) json_error('server_error', 'Chiffrement impossible.', 500);
+    // Données déjà compressées puis chiffrées : aucune recompression (zlib PHP,
+    // mod_deflate), qui fausserait la longueur ou corromprait le binaire.
+    @ini_set('zlib.output_compression', 'Off');
     if (function_exists('apache_setenv')) @apache_setenv('no-gzip', '1');
     while (ob_get_level() > 0) @ob_end_clean();
     http_response_code(200);
     header('Content-Type: application/octet-stream');
     map_guard_no_cache_headers();
-    $out = MAP_GUARD_MAGIC . $kid . $iv . $ct;
-    header('Content-Length: ' . strlen($out));
-    echo $out;
+    echo MAP_GUARD_MAGIC . $kid . $iv . $ct;
     exit;
 }

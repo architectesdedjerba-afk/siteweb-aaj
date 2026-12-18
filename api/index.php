@@ -105,6 +105,7 @@ try {
     }
 
     if ($root === 'unesco') {
+        require_module('unesco', 'Djerba UNESCO');
         require __DIR__ . '/endpoints/unesco.php';
         handle_unesco($method, array_slice($segments, 1));
     }

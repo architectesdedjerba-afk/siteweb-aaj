@@ -1194,6 +1194,11 @@ function run_auto_migrations(): void
     } catch (Throwable $e) {
         error_log('[migrations] ' . $e->getMessage());
     }
+    try {
+        migration_030_app_card_verification();
+    } catch (Throwable $e) {
+        error_log('[migrations] ' . $e->getMessage());
+    }
 }
 
 /**
@@ -1206,6 +1211,22 @@ function migration_028_calls_attachments(): void
     if (!table_exists('calls')) return;
     if (!column_exists('calls', 'attachments')) {
         db()->exec('ALTER TABLE `calls` ADD COLUMN `attachments` MEDIUMTEXT NULL AFTER `attachment_file_name`');
+    }
+}
+
+/**
+ * Migration 030 — téléphone vérifié par la carte : l'application peut
+ * autoriser la connexion d'un ordinateur sans la carte, si la carte a été
+ * vérifiée sur CE téléphone (app_card_asid = session d'application) depuis
+ * moins de 6 mois.
+ */
+function migration_030_app_card_verification(): void
+{
+    if (!column_exists('users', 'app_card_asid')) {
+        db()->exec('ALTER TABLE `users` ADD COLUMN `app_card_asid` VARCHAR(64) NULL');
+    }
+    if (!column_exists('users', 'app_card_verified_at')) {
+        db()->exec('ALTER TABLE `users` ADD COLUMN `app_card_verified_at` DATETIME NULL');
     }
 }
 

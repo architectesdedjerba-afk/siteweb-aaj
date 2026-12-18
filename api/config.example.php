@@ -25,7 +25,8 @@ return [
         'issuer'        => 'aaj-api',
         'audience'      => 'aaj-web',
         'ttl_seconds'   => 60 * 60 * 24 * 7, // 7 days (jetons divers)
-        'web_idle_seconds' => 30 * 60,          // PC : déconnexion après 30 min d'inactivité
+        'web_idle_seconds' => 30 * 60,          // PC : mise en veille après 30 min d'inactivité
+        'web_resume_seconds' => 8 * 60 * 60,    // PC : reprise par mot de passe seul pendant 8 h, puis reconnexion complète
         'app_ttl_seconds'  => 60 * 60 * 24 * 365, // application : session longue, un seul téléphone
         'cookie_name'   => 'aaj_session',
         'cookie_secure' => true, // set to false for local HTTP testing only

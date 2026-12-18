@@ -37,6 +37,49 @@ export interface CardLoginStart {
   expiresAt: string;
 }
 
+/** Can the AAJ app approve a computer login without the card? */
+export interface CardAppApprovalState {
+  ok: boolean;
+  code: 'ok' | 'not_app' | 'not_logged_in' | 'card_required' | 'card_expired' | 'card_revoked';
+  verifiedAt: string | null;
+  expiresAt: string | null;
+  name: string;
+}
+
+/** Card check started by the app on the phone itself (stored between pages). */
+const SELF_KEY = 'aaj-card-self';
+export interface CardSelfLogin {
+  id: string;
+  pcSecret: string;
+  pairCode: string;
+}
+export const cardSelfLogin = {
+  save: (s: CardSelfLogin) => sessionStorage.setItem(SELF_KEY, JSON.stringify(s)),
+  load: (id: string): CardSelfLogin | null => {
+    try {
+      const v = JSON.parse(sessionStorage.getItem(SELF_KEY) || 'null');
+      return v && v.id === id ? v : null;
+    } catch {
+      return null;
+    }
+  },
+  clear: () => sessionStorage.removeItem(SELF_KEY),
+};
+
+/** Only a QR of this site, pointing at the card login page. */
+export function parseCardLoginQr(text: string): string | null {
+  try {
+    const u = new URL(text.trim());
+    if (u.origin !== window.location.origin || u.pathname !== '/connexion-carte') return null;
+    const r = u.searchParams.get('r');
+    const t = u.searchParams.get('t');
+    if (!r || !t || !/^[A-Za-z0-9]{10,32}$/.test(r)) return null;
+    return `/connexion-carte?r=${encodeURIComponent(r)}&t=${encodeURIComponent(t)}`;
+  } catch {
+    return null;
+  }
+}
+
 export interface CardLoginAdminItem {
   id: string;
   status: CardLoginStatus;
@@ -139,7 +182,13 @@ export const cardLogin = {
 
   // ---- phone ----
   claim: (id: string, token: string) =>
-    http<{ phoneSecret: string; device: string; requestedAt: string; steps: CardLoginStep[] }>(
+    http<{
+      phoneSecret: string;
+      device: string;
+      requestedAt: string;
+      steps: CardLoginStep[];
+      appApproval?: CardAppApprovalState;
+    }>(
       '/auth/card/claim',
       json({ id, token })
     ),
@@ -161,6 +210,12 @@ export const cardLogin = {
       { method: 'POST', body: fd, headers: phoneHeaders(phoneSecret) }
     );
   },
+  appApprove: (id: string, phoneSecret: string, pairCode: string) =>
+    http<{ status: CardLoginStatus; message: string }>(
+      '/auth/card/app-approve',
+      json({ id, pairCode }, { 'X-Card-Phone': phoneSecret })
+    ),
+  appState: () => http<CardAppApprovalState>('/auth/card/app-state'),
   retry: (id: string, phoneSecret: string) =>
     http<{ steps: CardLoginStep[]; attemptsLeft: number }>(
       '/auth/card/retry',

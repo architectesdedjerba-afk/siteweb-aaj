@@ -92,7 +92,21 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ email, password }),
     }),
-  logout: () => http<{ ok: true }>('/auth/logout', { method: 'POST' }),
+  /** keepResume : mise en veille (30 min d'inactivité), reprise par mot de passe seul pendant 8 h. */
+  logout: (keepResume = false) =>
+    http<{ ok: true }>('/auth/logout', {
+      method: 'POST',
+      ...(keepResume ? { body: JSON.stringify({ keepResume: true }) } : {}),
+    }),
+  resumeInfo: () =>
+    http<{ user: { email: string; displayName: string; firstName: string | null } | null }>(
+      '/auth/resume'
+    ),
+  resume: (password: string) =>
+    http<{ ok: true; user: any; role: any }>('/auth/resume', {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    }),
   me: () => http<{ user: any | null; role: any | null }>('/auth/me'),
   resetRequest: (email: string) =>
     http<{ ok: true }>('/auth/password-reset/request', {

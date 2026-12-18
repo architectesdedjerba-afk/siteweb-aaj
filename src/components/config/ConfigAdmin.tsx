@@ -33,6 +33,7 @@ import { ClicToPaySettings } from '../payments/ClicToPaySettings';
 import { SmsSettings } from './SmsSettings';
 import { NotificationSettingsPanel } from '../NotificationSettingsPanel';
 import { CallCategoriesSettings } from '../calls/CallCategoriesSettings';
+import { ModulesSettings } from './ModulesSettings';
 
 interface ConfigAdminProps {
   villesList: string[];
@@ -510,6 +511,8 @@ export const ConfigAdmin = ({
           {configMessage.text}
         </div>
       )}
+
+      <ModulesSettings />
 
       {isSuperAdmin && <CardLoginSettings />}
       {isSuperAdmin && <ClicToPaySettings />}

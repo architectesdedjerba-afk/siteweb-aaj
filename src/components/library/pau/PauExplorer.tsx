@@ -18,6 +18,7 @@ import {
   type PauZoneProps,
 } from '../../../lib/pau';
 import { PauMap, type PauBasemap, type PauLegendEntry } from './PauMap';
+import { MAP_ERROR_EVENT } from '../../../lib/mapGuard';
 
 export interface PauExplorerHandle {
   /** Affiche et centre une carte (bouton « Voir sur la carte » de la liste). */
@@ -63,6 +64,19 @@ export const PauExplorer = forwardRef<PauExplorerHandle, Props>(({ docs, onCarte
   const [cartes, setCartes] = useState<PauCarte[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [layerError, setLayerError] = useState<string | null>(null);
+  useEffect(() => {
+    const on = (e: Event) => {
+      const d = (e as CustomEvent<{ status: number | null; message: string }>).detail;
+      setLayerError(
+        d?.status === 429
+          ? 'Trop de requêtes sur les cartes : réessayez dans une heure.'
+          : `Un plan n'a pas pu être chargé${d?.status ? ` (erreur ${d.status})` : ''} : ${d?.message || 'erreur inconnue'}`
+      );
+    };
+    window.addEventListener(MAP_ERROR_EVENT, on);
+    return () => window.removeEventListener(MAP_ERROR_EVENT, on);
+  }, []);
   const [visibleIds, setVisibleIds] = useState<string[]>([]);
   const [focus, setFocus] = useState<{ id: string; nonce: number } | null>(null);
   const [cartePrefs, setCartePrefs] = useState(loadCartePrefs);
@@ -253,6 +267,17 @@ export const PauExplorer = forwardRef<PauExplorerHandle, Props>(({ docs, onCarte
 
       <div className="grid grid-cols-1 lg:grid-cols-[1fr_300px] gap-4">
         <div className="relative" ref={mapBoxRef}>
+          {layerError && (
+            <div
+              role="alert"
+              className="absolute top-2 left-14 right-2 z-[1000] flex items-start gap-3 bg-red-50 border border-red-300 text-red-800 text-xs rounded px-3 py-2 shadow"
+            >
+              <span className="flex-1">{layerError}</span>
+              <button type="button" className="font-bold" onClick={() => setLayerError(null)} aria-label="Fermer">
+                ×
+              </button>
+            </div>
+          )}
           <PauMap
             cartes={cartes}
             visibleIds={visibleIds}

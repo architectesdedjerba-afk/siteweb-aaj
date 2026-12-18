@@ -20,11 +20,19 @@ import {
   Monitor,
   ShieldAlert,
 } from 'lucide-react';
-import { cardLogin, type CardLoginStep } from '../lib/cardLogin';
+import {
+  cardLogin,
+  cardSelfLogin,
+  type CardAppApprovalState,
+  type CardLoginStep,
+} from '../lib/cardLogin';
+import { auth } from '../lib/firebase';
+import { GuideZone, StepAnimation } from '../components/cardLogin/StepGuide';
 
 type Phase =
   | 'claiming'
   | 'pair'
+  | 'approve'
   | 'intro'
   | 'capturing'
   | 'uploading'
@@ -73,6 +81,11 @@ export const CardLoginPage = () => {
   const [hints, setHints] = useState<string[]>([]);
   const [canRetry, setCanRetry] = useState(false);
   const [retryBusy, setRetryBusy] = useState(false);
+  const [appApproval, setAppApproval] = useState<CardAppApprovalState | null>(null);
+  const [approveBusy, setApproveBusy] = useState(false);
+  // Card check started by the AAJ app on this same phone (login to the app,
+  // or the 6-monthly re-check): no computer, the code is known.
+  const [self] = useState(() => cardSelfLogin.load(requestId));
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -99,9 +112,14 @@ export const CardLoginPage = () => {
         setDevice(res.device);
         setRequestedAt(res.requestedAt);
         setSteps(res.steps);
-        setPhase('pair');
+        setAppApproval(res.appApproval ?? null);
         // Remove the one-time token from the address bar / history.
         window.history.replaceState(null, '', '/connexion-carte');
+        if (self) {
+          setPairCode(self.pairCode);
+          return cardLogin.pair(requestId, res.phoneSecret, self.pairCode).then(() => setPhase('intro'));
+        }
+        setPhase('pair');
       })
       .catch((err: any) => {
         setError(err?.message || 'QR code invalide.');
@@ -109,6 +127,59 @@ export const CardLoginPage = () => {
       });
     return () => stopCamera();
   }, [requestId, scanToken]);
+
+  // Card check started from the app itself: once the card is accepted, this
+  // phone (the "computer" of the request) collects the app session.
+  useEffect(() => {
+    if (!self || (phase !== 'done' && phase !== 'review')) return;
+    let stopped = false;
+    const t = window.setInterval(async () => {
+      try {
+        const res = await cardLogin.status(self.id, self.pcSecret);
+        if (stopped) return;
+        if (res.status === 'consumed' && res.user) {
+          stopped = true;
+          window.clearInterval(t);
+          cardSelfLogin.clear();
+          auth.setUser(res.user);
+          window.location.replace('/espace-adherents');
+        } else if (res.status === 'device_conflict' || res.status === 'rejected' || res.status === 'expired') {
+          stopped = true;
+          window.clearInterval(t);
+          cardSelfLogin.clear();
+          setError(res.reason || res.message);
+          setPhase('failed');
+        }
+      } catch {
+        /* keep polling */
+      }
+    }, 2000);
+    return () => {
+      stopped = true;
+      window.clearInterval(t);
+    };
+  }, [self, phase]);
+
+  const approveFromApp = async () => {
+    setApproveBusy(true);
+    setError(null);
+    try {
+      const res = await cardLogin.appApprove(requestId, phoneSecret, pairCode);
+      setResultMessage(res.message);
+      setPhase('done');
+    } catch (err: any) {
+      setError(err?.message || 'Autorisation impossible.');
+      // Not (or no longer) allowed without the card: fall back to the card.
+      if (err?.code === 'pair_mismatch' || err?.code === 'bad_state' || err?.code === 'expired') {
+        setPhase('failed');
+      } else {
+        setAppApproval(null);
+        setPhase('intro');
+      }
+    } finally {
+      setApproveBusy(false);
+    }
+  };
 
   // Poll while an administrator reviews the card.
   useEffect(() => {
@@ -137,7 +208,7 @@ export const CardLoginPage = () => {
     setError(null);
     try {
       await cardLogin.pair(requestId, phoneSecret, pairCode);
-      setPhase('intro');
+      setPhase(appApproval?.ok ? 'approve' : 'intro');
     } catch (err: any) {
       setError(err?.message || 'Code incorrect.');
       setPhase('failed');
@@ -310,6 +381,42 @@ export const CardLoginPage = () => {
     );
   }
 
+  if (phase === 'approve') {
+    return shell(
+      <div className="space-y-6">
+        <div className="rounded-2xl border border-aaj-border bg-slate-50 p-5 flex gap-4">
+          <Monitor className="text-aaj-royal shrink-0" size={28} />
+          <div className="text-sm space-y-2">
+            <p className="font-bold">Autoriser la connexion de {device} ?</p>
+            <p className="text-aaj-gray">
+              Ce téléphone est enregistré et votre carte y a été vérifiée
+              {appApproval?.verifiedAt
+                ? ` le ${new Date(appApproval.verifiedAt).toLocaleDateString('fr-FR')}`
+                : ''}
+              {appApproval?.name ? ` (${appApproval.name})` : ''} : pas besoin de la carte.
+            </p>
+            <p className="text-aaj-gray">
+              Si ce n&apos;est pas vous qui êtes devant cet ordinateur, n&apos;autorisez pas.
+            </p>
+          </div>
+        </div>
+        {error && <p className="text-aaj-error text-sm">{error}</p>}
+        <button type="button" className={button} onClick={approveFromApp} disabled={approveBusy}>
+          {approveBusy ? <Loader2 className="animate-spin" size={16} /> : <CheckCircle2 size={16} />}
+          Autoriser
+        </button>
+        <button
+          type="button"
+          onClick={() => setPhase('intro')}
+          disabled={approveBusy}
+          className="w-full text-aaj-gray hover:text-aaj-royal text-[10px] font-black uppercase tracking-[2.5px] py-2"
+        >
+          Vérifier plutôt avec ma carte
+        </button>
+      </div>
+    );
+  }
+
   if (phase === 'pair') {
     return shell(
       <div className="space-y-6">
@@ -368,6 +475,15 @@ export const CardLoginPage = () => {
             </li>
           </ul>
         </div>
+        {(self || appApproval?.code === 'card_required' || appApproval?.code === 'card_expired') && (
+          <p className="text-aaj-gray text-sm">
+            {appApproval?.code === 'card_expired'
+              ? 'Votre carte doit être revérifiée sur ce téléphone (tous les 6 mois). '
+              : ''}
+            Une fois la carte vérifiée ici, l&apos;application pourra autoriser vos connexions sur
+            ordinateur sans la carte pendant 6 mois.
+          </p>
+        )}
         {error && <p className="text-aaj-error text-sm">{error}</p>}
         <button type="button" className={button} onClick={run}>
           <Camera size={16} /> Ouvrir la caméra
@@ -390,16 +506,21 @@ export const CardLoginPage = () => {
           {/* Card-shaped guide (portrait, ID-1 ratio 54 × 85.6 mm). */}
           <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
             <div
-              className="border-2 border-white/90 rounded-2xl shadow-[0_0_0_9999px_rgba(0,0,0,0.45)]"
+              className="relative border-2 border-white/90 rounded-2xl shadow-[0_0_0_9999px_rgba(0,0,0,0.45)]"
               style={{ height: '62%', aspectRatio: '54 / 85.6' }}
-            />
+            >
+              {step && <GuideZone stepId={step.id} />}
+            </div>
           </div>
         </div>
         <div className="bg-aaj-dark text-white p-5 space-y-2">
           <p className="text-[10px] uppercase font-black tracking-[2.5px] text-white/60">
             Étape {stepIndex + 1} / {steps.length}
           </p>
-          <p className="text-xl font-bold">{step?.instruction}</p>
+          <div className="flex items-center gap-4">
+            {step && <StepAnimation key={step.id} stepId={step.id} />}
+            <p className="text-xl font-bold">{step?.instruction}</p>
+          </div>
           <p className="text-sky-300 text-sm h-5">
             {shooting ? 'Ne bougez plus…' : 'Appuyez sur « Capturer » quand vous êtes prêt.'}
           </p>
@@ -441,7 +562,11 @@ export const CardLoginPage = () => {
     return shell(
       <div className="rounded-2xl border border-aaj-border bg-slate-50 p-6 space-y-3 text-center">
         <Clock className="text-aaj-royal mx-auto" size={36} />
-        <p className="font-bold">{resultMessage}</p>
+        <p className="font-bold">
+          {self
+            ? 'Un administrateur doit confirmer votre carte. Gardez cette page ouverte ; vous serez connecté automatiquement.'
+            : resultMessage}
+        </p>
         <Loader2 className="animate-spin text-aaj-gray-light mx-auto" size={20} />
         {hintsList}
         {retryButton}
@@ -452,8 +577,12 @@ export const CardLoginPage = () => {
   return shell(
     <div className="rounded-2xl border border-aaj-border bg-aaj-soft p-6 space-y-3 text-center">
       <CheckCircle2 className="text-aaj-royal mx-auto" size={40} />
-      <p className="font-bold">{resultMessage || 'Carte vérifiée !'}</p>
-      <p className="text-aaj-gray text-sm">Vous pouvez fermer cette page.</p>
+      <p className="font-bold">{self ? 'Carte vérifiée ! Connexion…' : resultMessage || 'Carte vérifiée !'}</p>
+      {self ? (
+        <Loader2 className="animate-spin text-aaj-gray-light mx-auto" size={20} />
+      ) : (
+        <p className="text-aaj-gray text-sm">Vous pouvez fermer cette page.</p>
+      )}
     </div>
   );
 };

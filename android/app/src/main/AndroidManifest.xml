@@ -3,6 +3,10 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Caméra : vérification de la carte adhérent et scan du QR code de
+         connexion d'un ordinateur. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
     <!-- Nécessaire uniquement pour enregistrer des fichiers dans
          Téléchargements sur Android 9 et inférieur. -->
     <uses-permission

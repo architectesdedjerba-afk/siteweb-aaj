@@ -15,6 +15,8 @@ declare(strict_types=1);
  *   POST /auth/card/verify               → multipart : pairCode, frames[], steps (JSON)
  *   GET  /auth/card/phone-status?id=…    → état (attente de validation admin)
  *   POST /auth/card/retry  { id }         → refaire la capture (X-Card-Phone)
+ *   POST /auth/card/app-approve { id, pairCode } → autoriser l'ordinateur depuis l'application (sans carte)
+ *   GET  /auth/card/app-state             → l'application peut-elle autoriser sans carte ?
  *
  * Admin (permission members_manage) :
  *   GET  /auth/card/admin/requests?status=review|all
@@ -61,6 +63,8 @@ function handle_card_login(string $method, array $rest): void
     if ($sub === 'phone-status' && $method === 'GET') { card_phone_status(); return; }
     if ($sub === 'release-request' && $method === 'POST') { card_release_request(); return; }
     if ($sub === 'retry' && $method === 'POST') { card_retry(); return; }
+    if ($sub === 'app-approve' && $method === 'POST') { card_app_approve(); return; }
+    if ($sub === 'app-state' && $method === 'GET') { json_response(card_login_app_approval_state()); }
 
     json_error('not_found', 'Endpoint carte inconnu.', 404);
 }
@@ -209,7 +213,11 @@ function card_status(): void
             // est vérifiée, mais un autre téléphone occupe le compte : on
             // garde la demande pour que le membre puisse demander à
             // l'administration de déconnecter l'ancien téléphone.
-            if (auth_app_device_busy($user)) {
+            // Re-checking the card from the phone that already holds this
+            // member's app session (every 6 months): not a new phone.
+            $sameApp = card_login_current_app_session();
+            $sameAppAsid = ($sameApp && (string)$sameApp[0]['uid'] === (string)$user['uid']) ? $sameApp[1] : null;
+            if ($sameAppAsid === null && auth_app_device_busy($user)) {
                 $pdo->prepare("UPDATE card_login_requests SET status = 'device_conflict' WHERE id = ?")
                     ->execute([$id]);
                 $pdo->commit();
@@ -226,11 +234,12 @@ function card_status(): void
             throw $e;
         }
 
-        card_login_open_session($user);
+        card_login_open_session($user, $sameAppAsid);
 
+        $byApp = ($row['ai_verdict'] ?? '') === 'app';
         create_notification((string)$user['uid'], [
             'type'  => 'system',
-            'title' => 'Nouvelle connexion avec votre carte',
+            'title' => $byApp ? 'Nouvelle connexion autorisée depuis votre téléphone' : 'Nouvelle connexion avec votre carte',
             'body'  => 'Connexion depuis ' . card_login_describe_device($row['pc_user_agent'])
                      . ' le ' . gmdate('d/m/Y à H:i', time()) . ' (UTC). Si ce n\'est pas vous, prévenez l\'administration.',
             'icon'  => 'shield',
@@ -383,6 +392,9 @@ function card_claim(): void
         'device'      => card_login_describe_device($row['pc_user_agent']),
         'requestedAt' => iso_datetime((string)$row['created_at']),
         'steps'       => json_decode((string)$row['challenge'], true) ?: [],
+        // Scanned from the AAJ app whose card was checked < 6 months ago:
+        // the member may approve the computer without showing the card.
+        'appApproval' => card_login_app_approval_state(),
     ]);
 }
 
@@ -509,6 +521,12 @@ function card_verify(): void
     ]);
 
     if ($decision['decision'] === 'approved') {
+        // Card checked from the member's own app: this phone is re-validated
+        // for the next 6 months too.
+        $app = card_login_current_app_session();
+        if ($app && (string)$app[0]['uid'] === (string)$decision['uid']) {
+            card_login_mark_app_verified((string)$decision['uid']);
+        }
         // Nothing left to review: don't keep pictures of the card.
         card_login_delete_frames($id);
         $pdo->prepare('UPDATE card_login_requests SET frames_dir = NULL WHERE id = ?')->execute([$id]);
@@ -555,6 +573,49 @@ function card_phone_status(): void
 }
 
 const CARD_LOGIN_MAX_ATTEMPTS = 3;
+
+/**
+ * The member approves the computer from the AAJ app (phone whose card was
+ * checked less than 6 months ago), after typing the 2-digit code: no card.
+ */
+function card_app_approve(): void
+{
+    $body = read_json_body();
+    $id = (string)($body['id'] ?? '');
+    $row = card_load($id);
+    if (!$row) json_error('not_found', 'Demande introuvable.', 404);
+    card_require_secret($row, 'phone_secret_hash', 'X-Card-Phone');
+    if ($row['status'] === 'expired') json_error('expired', 'Demande expirée. Recommencez depuis votre ordinateur.', 410);
+    if ($row['status'] !== 'scanned') json_error('bad_state', 'Cette demande a déjà été traitée.', 409);
+    card_check_pair_code($row, (string)($body['pairCode'] ?? ''));
+
+    $state = card_login_app_approval_state();
+    if (!$state['ok']) {
+        $msg = [
+            'not_app'       => 'L\'autorisation sans carte se fait depuis l\'application AAJ.',
+            'not_logged_in' => 'Connectez-vous d\'abord à l\'application AAJ.',
+            'card_required' => 'Vérifiez d\'abord votre carte dans l\'application.',
+            'card_expired'  => 'Votre carte doit être revérifiée (tous les 6 mois).',
+            'card_revoked'  => 'Compte inactif ou carte désactivée.',
+        ][$state['code']] ?? 'Autorisation impossible.';
+        json_error('app_' . $state['code'], $msg, 403);
+    }
+    [$user] = card_login_current_app_session();
+
+    $upd = db()->prepare(
+        "UPDATE card_login_requests
+            SET status = 'approved', uid = ?, ai_verdict = 'app', submitted_at = UTC_TIMESTAMP(),
+                decided_at = UTC_TIMESTAMP(),
+                decision_reason = 'Autorisée depuis l''application AAJ (téléphone vérifié par la carte).'
+          WHERE id = ? AND status = 'scanned'"
+    );
+    $upd->execute([(string)$user['uid'], $id]);
+    if ($upd->rowCount() !== 1) json_error('bad_state', 'Cette demande a déjà été traitée.', 409);
+    json_response([
+        'status'  => 'approved',
+        'message' => 'Connexion autorisée. Votre ordinateur est maintenant connecté.',
+    ]);
+}
 
 /**
  * A new capture is allowed while the request waits for an administrator
@@ -908,6 +969,7 @@ function card_admin_card(array $actor): void
             $pdo->prepare('UPDATE users SET card_revoked_at = UTC_TIMESTAMP(), session_epoch = session_epoch + 1 WHERE uid = ?')
                 ->execute([$uid]);
             auth_release_app_device($uid);
+            $pdo->prepare('UPDATE users SET app_card_asid = NULL, app_card_verified_at = NULL WHERE uid = ?')->execute([$uid]);
             break;
         case 'restore':
             $pdo->prepare('UPDATE users SET card_revoked_at = NULL WHERE uid = ?')->execute([$uid]);

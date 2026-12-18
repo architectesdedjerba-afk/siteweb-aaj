@@ -18,6 +18,7 @@ import android.util.Base64;
 import android.view.View;
 import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.PermissionRequest;
 import android.webkit.URLUtil;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -46,10 +47,14 @@ public class MainActivity extends Activity {
     private static final String START_URL = "https://" + HOST + "/espace-adherents";
     private static final int REQ_FILE_CHOOSER = 1001;
     private static final int REQ_STORAGE = 1002;
+    private static final int REQ_CAMERA = 1003;
 
     private WebView webView;
     private ProgressBar progress;
     private ValueCallback<Uri[]> fileCallback;
+    // Demande de caméra du site (connexion par carte, scanner de QR code) en
+    // attente de la permission Android.
+    private PermissionRequest pendingCamera;
 
     // Téléchargement de fichier généré dans la page (blob:/data:) en attente
     // de la permission de stockage (Android 9 et moins).
@@ -195,6 +200,33 @@ public class MainActivity extends Activity {
     }
 
     private class Chrome extends WebChromeClient {
+        /** Caméra : uniquement pour le site AAJ (vérification de la carte, QR code). */
+        @Override
+        public void onPermissionRequest(final PermissionRequest request) {
+            runOnUiThread(() -> {
+                boolean wantsVideo = false;
+                for (String r : request.getResources()) {
+                    if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(r)) wantsVideo = true;
+                }
+                if (!wantsVideo || !isInternal(request.getOrigin())) {
+                    request.deny();
+                    return;
+                }
+                if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                    request.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});
+                } else {
+                    if (pendingCamera != null) pendingCamera.deny();
+                    pendingCamera = request;
+                    requestPermissions(new String[]{Manifest.permission.CAMERA}, REQ_CAMERA);
+                }
+            });
+        }
+
+        @Override
+        public void onPermissionRequestCanceled(PermissionRequest request) {
+            if (pendingCamera == request) pendingCamera = null;
+        }
+
         @Override
         public void onProgressChanged(WebView view, int newProgress) {
             progress.setProgress(newProgress);
@@ -385,6 +417,19 @@ public class MainActivity extends Activity {
 
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        if (requestCode == REQ_CAMERA) {
+            if (pendingCamera != null) {
+                if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                    pendingCamera.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});
+                } else {
+                    pendingCamera.deny();
+                    Toast.makeText(this, "Caméra refusée : autorisez-la dans les réglages de l'application",
+                            Toast.LENGTH_LONG).show();
+                }
+                pendingCamera = null;
+            }
+            return;
+        }
         if (requestCode == REQ_STORAGE) {
             if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED
                     && pendingBytes != null) {
