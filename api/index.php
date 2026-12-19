@@ -25,6 +25,8 @@ declare(strict_types=1);
  *   DELETE /api/files/{id}                        delete
  *
  *   POST   /api/calls-ai/extract                  pré-remplissage IA d'un appel
+ *   GET    /api/calls-mail/recipients             adhérents destinataires
+ *   POST   /api/calls-mail/send                   envoi groupé d'appels par email
  *
  *   GET    /api/health
  */
@@ -168,6 +170,11 @@ try {
     if ($root === 'calls-ai') {
         require __DIR__ . '/endpoints/calls_ai.php';
         handle_calls_ai($method, array_slice($segments, 1));
+    }
+
+    if ($root === 'calls-mail') {
+        require __DIR__ . '/endpoints/calls_mail.php';
+        handle_calls_mail($method, array_slice($segments, 1));
     }
 
     if ($root === 'notifications') {

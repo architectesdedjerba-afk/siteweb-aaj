@@ -26,6 +26,7 @@ import {
   Phone,
   Plus,
   Save,
+  Send,
   Sparkles,
   UploadCloud,
   Users,
@@ -36,6 +37,7 @@ import { uploadFile, deleteFile } from '../../lib/storage';
 import { api } from '../../lib/api';
 import { useToast } from '../../lib/toast';
 import { useCallCategories } from './callCategories';
+import { CallsMailDialog } from './CallsMailDialog';
 import {
   APPLICATION_STATUS_META,
   CALL_STATUS_META,
@@ -612,6 +614,23 @@ export const CallsAdmin = ({ calls, applications, user, userProfile, onChanged, 
     }
   };
 
+  // Sélection d'appels pour l'envoi groupé par email.
+  const [mailSel, setMailSel] = useState<string[]>([]);
+  const [mailOpen, setMailOpen] = useState(false);
+  const mailable = calls.filter((c) => c.status !== 'draft');
+  const toggleMailSel = (id: string) =>
+    setMailSel((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  const openMail = () => {
+    if (mailable.length === 0) return;
+    setMailOpen(true);
+  };
+  const mailInitialIds = () => {
+    const sel = mailable.filter((c) => mailSel.includes(c.id)).map((c) => c.id);
+    if (sel.length) return sel;
+    const open = mailable.filter((c) => c.status === 'open').map((c) => c.id);
+    return open.length ? open : mailable.map((c) => c.id);
+  };
+
   const appsFor = (callId: string) => applications.filter((a) => a.callId === callId);
   const pending = applications.filter((a) => a.status === 'submitted');
 
@@ -752,14 +771,35 @@ export const CallsAdmin = ({ calls, applications, user, userProfile, onChanged, 
             Publiez des appels et traitez les candidatures des adhérents.
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setEditing('new')}
-          className="inline-flex items-center gap-2 bg-aaj-dark text-white px-5 py-3 rounded text-[10px] font-black uppercase tracking-widest hover:bg-aaj-royal transition-all"
-        >
-          <Plus size={14} /> Nouvel appel
-        </button>
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={openMail}
+            disabled={mailable.length === 0}
+            title={
+              mailSel.length
+                ? 'Envoyer les appels cochés par email'
+                : 'Cochez des appels ci-dessous, ou envoyez tous les appels ouverts'
+            }
+            className="inline-flex items-center gap-2 border border-aaj-dark text-aaj-dark px-5 py-3 rounded text-[10px] font-black uppercase tracking-widest hover:bg-aaj-dark hover:text-white transition-all disabled:opacity-40"
+          >
+            <Send size={14} /> Envoyer aux adhérents
+            {mailSel.length > 0 && (
+              <span className="px-1.5 py-0.5 rounded bg-aaj-royal text-white text-[9px]">{mailSel.length}</span>
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => setEditing('new')}
+            className="inline-flex items-center gap-2 bg-aaj-dark text-white px-5 py-3 rounded text-[10px] font-black uppercase tracking-widest hover:bg-aaj-royal transition-all"
+          >
+            <Plus size={14} /> Nouvel appel
+          </button>
+        </div>
       </div>
+      {mailOpen && (
+        <CallsMailDialog calls={mailable} initialIds={mailInitialIds()} onClose={() => setMailOpen(false)} />
+      )}
 
       <section className="space-y-4">
         <h3 className="text-[10px] font-black uppercase tracking-[3px] text-aaj-royal flex items-center gap-2">
@@ -830,10 +870,22 @@ export const CallsAdmin = ({ calls, applications, user, userProfile, onChanged, 
               return (
                 <article
                   key={c.id}
-                  className="flex flex-col border border-aaj-border rounded bg-white hover:border-aaj-royal hover:shadow-lg hover:shadow-aaj-royal/5 transition-all"
+                  className={`flex flex-col border rounded bg-white hover:border-aaj-royal hover:shadow-lg hover:shadow-aaj-royal/5 transition-all ${
+                    mailSel.includes(c.id) ? 'border-aaj-royal ring-1 ring-aaj-royal' : 'border-aaj-border'
+                  }`}
                 >
                   <div className="p-5 flex-1 flex flex-col gap-3">
                     <div className="flex flex-wrap items-center gap-2">
+                      {c.status !== 'draft' && (
+                        <input
+                          type="checkbox"
+                          className="accent-aaj-royal w-4 h-4 cursor-pointer"
+                          checked={mailSel.includes(c.id)}
+                          onChange={() => toggleMailSel(c.id)}
+                          title="Sélectionner pour l'envoi aux adhérents"
+                          aria-label={`Sélectionner « ${c.title} » pour l'envoi`}
+                        />
+                      )}
                       <StatusPill {...CALL_STATUS_META[(c.status as CallStatus) || 'open']} />
                       {c.status === 'open' && <DeadlineBadge call={c} />}
                       {c.category && (
@@ -931,6 +983,15 @@ export const CallsAdmin = ({ calls, applications, user, userProfile, onChanged, 
             <table className="w-full text-left text-[11px] min-w-[720px]">
               <thead className="bg-slate-50 border-b border-aaj-border">
                 <tr className="text-[9px] font-black uppercase tracking-widest text-aaj-gray">
+                  <th className="pl-4 py-3 w-8">
+                    <input
+                      type="checkbox"
+                      className="accent-aaj-royal cursor-pointer"
+                      checked={mailable.length > 0 && mailable.every((c) => mailSel.includes(c.id))}
+                      onChange={(e) => setMailSel(e.target.checked ? mailable.map((c) => c.id) : [])}
+                      aria-label="Tout sélectionner pour l'envoi"
+                    />
+                  </th>
                   <th className="px-4 py-3">Appel</th>
                   <th className="px-4 py-3">Échéance</th>
                   <th className="px-4 py-3">Candidatures</th>
@@ -943,6 +1004,17 @@ export const CallsAdmin = ({ calls, applications, user, userProfile, onChanged, 
                   const fresh = apps.filter((a) => a.status === 'submitted').length;
                   return (
                     <tr key={c.id} className="border-t border-aaj-border hover:bg-slate-50/50 align-top">
+                      <td className="pl-4 py-3">
+                        {c.status !== 'draft' && (
+                          <input
+                            type="checkbox"
+                            className="accent-aaj-royal cursor-pointer"
+                            checked={mailSel.includes(c.id)}
+                            onChange={() => toggleMailSel(c.id)}
+                            aria-label={`Sélectionner « ${c.title} » pour l'envoi`}
+                          />
+                        )}
+                      </td>
                       <td className="px-4 py-3">
                         <button type="button" onClick={() => setViewCallId(c.id)} className="text-left font-bold text-aaj-dark hover:text-aaj-royal">
                           {c.title}

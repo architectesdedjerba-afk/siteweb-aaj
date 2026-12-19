@@ -338,6 +338,23 @@ export const api = {
       >;
     }>('/calls-ai/extract', { method: 'POST', body: JSON.stringify({ fileIds, categories }) }),
 
+  // ---- appels à candidatures : envoi groupé par email ----
+  callsMailRecipients: () =>
+    http<{
+      members: Array<{ uid: string; name: string; email: string; category: string; optedOut: boolean }>;
+    }>('/calls-mail/recipients'),
+  callsMailSend: (payload: {
+    callIds: string[];
+    uids: string[];
+    subject: string;
+    message: string;
+    test?: boolean;
+  }) =>
+    http<{ ok: true; queued: number; skipped: number; calls: number }>('/calls-mail/send', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
   // ---- UNESCO ----
   unesco: {
     geojson: () =>
