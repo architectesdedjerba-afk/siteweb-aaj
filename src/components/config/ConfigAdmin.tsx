@@ -29,6 +29,7 @@ import {
   type MemberType,
 } from '../../lib/memberConfig';
 import { CardLoginSettings } from '../cardLogin/CardLoginSettings';
+import { AccessCampaignPanel } from './AccessCampaignPanel';
 import { ClicToPaySettings } from '../payments/ClicToPaySettings';
 import { SmsSettings } from './SmsSettings';
 import { NotificationSettingsPanel } from '../NotificationSettingsPanel';
@@ -515,6 +516,7 @@ export const ConfigAdmin = ({
       <ModulesSettings />
 
       {isSuperAdmin && <CardLoginSettings />}
+      {isSuperAdmin && <AccessCampaignPanel />}
       {isSuperAdmin && <ClicToPaySettings />}
       {isSuperAdmin && <SmsSettings />}
 

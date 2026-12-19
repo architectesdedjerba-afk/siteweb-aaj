@@ -34,7 +34,7 @@ import {
 } from 'lucide-react';
 import { doc, updateDoc, db } from '../../lib/firebase';
 import { api } from '../../lib/api';
-import { isCotisationInGrace } from '../../lib/cotisation';
+import { isCotisationInGrace, isCotisationUpToDate } from '../../lib/cotisation';
 import { downloadCotisationReceipt, PAYMENT_METHODS } from '../../lib/cotisationReceipt';
 import { loadCotisationTarifs, tarifFor } from '../../lib/cotisationTarifs';
 import type { CotisationTarifs } from '../../lib/cotisationTarifs';
@@ -250,10 +250,15 @@ export function MembersAdminList({
 
   const trialOf = (m: any): { state: TrialState; leftMs?: number } => {
     if (!m.trialStartedAt || isTrialExempt(m)) return { state: 'none' };
-    if (Object.values(m.cotisations ?? {}).some((c: any) => !!c?.paid)) return { state: 'none' };
+    const days = Number(m.trialDays) || 0;
+    if (days > 0) {
+      if (isCotisationUpToDate(m.cotisations)) return { state: 'none' };
+    } else if (Object.values(m.cotisations ?? {}).some((c: any) => !!c?.paid)) {
+      return { state: 'none' };
+    }
     const first = dateToMs(m.trialFirstUsedAt);
     if (!Number.isFinite(first)) return { state: 'pre-use' };
-    const left = first + DAY_MS - Date.now();
+    const left = first + (days > 0 ? days : 1) * DAY_MS - Date.now();
     return left > 0 ? { state: 'in-trial', leftMs: left } : { state: 'expired' };
   };
 
@@ -673,14 +678,19 @@ export function MembersAdminList({
   const TrialBadge = ({ m }: { m: any }) => {
     const t = trialOf(m);
     if (t.state === 'none') return null;
-    let label = 'Essai 24h · pas encore connecté';
+    const days = Number(m.trialDays) || 0;
+    const name = days > 0 ? `Essai ${days} j` : 'Essai 24h';
+    let label = `${name} · pas encore connecté`;
     let cls = 'bg-blue-50 text-aaj-royal border-blue-100';
     if (t.state === 'in-trial' && t.leftMs !== undefined) {
       const h = Math.floor(t.leftMs / 3_600_000);
       const min = Math.floor((t.leftMs % 3_600_000) / 60_000);
-      label = `Essai 24h · reste ${h}h${String(min).padStart(2, '0')}`;
+      label =
+        h >= 24
+          ? `${name} · reste ${Math.floor(h / 24)} j`
+          : `${name} · reste ${h}h${String(min).padStart(2, '0')}`;
     } else if (t.state === 'expired') {
-      label = 'Essai 24h expiré';
+      label = `${name} expiré`;
       cls = 'bg-red-50 text-red-600 border-red-100';
     }
     return (

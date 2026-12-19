@@ -1199,6 +1199,48 @@ function run_auto_migrations(): void
     } catch (Throwable $e) {
         error_log('[migrations] ' . $e->getMessage());
     }
+    try {
+        migration_031_access_campaign();
+    } catch (Throwable $e) {
+        error_log('[migrations] ' . $e->getMessage());
+    }
+}
+
+/**
+ * Migration 031 — campagne d'accès par mot de passe (voir lib/access_campaign.php) :
+ *  - users.trial_days : durée de l'essai en jours (NULL = essai historique de 24h) ;
+ *  - access_campaign_log : comptes déjà traités par une campagne (reprise par lots) ;
+ *  - trial_reminders : rappels de fin d'essai déjà envoyés (J-7, J-1, fermeture).
+ */
+function migration_031_access_campaign(): void
+{
+    if (!column_exists('users', 'trial_days')) {
+        db()->exec('ALTER TABLE `users` ADD COLUMN `trial_days` INT NULL');
+    }
+    if (!table_exists('access_campaign_log')) {
+        db()->exec(
+            'CREATE TABLE IF NOT EXISTS `access_campaign_log` (
+                `campaign`   VARCHAR(40)  NOT NULL,
+                `uid`        VARCHAR(64)  NOT NULL,
+                `kind`       VARCHAR(16)  NOT NULL,
+                `email`      VARCHAR(255) NULL,
+                `queued`     TINYINT(1)   NOT NULL DEFAULT 0,
+                `created_at` DATETIME     NOT NULL,
+                PRIMARY KEY (`campaign`, `uid`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
+        );
+    }
+    if (!table_exists('trial_reminders')) {
+        db()->exec(
+            'CREATE TABLE IF NOT EXISTS `trial_reminders` (
+                `uid`        VARCHAR(64) NOT NULL,
+                `trial_start` DATETIME   NOT NULL,
+                `stage`      VARCHAR(8)  NOT NULL,
+                `sent_at`    DATETIME    NOT NULL,
+                PRIMARY KEY (`uid`, `trial_start`, `stage`)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci'
+        );
+    }
 }
 
 /**

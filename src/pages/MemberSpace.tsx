@@ -415,6 +415,9 @@ export const MemberSpacePage = () => {
   // the welcome reminder keeps showing until the cotisation for the current
   // year is marked paid by a super-admin. Admins/representatives are never
   // subjected to the trial gate.
+  const trialDays = Number(userProfile?.trialDays) || 0;
+  const trialDurationMs = (trialDays > 0 ? trialDays : 1) * 24 * 60 * 60 * 1000;
+  const trialLabel = trialDays > 0 ? (trialDays === 30 ? 'un mois' : `${trialDays} jours`) : '24h';
   const trialState = (() => {
     if (!userProfile || mustChangePassword) return 'none' as const;
     if (isAdmin || isRepresentative) return 'none' as const;
@@ -423,15 +426,21 @@ export const MemberSpacePage = () => {
     // Dès qu'une cotisation a été réglée (quelle que soit l'année), l'essai
     // est terminé : sinon, au 1er janvier, un ancien membre "essai" qui a
     // payé l'année précédente serait bloqué alors que les autres non.
-    const anyPaid = Object.values(userProfile.cotisations ?? {}).some(
-      (c: any) => !!c?.paid
-    );
-    if (anyPaid) return 'none' as const;
+    // Essai d'un mois (campagne d'accès, trialDays) : terminé dès que la
+    // cotisation de l'année est à jour.
+    if (trialDays > 0) {
+      if (isCotisationUpToDate(userProfile.cotisations)) return 'none' as const;
+    } else {
+      const anyPaid = Object.values(userProfile.cotisations ?? {}).some(
+        (c: any) => !!c?.paid
+      );
+      if (anyPaid) return 'none' as const;
+    }
     const firstUsedRaw = userProfile.trialFirstUsedAt;
     if (!firstUsedRaw) return 'pre-use' as const;
     const firstUsedMs = dateFieldToMs(firstUsedRaw);
     if (!Number.isFinite(firstUsedMs)) return 'pre-use' as const;
-    const expiresMs = firstUsedMs + 24 * 60 * 60 * 1000;
+    const expiresMs = firstUsedMs + trialDurationMs;
     return Date.now() < expiresMs ? ('in-trial' as const) : ('expired' as const);
   })();
   // Accès réservé aux adhérents à jour : un membre dont la cotisation de
@@ -460,7 +469,7 @@ export const MemberSpacePage = () => {
     isCotisationInGrace(userProfile.cotisations);
   const trialFirstUsedMs = dateFieldToMs(userProfile?.trialFirstUsedAt);
   const trialExpiresAtMs = Number.isFinite(trialFirstUsedMs)
-    ? trialFirstUsedMs + 24 * 60 * 60 * 1000
+    ? trialFirstUsedMs + trialDurationMs
     : null;
 
   // Le compteur de 24h (trial_first_used_at) est démarré côté serveur à la
@@ -2415,7 +2424,7 @@ export const MemberSpacePage = () => {
                   </div>
                   <div>
                     <span className="text-[10px] uppercase tracking-[3px] text-aaj-royal font-black block">
-                      Accès d&apos;essai gratuit — 24h
+                      Accès d&apos;essai gratuit — {trialLabel}
                     </span>
                     <h3 className="text-xl font-black uppercase tracking-tight text-aaj-dark mt-1">
                       Bienvenue sur la plateforme AAJ
@@ -2427,9 +2436,13 @@ export const MemberSpacePage = () => {
                         0,
                         Math.floor((remainingMs % 3_600_000) / 60_000)
                       );
+                      const days = Math.floor(hours / 24);
                       return (
                         <p className="mt-2 text-[10px] font-bold uppercase tracking-widest text-aaj-gray">
-                          Temps restant : {hours}h {String(minutes).padStart(2, '0')}min
+                          Temps restant :{' '}
+                          {days >= 1
+                            ? `${days} jour${days > 1 ? 's' : ''} ${hours % 24}h`
+                            : `${hours}h ${String(minutes).padStart(2, '0')}min`}
                         </p>
                       );
                     })()}
@@ -2484,7 +2497,7 @@ export const MemberSpacePage = () => {
                         </>
                       ) : (
                         <>
-                          Vos 24h d&apos;accès d&apos;essai sont écoulées. Réglez votre
+                          Votre accès d&apos;essai ({trialLabel}) est terminé. Réglez votre
                           cotisation annuelle pour réactiver votre compte.
                         </>
                       )}

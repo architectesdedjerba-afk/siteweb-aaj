@@ -40,6 +40,9 @@ function handle_auth(string $method, array $rest): void
     if ($sub === 'password' && $method === 'POST') {
         auth_password_change(); return;
     }
+    if ($sub === 'access-campaign') {
+        auth_access_campaign($method, $rest[1] ?? ''); return;
+    }
     if ($sub === 'test-mail' && $method === 'POST') {
         auth_test_mail(); return;
     }
@@ -582,4 +585,51 @@ function auth_password_change(): void
     $get = db()->prepare('SELECT * FROM users WHERE uid = ? LIMIT 1');
     $get->execute([$user['uid']]);
     json_response(['ok' => true, 'user' => user_profile_view($get->fetch())]);
+}
+
+/**
+ * Campagne d'accès par mot de passe — super-admin uniquement.
+ *   GET  /auth/access-campaign        aperçu (répartition, comptes sans e-mail)
+ *   POST /auth/access-campaign/test   e-mails d'exemple à l'adresse du super-admin
+ *   POST /auth/access-campaign/run    { campaign?, confirm: "REINITIALISER" } — lot suivant
+ */
+function auth_access_campaign(string $method, string $action): void
+{
+    $actor = require_auth();
+    require_super_admin($actor);
+
+    if ($method === 'GET' && $action === '') {
+        json_response(access_campaign_preview());
+    }
+    if ($method === 'POST' && $action === 'test') {
+        if (!access_campaign_has_email($actor)) json_error('no_email', 'Votre compte n\'a pas d\'adresse e-mail.', 400);
+        $sent = 0;
+        $sample = $actor;
+        foreach (['paid', 'trial'] as $kind) {
+            [$subject, $html] = access_campaign_mail($sample, $kind, 'Exemple7xQ2');
+            if (send_mail((string)$actor['email'], access_campaign_name($actor), '[TEST] ' . $subject, $html)) $sent++;
+        }
+        json_response(['ok' => $sent === 2, 'sent' => $sent, 'to' => $actor['email']]);
+    }
+    if ($method === 'POST' && $action === 'run') {
+        $body = read_json_body();
+        if (($body['confirm'] ?? '') !== 'REINITIALISER') {
+            json_error('confirm_required', 'Confirmation manquante.', 400);
+        }
+        if (access_campaign_card_blocks()) {
+            json_error(
+                'card_login_on',
+                'La connexion par carte est encore obligatoire : désactivez-la d\'abord, sinon les adhérents ne pourront pas utiliser leur mot de passe.',
+                409
+            );
+        }
+        $campaign = (string)($body['campaign'] ?? '');
+        if ($campaign === '') {
+            $campaign = 'c' . gmdate('YmdHis');
+        } elseif (!preg_match('/^c\d{14}$/', $campaign)) {
+            json_error('invalid_campaign', 'Campagne inconnue.', 400);
+        }
+        json_response(access_campaign_run_batch($campaign));
+    }
+    json_error('not_found', 'Endpoint inconnu.', 404);
 }
