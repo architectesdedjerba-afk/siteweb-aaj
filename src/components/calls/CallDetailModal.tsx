@@ -156,9 +156,9 @@ export const CallDetailModal = ({ call, application, canApply, user, userProfile
             initial={{ opacity: 0, scale: 0.95 }}
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: 0.95 }}
-            className="relative bg-white w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden shadow-2xl rounded"
+            className="relative bg-white w-full max-w-6xl max-h-[94vh] flex flex-col overflow-hidden shadow-2xl rounded"
           >
-            <div className="p-8 border-b border-aaj-border bg-slate-50 flex justify-between items-start gap-4">
+            <div className="px-6 py-5 lg:px-10 lg:py-6 border-b border-aaj-border bg-slate-50 flex justify-between items-start gap-4">
               <div>
                 <div className="flex items-center gap-2 mb-3 flex-wrap">
                   {call.category && (
@@ -190,10 +190,14 @@ export const CallDetailModal = ({ call, application, canApply, user, userProfile
               </button>
             </div>
 
-            <div className="p-8 overflow-y-auto flex-1 custom-scrollbar space-y-6">
+            <div className="px-6 py-6 lg:px-10 overflow-y-auto flex-1 custom-scrollbar space-y-6">
               <Section title="Présentation">{call.description}</Section>
-              {call.eligibility && <Section title="Conditions d'éligibilité">{call.eligibility}</Section>}
-              {call.requiredDocuments && <Section title="Pièces à fournir">{call.requiredDocuments}</Section>}
+              {(call.eligibility || call.requiredDocuments) && (
+                <div className="grid gap-6 lg:grid-cols-2 lg:gap-10">
+                  {call.eligibility && <Section title="Conditions d'éligibilité">{call.eligibility}</Section>}
+                  {call.requiredDocuments && <Section title="Pièces à fournir">{call.requiredDocuments}</Section>}
+                </div>
+              )}
 
               {attachments.length > 0 && (
                 <div>
