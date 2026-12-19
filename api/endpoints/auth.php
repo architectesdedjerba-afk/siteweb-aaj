@@ -611,6 +611,17 @@ function auth_access_campaign(string $method, string $action): void
         }
         json_response(['ok' => $sent === 2, 'sent' => $sent, 'to' => $actor['email']]);
     }
+    if ($method === 'POST' && $action === 'flush') {
+        @set_time_limit(120);
+        $r = email_queue_process(15);
+        json_response(['sent' => $r['sent'], 'failed' => $r['failed'], 'queue' => access_campaign_queue_status()]);
+    }
+    if ($method === 'POST' && $action === 'retry') {
+        $n = db()->exec(
+            "UPDATE email_queue SET status = 'pending', attempts = 0 WHERE event = 'access_campaign' AND status = 'failed'"
+        );
+        json_response(['retried' => (int)$n, 'queue' => access_campaign_queue_status()]);
+    }
     if ($method === 'POST' && $action === 'run') {
         $body = read_json_body();
         if (($body['confirm'] ?? '') !== 'REINITIALISER') {

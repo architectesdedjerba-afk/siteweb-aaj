@@ -164,7 +164,26 @@ function access_campaign_preview(): array
         'cardLoginBlocks'  => access_campaign_card_blocks(),
         'trialDays'        => ACCESS_CAMPAIGN_TRIAL_DAYS,
         'lastCampaign'     => $last,
+        'queue'            => access_campaign_queue_status(),
     ];
+}
+
+/** État des e-mails de la campagne dans la file d'envoi. */
+function access_campaign_queue_status(): array
+{
+    $out = ['pending' => 0, 'sent' => 0, 'failed' => 0, 'lastError' => null];
+    $rows = db()->query(
+        "SELECT status, COUNT(*) AS n FROM email_queue WHERE event = 'access_campaign' GROUP BY status"
+    )->fetchAll();
+    foreach ($rows as $r) {
+        if (isset($out[$r['status']])) $out[$r['status']] = (int)$r['n'];
+    }
+    $err = db()->query(
+        "SELECT last_error FROM email_queue WHERE event = 'access_campaign' AND last_error IS NOT NULL
+          ORDER BY id DESC LIMIT 1"
+    )->fetchColumn();
+    if ($err) $out['lastError'] = mb_substr((string)$err, 0, 300);
+    return $out;
 }
 
 /** Comptes avec e-mail pas encore traités par cette campagne. */
