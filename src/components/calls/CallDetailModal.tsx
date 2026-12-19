@@ -12,6 +12,7 @@ import {
   Building2,
   CalendarClock,
   CheckCircle2,
+  Download,
   ExternalLink,
   FileText,
   Loader2,
@@ -49,6 +50,23 @@ const Section = ({ title, children }: { title: string; children: React.ReactNode
     <div className="text-sm text-aaj-dark font-medium leading-relaxed whitespace-pre-wrap">{children}</div>
   </div>
 );
+
+/** Turns "LOT 3 - TERMES DE REFERENCE (1).pdf" into a readable title + extension. */
+const describeAttachment = (fileName?: string) => {
+  const raw = (fileName || '').trim();
+  const dot = raw.lastIndexOf('.');
+  const ext = dot > 0 ? raw.slice(dot + 1).toUpperCase() : '';
+  let title = (dot > 0 ? raw.slice(0, dot) : raw)
+    .replace(/\s*\(\d+\)\s*$/, '')
+    .replace(/[_]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  // Fully upper-case names are hard to read: switch them to sentence case.
+  if (title && title === title.toUpperCase() && /[A-Z]/.test(title)) {
+    title = title.charAt(0) + title.slice(1).toLowerCase();
+  }
+  return { title: title || 'Règlement / cahier des charges', ext: ext || 'DOC' };
+};
 
 export const CallDetailModal = ({ call, application, canApply, user, userProfile, onClose, onChanged }: CallDetailModalProps) => {
   const toast = useToast();
@@ -177,30 +195,70 @@ export const CallDetailModal = ({ call, application, canApply, user, userProfile
               {call.eligibility && <Section title="Conditions d'éligibilité">{call.eligibility}</Section>}
               {call.requiredDocuments && <Section title="Pièces à fournir">{call.requiredDocuments}</Section>}
 
-              {(attachments.length > 0 || call.externalLink) && (
-                <div className="flex flex-wrap gap-3">
-                  {attachments.map((a: { fileId: string; fileName?: string }) => (
-                    <a
-                      key={a.fileId}
-                      href={fileUrl(a.fileId)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-2 border border-aaj-border px-4 py-2 rounded text-[10px] font-black uppercase tracking-widest text-aaj-royal hover:border-aaj-royal"
-                    >
-                      <FileText size={13} /> {a.fileName || 'Règlement / cahier des charges'}
-                    </a>
-                  ))}
-                  {call.externalLink && (
-                    <a
-                      href={call.externalLink}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-2 border border-aaj-border px-4 py-2 rounded text-[10px] font-black uppercase tracking-widest text-aaj-royal hover:border-aaj-royal"
-                    >
-                      <ExternalLink size={13} /> Plus d&apos;informations
-                    </a>
-                  )}
+              {attachments.length > 0 && (
+                <div>
+                  <h4 className="text-[10px] font-black uppercase tracking-[3px] text-aaj-royal mb-3">
+                    Documents de l&apos;appel ({attachments.length})
+                  </h4>
+                  <ul className="space-y-2">
+                    {attachments.map((a: { fileId: string; fileName?: string }) => {
+                      const { title, ext } = describeAttachment(a.fileName);
+                      return (
+                        <li
+                          key={a.fileId}
+                          className="flex items-center gap-4 border border-aaj-border rounded-lg bg-slate-50 p-3 sm:p-4 hover:border-aaj-royal transition-colors"
+                        >
+                          <div className="shrink-0 w-11 h-12 rounded bg-white border border-aaj-border flex flex-col items-center justify-center text-aaj-royal">
+                            <FileText size={18} />
+                            <span className="text-[8px] font-black tracking-wider mt-0.5">{ext}</span>
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <a
+                              href={fileUrl(a.fileId)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              title={a.fileName}
+                              className="block text-sm font-bold text-aaj-dark leading-snug break-words hover:text-aaj-royal hover:underline"
+                            >
+                              {title}
+                            </a>
+                            <p className="text-xs text-aaj-gray mt-0.5">
+                              Fichier {ext} · à lire avant de candidater
+                            </p>
+                          </div>
+                          <div className="shrink-0 flex flex-col sm:flex-row gap-2">
+                            <a
+                              href={fileUrl(a.fileId)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded border border-aaj-border bg-white text-xs font-bold text-aaj-royal hover:border-aaj-royal"
+                            >
+                              <ExternalLink size={13} /> Ouvrir
+                            </a>
+                            <a
+                              href={fileUrl(a.fileId)}
+                              download={a.fileName || true}
+                              className="inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded bg-aaj-royal text-white text-xs font-bold hover:opacity-90"
+                            >
+                              <Download size={13} /> Télécharger
+                            </a>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
                 </div>
+              )}
+
+              {call.externalLink && (
+                <a
+                  href={call.externalLink}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-2 border border-aaj-border px-4 py-2 rounded text-xs font-bold text-aaj-royal hover:border-aaj-royal"
+                >
+                  <ExternalLink size={13} /> Plus d&apos;informations
+                </a>
               )}
 
               <div className="border-t border-aaj-border pt-6">
