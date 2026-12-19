@@ -35,6 +35,7 @@ require_once __DIR__ . '/email_queue.php';
 require_once __DIR__ . '/calls.php';
 require_once __DIR__ . '/migrations.php';
 require_once __DIR__ . '/cotisation_reminders.php';
+require_once __DIR__ . '/access_campaign.php';
 require_once __DIR__ . '/members.php';
 require_once __DIR__ . '/elections.php';
 require_once __DIR__ . '/kmz.php';

@@ -52,6 +52,8 @@ export interface UserProfile {
   // play.
   trialStartedAt?: string | null;
   trialFirstUsedAt?: string | null;
+  // Durée de l'essai en jours (campagne d'accès : 30). Absent = essai de 24h.
+  trialDays?: number | null;
 }
 
 export type EventType = 'Past' | 'Future';

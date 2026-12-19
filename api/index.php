@@ -76,6 +76,12 @@ try {
     } catch (Throwable $e) {
         error_log('[cotisation_reminders] ' . $e->getMessage());
     }
+    // Fin des essais d'un mois (campagne d'accès) : rappels J-7, J-1, fermeture.
+    try {
+        run_trial_reminders();
+    } catch (Throwable $e) {
+        error_log('[trial_reminders] ' . $e->getMessage());
+    }
     // Rappels avant la date limite des appels à candidatures (idempotent).
     try {
         run_call_deadline_reminders();

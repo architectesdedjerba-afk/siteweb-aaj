@@ -86,6 +86,21 @@ function current_user(): ?array
 
 const TRIAL_DURATION_SECONDS = 86400;
 
+/** Durée de l'essai de ce compte : users.trial_days (essai d'un mois), sinon 24h. */
+function trial_duration_seconds(array $user): int
+{
+    $days = (int)($user['trial_days'] ?? 0);
+    return $days > 0 ? $days * 86400 : TRIAL_DURATION_SECONDS;
+}
+
+/** Date de fin d'essai (timestamp UTC), ou null si le compteur n'a pas démarré. */
+function trial_ends_at(array $user): ?int
+{
+    if (empty($user['trial_first_used_at'])) return null;
+    $start = strtotime((string)$user['trial_first_used_at'] . ' UTC');
+    return $start ? $start + trial_duration_seconds($user) : null;
+}
+
 // ----------------------------------------------------------------------
 // Sessions : PC (navigateur) = 30 min d'inactivité ; application mobile =
 // session longue, un seul téléphone à la fois.
@@ -289,19 +304,29 @@ function cotisation_required(array $user, ?DateTimeImmutable $now = null): bool
         if ($role && !empty($role['isAllAccess'])) return false;
     }
     if (trial_applies($user)) return false;
+    return !cotisation_access_ok($user, $now);
+}
 
+/**
+ * Cotisation à jour pour l'accès : année en cours payée, ou année précédente
+ * payée pendant le délai de grâce (1er janvier → 31 mars).
+ */
+function cotisation_access_ok(array $user, ?DateTimeImmutable $now = null): bool
+{
     $now = $now ?? new DateTimeImmutable('now', new DateTimeZone('Africa/Tunis'));
     $year = (int)$now->format('Y');
     $cot = !empty($user['cotisations']) ? json_decode((string)$user['cotisations'], true) : null;
     if (!is_array($cot)) $cot = [];
-    if (!empty($cot[(string)$year]['paid'])) return false;
-    if ((int)$now->format('n') <= COTISATION_GRACE_LAST_MONTH && !empty($cot[(string)($year - 1)]['paid'])) {
-        return false;
-    }
-    return true;
+    if (!empty($cot[(string)$year]['paid'])) return true;
+    return (int)$now->format('n') <= COTISATION_GRACE_LAST_MONTH && !empty($cot[(string)($year - 1)]['paid']);
 }
 
-/** L'essai 24h concerne-t-il ce compte (essai accordé, aucune cotisation payée, simple membre) ? */
+/**
+ * L'essai concerne-t-il ce compte ? Essai accordé, simple membre, et
+ * cotisation pas à jour. Essai 24h (validation d'adhésion) : aucune
+ * cotisation payée. Essai d'un mois (trial_days, campagne d'accès) : dès que
+ * la cotisation de l'année est réglée, l'essai cesse et l'accès est normal.
+ */
 function trial_applies(array $user): bool
 {
     if (empty($user['trial_started_at'])) return false;
@@ -312,6 +337,7 @@ function trial_applies(array $user): bool
         $role = load_role_for_user($user);
         if ($role && !empty($role['isAllAccess'])) return false;
     }
+    if ((int)($user['trial_days'] ?? 0) > 0) return !cotisation_access_ok($user);
     $cot = !empty($user['cotisations']) ? json_decode((string)$user['cotisations'], true) : null;
     if (is_array($cot)) {
         foreach ($cot as $entry) {
@@ -324,10 +350,9 @@ function trial_applies(array $user): bool
 function trial_expired(array $user, ?int $now = null): bool
 {
     if (!trial_applies($user)) return false;
-    if (empty($user['trial_first_used_at'])) return false;
-    $start = strtotime((string)$user['trial_first_used_at'] . ' UTC');
-    if (!$start) return false;
-    return ($now ?? time()) >= $start + TRIAL_DURATION_SECONDS;
+    $end = trial_ends_at($user);
+    if ($end === null) return false;
+    return ($now ?? time()) >= $end;
 }
 
 function trial_route_allowed(string $uid): bool
@@ -396,6 +421,7 @@ function user_profile_view(array $row): array
         'cotisations'       => $cotisations,
         'trialStartedAt'    => iso_datetime($row['trial_started_at'] ?? null),
         'trialFirstUsedAt'  => iso_datetime($row['trial_first_used_at'] ?? null),
+        'trialDays'         => isset($row['trial_days']) ? (int)$row['trial_days'] : null,
         'createdAt'         => iso_datetime($row['created_at'] ?? null),
         'archivedAt'        => iso_datetime($row['archived_at'] ?? null),
         'dashboardLayout'   => !empty($row['dashboard_layout'])
