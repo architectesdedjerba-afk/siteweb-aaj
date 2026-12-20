@@ -99,6 +99,16 @@ function calls_mail_esc(string $s): string
     return htmlspecialchars($s, ENT_QUOTES | ENT_HTML5, 'UTF-8');
 }
 
+/** Rend cliquables les adresses http(s) d'un texte déjà échappé. */
+function calls_mail_autolink(string $escaped): string
+{
+    return preg_replace_callback('~https?://[^\s<>"\']+~u', function ($x) {
+        $url = rtrim($x[0], '.,;:!?)');
+        $tail = substr($x[0], strlen($url));
+        return '<a href="' . $url . '" style="color:#1e40af">' . $url . '</a>' . $tail;
+    }, $escaped) ?? $escaped;
+}
+
 /** Remplace {prenom} / {nom} (insensible à la casse, accents tolérés). */
 function calls_mail_personalize(string $text, array $m): string
 {
@@ -208,7 +218,7 @@ function calls_mail_send(): void
     foreach ($recipients as $m) {
         if ($m['email'] === '' || isset($seen[$m['email']])) { $skipped++; continue; }
         $seen[$m['email']] = true;
-        $msgHtml = $message !== '' ? nl2br(calls_mail_esc(calls_mail_personalize($message, $m))) : '';
+        $msgHtml = $message !== '' ? nl2br(calls_mail_autolink(calls_mail_esc(calls_mail_personalize($message, $m)))) : '';
         $html = "<div style='font-family:Arial,Helvetica,sans-serif;color:#0f172a;max-width:640px'>"
             . ($test ? "<p style='background:#fef3c7;color:#92400e;padding:8px 12px;border-radius:4px;font-size:12px'>"
                 . "Email de test — seul vous l'avez reçu.</p>" : '')
