@@ -392,6 +392,13 @@ export const MemberSpacePage = () => {
   const [villesList, setVillesList] = useState<string[]>(DEFAULT_VILLES);
   const [newsCategoriesList, setNewsCategoriesList] = useState<string[]>(DEFAULT_NEWS_CATEGORIES);
   const [memberTypesList, setMemberTypesList] = useState<MemberType[]>(DEFAULT_MEMBER_TYPES);
+  // Category dropdown options = configured member types, plus the member's
+  // current value if it is no longer in the list (so it isn't silently lost).
+  const memberCategoryOptions = (current?: string | null): string[] => {
+    const labels = memberTypesList.map((t) => t.label);
+    if (current && !labels.includes(current)) labels.push(current);
+    return labels;
+  };
   const [commissionColors, setCommissionColors] = useState<Record<string, string>>(
     () => ({ ...DEFAULT_COMMISSION_COLORS })
   );
@@ -1634,6 +1641,12 @@ export const MemberSpacePage = () => {
         email: editingMember.email || '',
         mobile: editingMember.mobile || '',
         category: editingMember.category || 'Architecte',
+        ...(editingMember.memberTypeLetter
+          ? {
+              memberTypeLetter: editingMember.memberTypeLetter,
+              memberType: editingMember.memberType || editingMember.category || 'Architecte',
+            }
+          : {}),
         licenseNumber: editingMember.licenseNumber || '',
         address: editingMember.address || '',
         role: editingMember.role || 'member',
@@ -3327,8 +3340,11 @@ export const MemberSpacePage = () => {
                           }
                           className="w-full bg-slate-50 border border-aaj-border rounded px-5 py-3 text-xs font-bold uppercase focus:bg-white focus:outline-none focus:ring-1 focus:ring-aaj-royal"
                         >
-                          <option value="Architecte">Architecte</option>
-                          <option value="Architecte Stagiaire">Architecte Stagiaire</option>
+                          {memberCategoryOptions(profileForm.category).map((label) => (
+                            <option key={label} value={label}>
+                              {label}
+                            </option>
+                          ))}
                         </select>
                       </div>
                       <div className="space-y-2">
@@ -3496,13 +3512,22 @@ export const MemberSpacePage = () => {
                         </label>
                         <select
                           value={editingMember.category || 'Architecte'}
-                          onChange={(e) =>
-                            setEditingMember({ ...editingMember, category: e.target.value })
-                          }
+                          onChange={(e) => {
+                            const t = memberTypesList.find((x) => x.label === e.target.value);
+                            setEditingMember({
+                              ...editingMember,
+                              category: e.target.value,
+                              memberType: e.target.value,
+                              ...(t ? { memberTypeLetter: t.letter } : {}),
+                            });
+                          }}
                           className="w-full bg-slate-50/50 border border-aaj-border rounded px-4 py-3 text-xs font-bold uppercase tracking-widest"
                         >
-                          <option value="Architecte">Architecte</option>
-                          <option value="Architecte Stagiaire">Architecte Stagiaire</option>
+                          {memberCategoryOptions(editingMember.category).map((label) => (
+                            <option key={label} value={label}>
+                              {label}
+                            </option>
+                          ))}
                         </select>
                       </div>
                       <div className="space-y-2">
