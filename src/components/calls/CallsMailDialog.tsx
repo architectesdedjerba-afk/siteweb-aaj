@@ -31,10 +31,18 @@ function defaultSubject(calls: any[]): string {
   return `[AAJ] ${calls.length} appels à candidatures${suffix}`;
 }
 
+const siteOrigin = () =>
+  typeof window !== 'undefined' ? window.location.origin : 'https://aaj-web.com';
+const callLink = (id: string) =>
+  `${siteOrigin()}/espace-adherents?tab=calls&open=${encodeURIComponent(id)}`;
+
 function defaultMessage(calls: any[]): string {
   const list = calls
-    .map((c) => `• ${c.title}${c.deadline ? ` (date limite : ${formatDeadline(c.deadline)})` : ''}`)
-    .join('\n');
+    .map(
+      (c) =>
+        `• ${c.title}${c.deadline ? ` (date limite : ${formatDeadline(c.deadline)})` : ''}\n  ${callLink(c.id)}`
+    )
+    .join('\n\n');
   const intro =
     calls.length === 1
       ? "L'AAJ a le plaisir de vous informer de la publication de l'appel à candidatures suivant :"
@@ -49,6 +57,8 @@ function defaultMessage(calls: any[]): string {
     calls.length === 1
       ? "Vous trouverez ci-dessous le détail de l'appel et les documents associés. Les candidatures se déposent directement depuis votre espace adhérent."
       : 'Vous trouverez ci-dessous le détail de chaque appel et les documents associés. Les candidatures se déposent directement depuis votre espace adhérent, appel par appel.',
+    '',
+    `Tous les appels en cours : ${siteOrigin()}/espace-adherents?tab=calls`,
     '',
     'Bien cordialement,',
     "Le bureau de l'AAJ",
