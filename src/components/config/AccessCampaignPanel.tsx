@@ -73,6 +73,7 @@ export function AccessCampaignPanel() {
     setBusy('flush');
     setMsg(null);
     let sent = 0;
+    let capped = false;
     try {
       for (let guard = 0; guard < 40; guard++) {
         const r = await http<{ sent: number; failed: number; queue: QueueStatus }>(
@@ -81,9 +82,19 @@ export function AccessCampaignPanel() {
         );
         sent += r.sent;
         setP((prev) => (prev ? { ...prev, queue: r.queue } : prev));
-        if (r.queue.pending === 0 || (r.sent === 0 && r.failed > 0)) break;
+        if (r.queue.pending === 0) break;
+        if (r.sent === 0) {
+          // Rien d'envoyé sans échec : plafond horaire atteint.
+          capped = r.failed === 0;
+          break;
+        }
       }
-      setMsg({ ok: true, text: `${sent} e-mail(s) envoyé(s) pendant cette opération.` });
+      setMsg({
+        ok: true,
+        text: capped
+          ? `${sent} e-mail(s) envoyé(s). Plafond d'envoi horaire atteint : la suite partira automatiquement dans l'heure.`
+          : `${sent} e-mail(s) envoyé(s) pendant cette opération.`,
+      });
     } catch (e: any) {
       setMsg({ ok: false, text: e?.message || 'Envoi impossible.' });
     } finally {
