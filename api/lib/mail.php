@@ -94,15 +94,19 @@ function send_mail(string $toEmail, string $toName, string $subject, string $htm
     $headers[] = 'Message-ID: <' . bin2hex(random_bytes(12)) . '.' . time() . '@' . $domain . '>';
     $headers[] = "Content-Type: multipart/alternative; boundary=\"$boundary\"";
 
-    $plain = $textBody !== '' ? $textBody : strip_tags($htmlBody);
+    $plain = $textBody !== '' ? $textBody : mail_html_to_text($htmlBody);
+    // Quoted-printable : lignes de 76 caractères au plus. En 8bit, un HTML
+    // sur une seule ligne dépasse la limite SMTP de 998 caractères et Exim
+    // rejette le message (« message has lines too long for transport »).
+    $qp = fn(string $s) => quoted_printable_encode(str_replace(["\r\n", "\r", "\n"], ["\n", "\n", "\r\n"], $s));
     $body  = "--$boundary\r\n";
     $body .= "Content-Type: text/plain; charset=UTF-8\r\n";
-    $body .= "Content-Transfer-Encoding: 8bit\r\n\r\n";
-    $body .= $plain . "\r\n";
+    $body .= "Content-Transfer-Encoding: quoted-printable\r\n\r\n";
+    $body .= $qp($plain) . "\r\n";
     $body .= "--$boundary\r\n";
     $body .= "Content-Type: text/html; charset=UTF-8\r\n";
-    $body .= "Content-Transfer-Encoding: 8bit\r\n\r\n";
-    $body .= $htmlBody . "\r\n";
+    $body .= "Content-Transfer-Encoding: quoted-printable\r\n\r\n";
+    $body .= $qp($htmlBody) . "\r\n";
     $body .= "--$boundary--\r\n";
 
     // Dot-stuffing
@@ -296,4 +300,17 @@ function notify_partner_decision(array $app, string $status, string $personalMes
         send_mail($cc, '', '[Copie] ' . $subject, $html);
     }
     return $ok;
+}
+
+/** Version texte lisible d'un e-mail HTML (paragraphes, lignes, liens conservés). */
+function mail_html_to_text(string $html): string
+{
+    $t = preg_replace('#<a\s[^>]*href="([^"]+)"[^>]*>(.*?)</a>#is', '$2 ($1)', $html) ?? $html;
+    $t = preg_replace('#<br\s*/?>#i', "\n", $t) ?? $t;
+    $t = preg_replace('#</(p|div|tr|h[1-6]|li|table)>#i', "\n\n", $t) ?? $t;
+    $t = preg_replace('#</td>#i', "  ", $t) ?? $t;
+    $t = html_entity_decode(strip_tags($t), ENT_QUOTES | ENT_HTML5, 'UTF-8');
+    $t = preg_replace("/[ \t]+\n/", "\n", $t) ?? $t;
+    $t = preg_replace("/\n{3,}/", "\n\n", $t) ?? $t;
+    return trim($t);
 }
