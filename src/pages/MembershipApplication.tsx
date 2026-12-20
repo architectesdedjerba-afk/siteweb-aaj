@@ -104,9 +104,13 @@ export const MembershipApplicationPage = () => {
       });
       setSubmitted(true);
       toast.success('Demande envoyée.');
-    } catch (err) {
+    } catch (err: any) {
       console.error('Membership application error:', err);
-      toast.error("Impossible d'envoyer la demande. Réessayez plus tard.");
+      if (err?.code === 'account_exists' || err?.code === 'application_pending') {
+        toast.error(err.message);
+      } else {
+        toast.error("Impossible d'envoyer la demande. Réessayez plus tard.");
+      }
     } finally {
       setSubmitting(false);
     }

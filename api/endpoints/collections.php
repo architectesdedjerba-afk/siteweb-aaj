@@ -1195,6 +1195,28 @@ function build_specs(): array
             if (!filter_var($p['email'], FILTER_VALIDATE_EMAIL)) json_error('invalid_email', 'Email invalide.', 400);
             if (!preg_match('/^\d{4}-\d{2}-\d{2}$/', $p['birthDate'])) json_error('invalid_birthdate', 'Date de naissance invalide.', 400);
             if (strlen($p['memberTypeLetter']) !== 1) json_error('invalid_member_type', 'Type de membre invalide.', 400);
+            // Un membre qui possède déjà un compte (actif, suspendu ou archivé)
+            // ne doit pas déposer une nouvelle demande : il doit se connecter
+            // ou utiliser « mot de passe oublié ».
+            $email = strtolower(trim($p['email']));
+            $q = db()->prepare('SELECT 1 FROM users WHERE LOWER(email) = ? LIMIT 1');
+            $q->execute([$email]);
+            if ($q->fetch()) {
+                json_error(
+                    'account_exists',
+                    "Un compte adhérent existe déjà avec cette adresse e-mail. Connectez-vous à l'espace adhérents (ou utilisez « Mot de passe oublié ») au lieu de déposer une nouvelle demande.",
+                    409
+                );
+            }
+            $q = db()->prepare("SELECT 1 FROM membership_applications WHERE LOWER(email) = ? AND status = 'pending' LIMIT 1");
+            $q->execute([$email]);
+            if ($q->fetch()) {
+                json_error(
+                    'application_pending',
+                    'Une demande d\'adhésion est déjà en cours de traitement pour cette adresse e-mail.',
+                    409
+                );
+            }
         },
         'beforeInsert' => function (array $p): array {
             $p['status'] = $p['status'] ?? 'pending';
