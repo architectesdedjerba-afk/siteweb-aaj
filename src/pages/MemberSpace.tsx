@@ -1749,6 +1749,18 @@ export const MemberSpacePage = () => {
       : `Valider la demande de ${fullName} ?\nUn compte adhérent sera créé et un email contenant le mot de passe temporaire lui sera envoyé.`;
     if (!window.confirm(confirmMessage)) return;
 
+    // Un compte existe déjà avec cet e-mail (membre actif, suspendu ou
+    // archivé) : le backend refuserait la création (email_taken). On propose
+    // plutôt de rattacher la demande au compte existant.
+    const appEmail = String(app.email || '').trim().toLowerCase();
+    const existingAccount = allUsers.find(
+      (u: any) => String(u?.email || '').trim().toLowerCase() === appEmail
+    );
+    if (existingAccount) {
+      await resolveApplicationWithExistingAccount(app, existingAccount);
+      return;
+    }
+
     setApprovingApplicationId(app.id);
     try {
       const existing = allUsers
@@ -1792,13 +1804,59 @@ export const MemberSpacePage = () => {
         emailSent,
         mode: 'approved',
       });
-    } catch (err) {
+    } catch (err: any) {
       console.error('Error approving application:', err);
+      if (err?.code === 'email_taken') {
+        await resolveApplicationWithExistingAccount(app, null);
+        return;
+      }
+      const base = options.trial
+        ? "Erreur lors de l'octroi de l'essai de 24h."
+        : 'Erreur lors de la validation de la demande.';
+      alert(err?.message ? `${base}\n\nDétail : ${err.message}` : base);
+    } finally {
+      setApprovingApplicationId(null);
+    }
+  };
+
+  /**
+   * La demande correspond à un compte déjà présent (même e-mail). On ne crée
+   * pas de doublon : on propose de restaurer le compte s'il est archivé, puis
+   * de marquer la demande comme validée.
+   */
+  const resolveApplicationWithExistingAccount = async (app: any, account: any | null) => {
+    const label = account ? getMemberLabel(account) : app.email;
+    const isArchived = account?.status === 'archived';
+    const statusLabel = account
+      ? isArchived
+        ? 'archivé'
+        : account.status === 'suspended'
+          ? 'suspendu'
+          : 'actif'
+      : null;
+    const msg =
+      `Un compte existe déjà avec l'adresse ${app.email}` +
+      (account ? ` (${label}, compte ${statusLabel}` +
+        (account.licenseNumber ? `, matricule ${account.licenseNumber}` : '') + ')' : '') +
+      `.\n\nAucun nouveau compte ne sera créé.\n` +
+      (isArchived
+        ? 'Restaurer ce compte et marquer la demande comme validée ?'
+        : 'Marquer la demande comme validée (rattachée au compte existant) ?');
+    if (!window.confirm(msg)) return;
+    setApprovingApplicationId(app.id);
+    try {
+      if (isArchived) {
+        await updateDoc(doc(db, 'users', account.uid), { status: 'active', archivedAt: null });
+      }
+      await updateDoc(doc(db, 'membership_applications', app.id), { status: 'approved' });
       alert(
-        options.trial
-          ? "Erreur lors de l'octroi de l'essai de 24h."
-          : 'Erreur lors de la validation de la demande.'
+        isArchived
+          ? `Compte de ${label} restauré et demande validée. Le membre peut se connecter avec son mot de passe habituel (ou « mot de passe oublié »).`
+          : `Demande validée et rattachée au compte existant de ${label}.`
       );
+    } catch (err: any) {
+      console.error('Error resolving application with existing account:', err);
+      alert(`Erreur lors du rattachement de la demande.${err?.message ? `\n\nDétail : ${err.message}` : ''}`);
     } finally {
       setApprovingApplicationId(null);
     }
