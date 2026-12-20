@@ -89,6 +89,9 @@ function send_mail(string $toEmail, string $toName, string $subject, string $htm
     $headers[] = 'Subject: ' . mb_encode_mimeheader($subject);
     $headers[] = 'MIME-Version: 1.0';
     $headers[] = 'Date: ' . date('r');
+    // Sans Message-ID, les filtres anti-spam (Gmail…) pénalisent le message.
+    $domain = substr(strrchr($fromEmail, '@') ?: '@localhost', 1);
+    $headers[] = 'Message-ID: <' . bin2hex(random_bytes(12)) . '.' . time() . '@' . $domain . '>';
     $headers[] = "Content-Type: multipart/alternative; boundary=\"$boundary\"";
 
     $plain = $textBody !== '' ? $textBody : strip_tags($htmlBody);

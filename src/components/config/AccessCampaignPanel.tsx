@@ -29,6 +29,14 @@ interface Preview {
     startedAt: string | null;
     endedAt: string | null;
   } | null;
+  queue: QueueStatus;
+}
+
+interface QueueStatus {
+  pending: number;
+  sent: number;
+  failed: number;
+  lastError: string | null;
 }
 
 interface BatchResult {
@@ -59,6 +67,46 @@ export function AccessCampaignPanel() {
       .catch((e) => setMsg({ ok: false, text: e?.message || 'Chargement impossible.' }));
   }, []);
   useEffect(load, [load]);
+
+  /** Expédie la file d'attente par lots jusqu'à ce qu'elle soit vide. */
+  const flushQueue = async () => {
+    setBusy('flush');
+    setMsg(null);
+    let sent = 0;
+    try {
+      for (let guard = 0; guard < 40; guard++) {
+        const r = await http<{ sent: number; failed: number; queue: QueueStatus }>(
+          '/auth/access-campaign/flush',
+          post({})
+        );
+        sent += r.sent;
+        setP((prev) => (prev ? { ...prev, queue: r.queue } : prev));
+        if (r.queue.pending === 0 || (r.sent === 0 && r.failed > 0)) break;
+      }
+      setMsg({ ok: true, text: `${sent} e-mail(s) envoyé(s) pendant cette opération.` });
+    } catch (e: any) {
+      setMsg({ ok: false, text: e?.message || 'Envoi impossible.' });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const retryFailed = async () => {
+    setBusy('retry');
+    setMsg(null);
+    try {
+      const r = await http<{ retried: number; queue: QueueStatus }>(
+        '/auth/access-campaign/retry',
+        post({})
+      );
+      setP((prev) => (prev ? { ...prev, queue: r.queue } : prev));
+      setBusy(null);
+      if (r.retried > 0) await flushQueue();
+    } catch (e: any) {
+      setMsg({ ok: false, text: e?.message || 'Relance impossible.' });
+      setBusy(null);
+    }
+  };
 
   const sendTest = async () => {
     setBusy('test');
@@ -220,6 +268,59 @@ export function AccessCampaignPanel() {
                 ` (le ${new Date(p.lastCampaign.endedAt).toLocaleString('fr-FR')})`}
               {p.lastCampaign.remaining > 0 && ` — ${p.lastCampaign.remaining} restant(s)`}.
             </p>
+          )}
+
+          {p.queue.pending + p.queue.sent + p.queue.failed > 0 && (
+            <div className="border border-aaj-border rounded p-4 space-y-3">
+              <div className={label}>E-mails de la campagne</div>
+              <p className="text-sm">
+                <strong className="text-emerald-700">{p.queue.sent} envoyé(s)</strong>
+                {' · '}
+                <strong className="text-aaj-royal">{p.queue.pending} en attente</strong>
+                {' · '}
+                <strong className={p.queue.failed ? 'text-red-700' : ''}>
+                  {p.queue.failed} en échec
+                </strong>
+              </p>
+              {p.queue.lastError && (
+                <p className="text-xs text-red-700">Dernière erreur : {p.queue.lastError}</p>
+              )}
+              <div className="flex flex-wrap gap-3">
+                {p.queue.pending > 0 && (
+                  <button
+                    type="button"
+                    onClick={flushQueue}
+                    disabled={busy !== null}
+                    className={`${btn} bg-aaj-dark text-white hover:bg-aaj-royal`}
+                  >
+                    {busy === 'flush' ? (
+                      <Loader2 size={14} className="animate-spin" />
+                    ) : (
+                      <Send size={14} />
+                    )}
+                    Envoyer maintenant
+                  </button>
+                )}
+                {p.queue.failed > 0 && (
+                  <button
+                    type="button"
+                    onClick={retryFailed}
+                    disabled={busy !== null}
+                    className={`${btn} border border-red-300 text-red-700`}
+                  >
+                    <RefreshCw size={14} /> Relancer les échecs
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={load}
+                  disabled={busy !== null}
+                  className={`${btn} border border-aaj-border`}
+                >
+                  <RefreshCw size={14} /> Actualiser
+                </button>
+              </div>
+            </div>
           )}
 
           <div className="flex flex-wrap gap-3">
