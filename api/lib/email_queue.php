@@ -13,6 +13,24 @@ declare(strict_types=1);
  */
 
 const EMAIL_QUEUE_MAX_ATTEMPTS = 3;
+/**
+ * Plafond d'envoi par heure (glissante) de la file. L'hébergeur (Imunify
+ * Email) met en quarantaine les e-mails au-delà de sa limite de débit :
+ * on reste en dessous, le reste attend l'heure suivante. Réglable par
+ * smtp.max_per_hour dans api/config.php.
+ */
+const EMAIL_QUEUE_DEFAULT_MAX_PER_HOUR = 40;
+
+function email_queue_hourly_budget(): int
+{
+    global $CONFIG;
+    $max = (int)($CONFIG['smtp']['max_per_hour'] ?? EMAIL_QUEUE_DEFAULT_MAX_PER_HOUR);
+    if ($max <= 0) return PHP_INT_MAX;
+    $sent = (int)db()->query(
+        "SELECT COUNT(*) FROM email_queue WHERE status = 'sent' AND sent_at >= (UTC_TIMESTAMP() - INTERVAL 1 HOUR)"
+    )->fetchColumn();
+    return max(0, $max - $sent);
+}
 
 function email_queue_add(string $toEmail, string $toName, string $subject, string $html, ?string $event = null): bool
 {
@@ -87,6 +105,8 @@ function email_queue_process(int $limit = 25): array
     $lock = $pdo->query("SELECT GET_LOCK('aaj_email_queue', 0)")->fetchColumn();
     if ((int)$lock !== 1) return $result;
     try {
+        $limit = min($limit, email_queue_hourly_budget());
+        if ($limit <= 0) return $result;
         $stmt = $pdo->prepare(
             "SELECT * FROM email_queue WHERE status = 'pending' ORDER BY id ASC LIMIT " . max(1, $limit)
         );

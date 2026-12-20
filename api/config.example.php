@@ -48,6 +48,9 @@ return [
         'password'   => 'CHANGE_ME',
         'from_email' => 'no-reply@votre-domaine.tn',
         'from_name'  => 'Architectes de Jerba',
+        // E-mails de la file envoyés au plus par heure (limite de débit de
+        // l'hébergeur, au-delà Imunify les met en quarantaine). 0 = illimité.
+        'max_per_hour' => 40,
         // Optional — who receives notifications for new membership / partner
         // applications. Accepts a single address or an array. If omitted,
         // all active super-admins and admins in the `users` table are notified.
